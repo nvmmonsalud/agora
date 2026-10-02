@@ -59,14 +59,35 @@ COUNCIL = [
 COUNCIL_BY_ID = {m["id"]: m for m in COUNCIL}
 
 # --- SQLite persistence ---
-DB_PATH = Path(__file__).parent / "agora.db"
+# Testability seam: tests set AGORA_DB_PATH to a temp file so the real agora.db
+# is never touched (and so the suite can run without a live database).
+DB_PATH = Path(os.getenv("AGORA_DB_PATH") or (Path(__file__).parent / "agora.db"))
 
-def db_init():
-    """Create tables if missing. WAL mode for concurrent reads during async writes (Phase 7)."""
+
+def get_conn() -> sqlite3.Connection:
+    """Open a SQLite connection with the pragmas EVERY call site needs.
+
+    These are per-connection settings (not stored in the database header), so
+    applying them once in db_init() is not enough — a bare sqlite3.connect()
+    elsewhere silently loses them. Hence one helper, used everywhere:
+      * journal_mode=WAL   idempotent; lets readers run during a write
+      * busy_timeout=5000  wait for a lock instead of raising SQLITE_BUSY
+      * synchronous=NORMAL WAL-safe durability/speed tradeoff
+      * foreign_keys=ON    OFF by default in SQLite; the schema declares FKs
+                           that were previously decorative
+    """
     conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA busy_timeout=5000")
     conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    return conn
+
+
+def db_init():
+    """Create tables if missing. Safe to call on every import."""
+    conn = get_conn()
     conn.execute("""
         CREATE TABLE IF NOT EXISTS sessions (
             id TEXT PRIMARY KEY,
@@ -108,39 +129,73 @@ def db_init():
 
 db_init()
 
+def db_begin_session(session_id: str, question: str):
+    """Create the session row BEFORE any child write.
+
+    responses/votes declare FOREIGN KEY (session_id) -> sessions(id). With
+    foreign_keys=ON a child write that arrives before the parent row raises
+    IntegrityError mid-stream, so the row is created up front with NULL
+    intent/route and filled in later by db_save_session.
+    """
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO sessions (id, question, intent, route, created_at, elapsed_total, total_tokens) "
+            "VALUES (?, ?, NULL, NULL, ?, NULL, NULL) ON CONFLICT(id) DO NOTHING",
+            (session_id, question, time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def db_save_session(session_id: str, question: str, intent: str, route: list,
                      elapsed_total: float, total_tokens: int):
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        "INSERT OR REPLACE INTO sessions (id, question, intent, route, created_at, elapsed_total, total_tokens) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (session_id, question, intent, json.dumps(route), time.time(), elapsed_total, total_tokens)
-    )
-    conn.commit()
-    conn.close()
+    """Upsert the finished session.
+
+    Deliberately NOT "INSERT OR REPLACE": REPLACE deletes the conflicting parent
+    row first, which with foreign_keys=ON would orphan (and now, correctly,
+    reject) the child responses already written under this session.
+    """
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO sessions (id, question, intent, route, created_at, elapsed_total, total_tokens) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(id) DO UPDATE SET "
+            "  question=excluded.question, intent=excluded.intent, route=excluded.route, "
+            "  elapsed_total=excluded.elapsed_total, total_tokens=excluded.total_tokens",
+            (session_id, question, intent, json.dumps(route), time.time(), elapsed_total, total_tokens)
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 def db_save_response(session_id: str, member_id: str, member_name: str,
                      round_num: int, text: str, elapsed: float,
                      tokens: int, reasoning_tokens: int):
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        "INSERT INTO responses (session_id, member_id, member_name, round, text, elapsed, tokens, reasoning_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-        (session_id, member_id, member_name, round_num, text, elapsed, tokens, reasoning_tokens)
-    )
-    conn.commit()
-    conn.close()
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO responses (session_id, member_id, member_name, round, text, elapsed, tokens, reasoning_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (session_id, member_id, member_name, round_num, text, elapsed, tokens, reasoning_tokens)
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 def db_get_session(session_id: str) -> Optional[dict]:
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    session = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
-    if not session:
+    conn = get_conn()
+    try:
+        session = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if not session:
+            return None
+        responses = conn.execute(
+            "SELECT * FROM responses WHERE session_id = ? ORDER BY round, id",
+            (session_id,)
+        ).fetchall()
+    finally:
         conn.close()
-        return None
-    responses = conn.execute(
-        "SELECT * FROM responses WHERE session_id = ? ORDER BY round, id",
-        (session_id,)
-    ).fetchall()
-    conn.close()
     return {
         "id": session["id"],
         "question": session["question"],
@@ -154,44 +209,50 @@ def db_get_session(session_id: str) -> Optional[dict]:
 
 
 def db_save_vote(session_id: str, voter_id: str, voted_for_id: str, reason: str = ""):
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute(
-        "INSERT INTO votes (session_id, voter_id, voted_for_id, reason, created_at) VALUES (?, ?, ?, ?, ?)",
-        (session_id, voter_id, voted_for_id, reason, time.time())
-    )
-    conn.commit()
-    conn.close()
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO votes (session_id, voter_id, voted_for_id, reason, created_at) VALUES (?, ?, ?, ?, ?)",
+            (session_id, voter_id, voted_for_id, reason, time.time())
+        )
+        conn.commit()
+    finally:
+        conn.close()
 
 
 def db_get_votes(session_id: str) -> list:
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    rows = conn.execute(
-        "SELECT voter_id, voted_for_id, reason, created_at FROM votes WHERE session_id = ? ORDER BY created_at",
-        (session_id,)
-    ).fetchall()
-    conn.close()
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT voter_id, voted_for_id, reason, created_at FROM votes WHERE session_id = ? ORDER BY created_at",
+            (session_id,)
+        ).fetchall()
+    finally:
+        conn.close()
     return [dict(r) for r in rows]
 
 def db_list_sessions(limit: int = 50) -> list:
-    conn = sqlite3.connect(DB_PATH)
-    conn.row_factory = sqlite3.Row
-    rows = conn.execute(
-        "SELECT id, question, intent, created_at, elapsed_total, total_tokens FROM sessions ORDER BY created_at DESC LIMIT ?",
-        (limit,)
-    ).fetchall()
-    conn.close()
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT id, question, intent, created_at, elapsed_total, total_tokens FROM sessions ORDER BY created_at DESC LIMIT ?",
+            (limit,)
+        ).fetchall()
+    finally:
+        conn.close()
     return [dict(r) for r in rows]
 
 def db_stats() -> dict:
     """Aggregate stats for the metrics dashboard."""
-    conn = sqlite3.connect(DB_PATH)
-    total_sessions = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
-    total_responses = conn.execute("SELECT COUNT(*) FROM responses").fetchone()[0]
-    by_member = conn.execute(
-        "SELECT member_id, member_name, COUNT(*) as calls, SUM(tokens) as tokens, SUM(reasoning_tokens) as reasoning_tokens, AVG(elapsed) as avg_elapsed FROM responses GROUP BY member_id ORDER BY calls DESC"
-    ).fetchall()
-    conn.close()
+    conn = get_conn()
+    try:
+        total_sessions = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+        total_responses = conn.execute("SELECT COUNT(*) FROM responses").fetchone()[0]
+        by_member = conn.execute(
+            "SELECT member_id, member_name, COUNT(*) as calls, SUM(tokens) as tokens, SUM(reasoning_tokens) as reasoning_tokens, AVG(elapsed) as avg_elapsed FROM responses GROUP BY member_id ORDER BY calls DESC"
+        ).fetchall()
+    finally:
+        conn.close()
     return {
         "total_sessions": total_sessions,
         "total_responses": total_responses,
@@ -250,12 +311,14 @@ async def _run_async_council(session_id: str, question: str, **kwargs):
         # Find session duration from saved row
         elapsed = 0.0
         try:
-            conn = sqlite3.connect(DB_PATH)
-            row = conn.execute("SELECT elapsed_total, total_tokens FROM sessions WHERE id = ?", (session_id,)).fetchone()
-            if row:
-                elapsed = row[0] or 0
-                token_count = row[1] or token_count
-            conn.close()
+            conn = get_conn()
+            try:
+                row = conn.execute("SELECT elapsed_total, total_tokens FROM sessions WHERE id = ?", (session_id,)).fetchone()
+                if row:
+                    elapsed = row[0] or 0
+                    token_count = row[1] or token_count
+            finally:
+                conn.close()
         except Exception:
             pass
 
@@ -1043,11 +1106,13 @@ async def get_async_status(session_id: str):
     if not task:
         # Maybe session_id is already complete and we lost it from memory — check DB
         try:
-            conn = sqlite3.connect(DB_PATH)
-            row = conn.execute(
-                "SELECT id, question, elapsed_total, total_tokens, created_at FROM sessions WHERE id = ?",
-                (session_id,)).fetchone()
-            conn.close()
+            conn = get_conn()
+            try:
+                row = conn.execute(
+                    "SELECT id, question, elapsed_total, total_tokens, created_at FROM sessions WHERE id = ?",
+                    (session_id,)).fetchone()
+            finally:
+                conn.close()
         except Exception:
             row = None
         if row:
@@ -1245,6 +1310,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     overrides = member_overrides or {}
     if session_id is None:
         session_id = str(uuid.uuid4())[:12]
+    # Create the session row before ANY child write so foreign-key enforcement
+    # holds even if the client disconnects mid-deliberation.
+    db_begin_session(session_id, question)
     event_id = 0
     if last_event_id:
         print(f"[SSE reconnect] client sent Last-Event-ID: {last_event_id}", file=sys.stderr)
