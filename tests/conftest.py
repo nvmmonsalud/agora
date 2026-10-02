@@ -1,0 +1,195 @@
+"""Shared test fixtures for Agora.
+
+Two hard guarantees, both established BEFORE ``import app`` — because app.py
+reads the environment and calls ``db_init()`` at module level:
+
+  1. ``AGORA_DB_PATH`` points into a throwaway temp dir, so the repository's
+     live ``agora.db`` is never opened, let alone written.
+  2. Every LLM call goes to a fake client, so the suite makes **zero** network
+     calls and burns **zero** free-tier quota.
+
+If a test ever hangs or takes longer than a few seconds, the seam leaked a real
+call. Fix the seam — do not paper over it with a timeout.
+"""
+import json
+import os
+import pathlib
+import sys
+import tempfile
+
+import pytest
+
+# --------------------------------------------------------------------------
+# This block MUST run before `import app` anywhere in the suite.
+# --------------------------------------------------------------------------
+_TMPDIR = tempfile.mkdtemp(prefix="agora-tests-")
+os.environ["AGORA_DB_PATH"] = str(pathlib.Path(_TMPDIR) / "test.db")
+os.environ["OLLAMA_API_KEY"] = "test-key-not-real"
+os.environ["TELEGRAM_BOT_TOKEN"] = ""
+os.environ["TELEGRAM_HOME_CHANNEL"] = ""
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+# --------------------------------------------------------------------------
+
+
+# --------------------------------------------------------------------------
+# Fake Ollama Cloud client (OpenAI-compatible shapes, duck-typed)
+# --------------------------------------------------------------------------
+class _Usage:
+    def __init__(self, total):
+        self.total_tokens = total
+
+
+class _Delta:
+    def __init__(self, content=None, reasoning=None):
+        self.content = content
+        self.reasoning = reasoning
+
+
+class _Choice:
+    def __init__(self, delta):
+        self.delta = delta
+
+
+class _Chunk:
+    """One streamed chunk.
+
+    A chunk carrying only ``usage`` (no choices) mimics the final usage-only
+    chunk OpenAI emits when ``stream_options={"include_usage": true}`` is set.
+    It is emitted here so tests for real token accounting can be written
+    without touching the fake again.
+    """
+
+    def __init__(self, content=None, reasoning=None, usage=None):
+        if content is None and reasoning is None:
+            self.choices = []
+        else:
+            self.choices = [_Choice(_Delta(content, reasoning))]
+        self.usage = usage
+
+
+class _Message:
+    def __init__(self, content, reasoning=""):
+        self.content = content
+        self.reasoning = reasoning
+
+
+class _RespChoice:
+    def __init__(self, content, reasoning=""):
+        self.message = _Message(content, reasoning)
+
+
+class _Resp:
+    def __init__(self, content, reasoning="", usage_total=7):
+        self.choices = [_RespChoice(content, reasoning)]
+        self.usage = _Usage(usage_total)
+
+
+async def _astream(text="ok done", usage_total=5, reasoning_text=None):
+    """Yield content chunks, optional reasoning, then a usage-only chunk."""
+    for word in text.split(" "):
+        yield _Chunk(content=word + " ")
+    if reasoning_text:
+        yield _Chunk(reasoning=reasoning_text)
+    yield _Chunk(usage=_Usage(usage_total))
+
+
+class Boom(Exception):
+    """Stand-in for an OpenAI 429. Duck-typed via .status_code."""
+
+    status_code = 429
+
+
+class _Completions:
+    """Records every create() call so tests can assert on the prompts sent."""
+
+    def __init__(self, route=("sage", "moderator", "arbiter"),
+                 stream_tokens=5, fail_times=0, vote_for=None,
+                 stream_text="ok done", reasoning_text=None):
+        self.route = list(route)
+        self.stream_tokens = stream_tokens
+        self.fail_times = fail_times
+        self.vote_for = vote_for
+        self.stream_text = stream_text
+        self.reasoning_text = reasoning_text
+        self.calls = []
+        self._n = 0
+
+    async def create(self, **kwargs):
+        self.calls.append(kwargs)
+
+        if kwargs.get("stream"):
+            self._n += 1
+            if self._n <= self.fail_times:
+                raise Boom()
+            return _astream(
+                text=self.stream_text,
+                usage_total=self.stream_tokens,
+                reasoning_text=self.reasoning_text,
+            )
+
+        # Non-streaming: the classifier and the voting path land here.
+        blob = json.dumps(kwargs.get("messages"))
+        if "SINGLE best response" in blob:
+            return _Resp(json.dumps({
+                "voted_for": self.vote_for or self.route[0],
+                "reason": "test reason",
+            }))
+        return _Resp(json.dumps({"intent": "test intent", "route": self.route}))
+
+
+class FakeClient:
+    def __init__(self, **kwargs):
+        self.chat = type("Chat", (), {"completions": _Completions(**kwargs)})()
+
+
+# --------------------------------------------------------------------------
+# Fixtures
+# --------------------------------------------------------------------------
+@pytest.fixture()
+def fake_client(monkeypatch):
+    """Patch the module-global LLM client. No network happens in any test."""
+    import app
+    fc = FakeClient()
+    monkeypatch.setattr(app, "client", fc)
+    return fc
+
+
+@pytest.fixture()
+def tmp_db():
+    """The temp database the suite is pinned to (real agora.db is never used)."""
+    import app
+    app.db_init()
+    return app.DB_PATH
+
+
+@pytest.fixture(autouse=True)
+def _clean_db():
+    """Wipe tables before each test so tests never see each other's rows."""
+    import app
+    app.db_init()
+    conn = app.get_conn()
+    try:
+        for table in ("votes", "responses", "sessions"):
+            conn.execute(f"DELETE FROM {table}")
+        conn.commit()
+    finally:
+        conn.close()
+    yield
+
+
+@pytest.fixture()
+def parse_sse():
+    """Turn the raw strings from stream_council() into a list of event dicts."""
+
+    def _parse(chunks):
+        events = []
+        for raw in chunks:
+            for line in raw.split("\n"):
+                if line.startswith("data: "):
+                    events.append(json.loads(line[6:]))
+        return events
+
+    return _parse
