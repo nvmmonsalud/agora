@@ -1,0 +1,1646 @@
+"""
+app.py — Agora Phase 4 backend.
+
+Final feature set:
+  - Multi-round orchestration (Phase 3)
+  - Persistent session history (SQLite)
+  - Markdown export endpoint
+  - Member attribution stats
+  - Health + metrics endpoints
+  - Configurable per-member reasoning budget
+"""
+import os
+import sys
+import time
+import json
+import asyncio
+import sqlite3
+import urllib.request
+import uuid
+from pathlib import Path
+from typing import AsyncGenerator, Optional
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, Request
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, FileResponse
+from openai import AsyncOpenAI
+
+# Phase 6: council templates marketplace
+from templates import TEMPLATES, TEMPLATES_BY_ID, resolve_members
+
+# Phase 6: async background deliberation + Telegram DM
+from notify import send as _telegram_send
+
+load_dotenv(Path.home() / ".hermes" / ".env")
+API_KEY = os.getenv("OLLAMA_API_KEY")
+BASE_URL = os.getenv("OLLAMA_BASE_URL", "https://ollama.com/v1")
+
+if not API_KEY:
+    print("❌ OLLAMA_API_KEY missing", file=sys.stderr)
+    sys.exit(1)
+
+client = AsyncOpenAI(api_key=API_KEY, base_url=BASE_URL)
+
+# --- Council ---
+COUNCIL = [
+    {"id": "herald",    "model": "gpt-oss:20b-cloud",         "name": "The Herald",   "emoji": "⚡", "role": "Classifies & routes",
+     "system": "You are The Herald — sharp, brief, decisive."},
+    {"id": "scholar",   "model": "nemotron-3-nano:30b-cloud", "name": "The Scholar",  "emoji": "🔍", "role": "Long context",
+     "system": "You are The Scholar — patient, thorough, with vast memory. Surface hidden connections and synthesize large inputs."},
+    {"id": "seer",      "model": "gemma4:31b",                "name": "The Seer",     "emoji": "👁️", "role": "Vision + code",
+     "system": "You are The Seer — vivid, visual, creative. See images, code, and patterns others miss."},
+    {"id": "sage",      "model": "gpt-oss:120b-cloud",        "name": "The Sage",     "emoji": "🧠", "role": "Deep reasoning",
+     "system": "You are The Sage — rigorous, logical, methodical. Reason step by step."},
+    {"id": "moderator", "model": "nemotron-3-super",          "name": "The Moderator","emoji": "🎭", "role": "Synthesizes",
+     "system": "You are The Moderator — diplomatic, clear, balanced. Synthesize voices, surface tensions, ask precise follow-ups."},
+    {"id": "arbiter",   "model": "nemotron-3-ultra",          "name": "The Arbiter",  "emoji": "👑", "role": "Final synthesis",
+     "system": "You are The Arbiter — decisive, synthesizing, final. Cite which members said what and write the strongest answer."},
+]
+COUNCIL_BY_ID = {m["id"]: m for m in COUNCIL}
+
+# --- SQLite persistence ---
+DB_PATH = Path(__file__).parent / "agora.db"
+
+def db_init():
+    """Create tables if missing. WAL mode for concurrent reads during async writes (Phase 7)."""
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=5000")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS sessions (
+            id TEXT PRIMARY KEY,
+            question TEXT NOT NULL,
+            intent TEXT,
+            route TEXT,
+            created_at REAL NOT NULL,
+            elapsed_total REAL,
+            total_tokens INTEGER
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS responses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            member_id TEXT NOT NULL,
+            member_name TEXT NOT NULL,
+            round INTEGER NOT NULL,
+            text TEXT NOT NULL,
+            elapsed REAL,
+            tokens INTEGER,
+            reasoning_tokens INTEGER,
+            FOREIGN KEY (session_id) REFERENCES sessions(id)
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS votes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            voter_id TEXT NOT NULL,
+            voted_for_id TEXT NOT NULL,
+            reason TEXT,
+            created_at REAL NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id)
+        )
+    """)
+    conn.commit()
+    conn.close()
+
+db_init()
+
+def db_save_session(session_id: str, question: str, intent: str, route: list,
+                     elapsed_total: float, total_tokens: int):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "INSERT OR REPLACE INTO sessions (id, question, intent, route, created_at, elapsed_total, total_tokens) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (session_id, question, intent, json.dumps(route), time.time(), elapsed_total, total_tokens)
+    )
+    conn.commit()
+    conn.close()
+
+def db_save_response(session_id: str, member_id: str, member_name: str,
+                     round_num: int, text: str, elapsed: float,
+                     tokens: int, reasoning_tokens: int):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "INSERT INTO responses (session_id, member_id, member_name, round, text, elapsed, tokens, reasoning_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        (session_id, member_id, member_name, round_num, text, elapsed, tokens, reasoning_tokens)
+    )
+    conn.commit()
+    conn.close()
+
+def db_get_session(session_id: str) -> Optional[dict]:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    session = conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    if not session:
+        conn.close()
+        return None
+    responses = conn.execute(
+        "SELECT * FROM responses WHERE session_id = ? ORDER BY round, id",
+        (session_id,)
+    ).fetchall()
+    conn.close()
+    return {
+        "id": session["id"],
+        "question": session["question"],
+        "intent": session["intent"],
+        "route": json.loads(session["route"]) if session["route"] else [],
+        "created_at": session["created_at"],
+        "elapsed_total": session["elapsed_total"],
+        "total_tokens": session["total_tokens"],
+        "responses": [dict(r) for r in responses],
+    }
+
+
+def db_save_vote(session_id: str, voter_id: str, voted_for_id: str, reason: str = ""):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(
+        "INSERT INTO votes (session_id, voter_id, voted_for_id, reason, created_at) VALUES (?, ?, ?, ?, ?)",
+        (session_id, voter_id, voted_for_id, reason, time.time())
+    )
+    conn.commit()
+    conn.close()
+
+
+def db_get_votes(session_id: str) -> list:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT voter_id, voted_for_id, reason, created_at FROM votes WHERE session_id = ? ORDER BY created_at",
+        (session_id,)
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def db_list_sessions(limit: int = 50) -> list:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute(
+        "SELECT id, question, intent, created_at, elapsed_total, total_tokens FROM sessions ORDER BY created_at DESC LIMIT ?",
+        (limit,)
+    ).fetchall()
+    conn.close()
+    return [dict(r) for r in rows]
+
+def db_stats() -> dict:
+    """Aggregate stats for the metrics dashboard."""
+    conn = sqlite3.connect(DB_PATH)
+    total_sessions = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+    total_responses = conn.execute("SELECT COUNT(*) FROM responses").fetchone()[0]
+    by_member = conn.execute(
+        "SELECT member_id, member_name, COUNT(*) as calls, SUM(tokens) as tokens, SUM(reasoning_tokens) as reasoning_tokens, AVG(elapsed) as avg_elapsed FROM responses GROUP BY member_id ORDER BY calls DESC"
+    ).fetchall()
+    conn.close()
+    return {
+        "total_sessions": total_sessions,
+        "total_responses": total_responses,
+        "by_member": [
+            {"id": r[0], "name": r[1], "calls": r[2], "tokens": r[3] or 0, "reasoning_tokens": r[4] or 0, "avg_elapsed": round(r[5] or 0, 2)}
+            for r in by_member
+        ],
+    }
+
+# --- Phase 6: async background deliberation state ---
+ASYNC_TASKS: dict = {}  # session_id -> {status, started_at, finished_at, question, total_tokens, error}
+import asyncio as _asyncio
+import traceback as _traceback
+
+
+async def _drain_generator(gen):
+    """Consume an async generator, draining all SSE strings (Phase 6: async)."""
+    if gen is None:
+        return
+    async for _chunk in gen:
+        pass
+
+
+async def _run_async_council(session_id: str, question: str, **kwargs):
+    """Run stream_council in the background; persist completion + ping Telegram."""
+    task = ASYNC_TASKS.get(session_id)
+    if not task:
+        return
+    task["status"] = "running"
+    task["started_at"] = time.time()
+    try:
+        # Phase 6: pass pre-generated session_id so DB row matches the polling key
+        gen = stream_council(question, session_id=session_id, **kwargs)
+        # Collect final SSE events into a buffer so we can read summary after completion
+        bytes_buf = []
+        token_count = 0
+        async for chunk in gen:
+            bytes_buf.append(chunk)
+            # Heuristic: extract total_tokens from any done event
+            if isinstance(chunk, str) and '"done"' in chunk:
+                try:
+                    parts = chunk.split('"type":"done"', 1)
+                    if len(parts) > 1:
+                        rest = parts[1].split('"tokens":', 1)
+                        if len(rest) > 1:
+                            num = ""
+                            for ch in rest[1].lstrip():
+                                if ch.isdigit():
+                                    num += ch
+                                else:
+                                    break
+                            if num:
+                                token_count += int(num)
+                except Exception:
+                    pass
+        # Find session duration from saved row
+        elapsed = 0.0
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            row = conn.execute("SELECT elapsed_total, total_tokens FROM sessions WHERE id = ?", (session_id,)).fetchone()
+            if row:
+                elapsed = row[0] or 0
+                token_count = row[1] or token_count
+            conn.close()
+        except Exception:
+            pass
+
+        task["status"] = "completed"
+        task["finished_at"] = time.time()
+        task["total_tokens"] = token_count
+        task["elapsed"] = elapsed
+
+        # Send Telegram DM (in a thread to avoid blocking the loop)
+        msg = (
+            f"🏛️ Agora session `{session_id}` done.\n"
+            f"Q: \"{question[:120]}{'...' if len(question) > 120 else ''}\"\n"
+            f"Tokens: {token_count:,} · Elapsed: {elapsed:.1f}s\n"
+            f"Export: /api/sessions/{session_id}/export.md\n"
+            f"Detail: /api/sessions/{session_id}"
+        )
+        try:
+            await _asyncio.to_thread(_telegram_send, msg)
+        except Exception as e:
+            print(f"[telegram-error] {e}", file=sys.stderr)
+    except Exception as e:
+        task["status"] = "failed"
+        task["finished_at"] = time.time()
+        task["error"] = str(e)
+        task["traceback"] = _traceback.format_exc()
+        try:
+            await _asyncio.to_thread(_telegram_send, f"⚠️ Agora session `{session_id}` failed: {e}")
+        except Exception:
+            pass
+
+
+app = FastAPI(title="Agora — Ollama Cloud Council")
+
+# --- HTML UI (Phase 4) ---
+HTML = """<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>🏛️ Agora — Ollama Cloud Council</title>
+<script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css">
+<style>
+  :root { --bg:#0f1115; --panel:#181b22; --border:#2a2f3a; --text:#e7e9ee;
+          --muted:#8a91a3; --accent:#7c9cff; --ok:#4ade80; --warn:#fbbf24; --r2:#a78bfa; }
+  * { box-sizing:border-box; }
+  body { margin:0; padding:24px; background:var(--bg); color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; line-height:1.5; }
+  h1 { margin:0 0 4px; font-size:26px; }
+  .sub { color:var(--muted); margin-bottom:20px; font-size:13px; }
+  textarea { width:100%; min-height:80px; padding:12px; background:var(--panel);
+    color:var(--text); border:1px solid var(--border); border-radius:8px;
+    font-family:inherit; font-size:14px; resize:vertical; }
+  .controls { display:flex; gap:12px; margin-top:8px; flex-wrap:wrap; align-items:center; }
+  button { background:var(--accent); color:#0f1115; border:0; padding:10px 18px;
+    border-radius:8px; font-weight:600; cursor:pointer; font-size:14px; }
+  button:disabled { opacity:0.5; cursor:not-allowed; }
+  button.alt { background:var(--panel); color:var(--text); border:1px solid var(--border); }
+  .round-pill { padding:4px 12px; background:var(--panel); border:1px solid var(--border);
+    border-radius:99px; font-size:12px; color:var(--muted); }
+  .round-pill.active { background:var(--r2); color:#0f1115; border-color:var(--r2); }
+
+  .classify-panel { background:var(--panel); border:1px solid var(--border);
+    border-radius:12px; padding:16px; margin:20px 0; display:none; }
+  .classify-panel.show { display:block; }
+  .kv { font-size:13px; margin-bottom:8px; }
+  .k { color:var(--muted); text-transform:uppercase; font-size:11px; letter-spacing:.5px; margin-right:8px; }
+  .v { font-size:14px; }
+  .route-pill { display:inline-block; padding:3px 10px; margin:2px;
+    background:var(--bg); border:1px solid var(--border); border-radius:99px; font-size:12px; }
+  .route-pill.active { background:var(--accent); color:#0f1115; border-color:var(--accent); }
+
+  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr));
+    gap:16px; margin-top:20px; }
+  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    padding:16px; min-height:160px; opacity:0.4; transition: opacity 0.3s, border-color 0.2s; }
+  .card.active { border-color:var(--accent); opacity:1; }
+  .card.round2 { border-color:var(--r2); }
+  .card.skipped { opacity:0.25; }
+  .head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
+  .emoji { font-size:22px; }
+  .name { font-weight:700; font-size:15px; }
+  .role { color:var(--muted); font-size:12px; }
+  .status { margin-left:auto; font-size:12px; color:var(--muted); }
+  .status.live { color:var(--accent); }
+  .status.live-r2 { color:var(--r2); }
+  .status.done { color:var(--ok); }
+  .status.skip { color:var(--warn); }
+  .body { white-space:pre-wrap; font-size:13px;
+    font-family:ui-monospace,"SF Mono",Menlo,monospace; max-height:400px; overflow-y:auto; }
+  .thinking { color:var(--muted); font-style:italic; font-size:12px;
+    margin-top:6px; padding-top:6px; border-top:1px dashed var(--border); max-height:120px; overflow-y:auto; }
+  .meta { color:var(--muted); font-size:11px; margin-top:8px; }
+  .empty { color:var(--muted); font-style:italic; }
+
+  .footer { margin-top:30px; padding:16px; background:var(--panel); border:1px solid var(--border);
+    border-radius:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  .footer a { color:var(--accent); text-decoration:none; font-size:13px; padding:4px 10px;
+    border:1px solid var(--border); border-radius:6px; }
+  .footer a:hover { background:var(--accent); color:#0f1115; }
+  .session-id { font-family:monospace; font-size:11px; color:var(--muted); margin-left:auto; }
+
+  /* --- Markdown rendering for streaming content (Phase 6) --- */
+  .body { line-height: 1.6; }
+  .body h1, .body h2, .body h3 { margin: 12px 0 6px; color: var(--text); }
+  .body p { margin: 6px 0; }
+  .body code { background:#1a1d24; padding:2px 6px; border-radius:4px; font-size:12px; color:#e7e9ee; }
+  .body pre { background:#1a1d24; padding:12px; border-radius:8px; overflow-x:auto; margin:8px 0; }
+  .body pre code { background:transparent; padding:0; font-size:12px; }
+  .body pre code.hljs { padding: 0; background: transparent; }
+  .body table { width: 100%; margin: 12px 0; }
+  .body table th { background: #1a1d24; font-weight: 600; }
+  .body hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+  .body img { max-width: 100%; border-radius: 8px; }
+  .body ul, .body ol { margin: 8px 0; padding-left: 24px; }
+  .body li { margin: 4px 0; }
+  .body a { color: var(--accent); text-decoration: underline; }
+  .body blockquote { border-left:3px solid var(--accent); padding-left:12px; margin:8px 0; color:var(--muted); }
+  .body strong { color: #fff; }
+  .body em { color: var(--muted); }
+  .body table { border-collapse: collapse; margin: 8px 0; }
+  .body table th, .body table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
+  .body table th { background: var(--panel); }
+</style>
+</head>
+<body>
+<h1>🏛️ Agora — Ollama Cloud Council</h1>
+<div class="sub">Phase 4 — Multi-round debate with persistent sessions, markdown export, member stats. Free tier = 1 concurrent. <span id="r1-pill" class="round-pill">Round 1</span> <span id="r2-pill" class="round-pill">Round 2</span></div>
+
+<textarea id="q">Should AGI be regulated by a global body, and if so, how?</textarea>
+<div class="controls">
+  <input type="file" id="img" accept="image/*" style="display:none">
+  <button id="imgBtn" class="alt">🖼️ Add Image</button>
+  <span id="imgStatus" style="font-size:12px;color:var(--muted)"></span>
+  <input type="number" id="budget" placeholder="Token budget (0=∞)" min="0" step="500"
+    style="background:var(--panel);color:var(--text);border:1px solid var(--border);
+           border-radius:8px;padding:10px 12px;width:160px;font-family:inherit;font-size:13px">
+  <button id="go">📜 Convene</button>
+  <button id="forceAll" class="alt">📣 Force All</button>
+  <button id="skipR2" class="alt">⏭️ Skip R2</button>
+  <button id="skipVote" class="alt">🗳️ Skip Vote</button>
+  <a href="/sessions" target="_blank"><button class="alt">📚 Sessions</button></a>
+  <a href="/stats" target="_blank"><button class="alt">📊 Stats</button></a>
+</div>
+
+<div class="classify-panel" id="classify">
+  <div class="kv"><span class="k">Intent</span><span class="v" id="kv-intent">—</span></div>
+  <div><span class="k">Route</span><span id="kv-route"></span></div>
+  <div id="kv-image" style="display:none;margin-top:8px"><img id="imgPreview" style="max-width:200px;max-height:120px;border-radius:6px;border:1px solid var(--border)"></div>
+</div>
+
+<div id="voting-panel" style="display:none;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-top:20px">
+  <h3 style="margin:0 0 8px">🗳️ Council Voting</h3>
+  <div id="vote-tally" style="font-size:13px"></div>
+  <div id="vote-detail" style="margin-top:12px;font-size:13px"></div>
+  <div id="human-vote" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
+    <strong>Cast your vote:</strong>
+    <div id="vote-buttons" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px"></div>
+    <input type="text" id="vote-reason" placeholder="Why? (optional)" style="margin-top:8px;width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px">
+    <div id="vote-status" style="margin-top:6px;font-size:12px;color:var(--muted)"></div>
+  </div>
+</div>
+
+<div class="grid" id="grid"></div>
+
+<div class="footer" id="footer" style="display:none">
+  <a id="export-link" target="_blank">📥 Export Markdown</a>
+  <a id="session-link" target="_blank">🔗 Session JSON</a>
+  <span class="session-id" id="session-id"></span>
+</div>
+
+<script>
+marked.setOptions({
+  breaks: true,
+  gfm: true,
+  highlight: function(code, lang) {
+    if (lang && hljs.getLanguage(lang)) {
+      return hljs.highlight(code, { language: lang }).value;
+    }
+    return hljs.highlightAuto(code).value;
+  }
+});
+DOMPurify.addHook('afterSanitizeAttributes', function(node) {
+  if (node.tagName === 'A') {
+    node.setAttribute('target', '_blank');
+    node.setAttribute('rel', 'noopener noreferrer');
+  }
+});
+const council = [
+  {id:"herald",    emoji:"⚡", name:"The Herald",   role:"Classifies"},
+  {id:"scholar",   emoji:"🔍", name:"The Scholar",  role:"Long context"},
+  {id:"seer",      emoji:"👁️", name:"The Seer",     role:"Vision + code"},
+  {id:"sage",      emoji:"🧠", name:"The Sage",     role:"Reasoning"},
+  {id:"moderator", emoji:"🎭", name:"The Moderator",role:"Synthesis"},
+  {id:"arbiter",   emoji:"👑", name:"The Arbiter",  role:"Final word"},
+];
+
+const grid = document.getElementById("grid");
+const cards = {};
+council.forEach(m => {
+  const div = document.createElement("div");
+  div.className = "card";
+  div.id = "card-" + m.id;
+  div.innerHTML = `
+    <div class="head">
+      <span class="emoji">${m.emoji}</span>
+      <span class="name">${m.name}</span>
+      <span class="role">${m.role}</span>
+      <span class="status" id="status-${m.id}" role="status" aria-live="polite">idle</span>
+    </div>
+    <div class="body empty" id="body-${m.id}" role="status" aria-live="polite" aria-atomic="false">awaiting...</div>
+    <div class="thinking" id="think-${m.id}" style="display:none"></div>
+    <div class="meta" id="meta-${m.id}"></div>
+  `;
+  grid.appendChild(div);
+  cards[m.id] = {
+    body: document.getElementById("body-"+m.id),
+    think: document.getElementById("think-"+m.id),
+    status: document.getElementById("status-"+m.id),
+    meta: document.getElementById("meta-"+m.id),
+    card: div,
+    buffer: "",
+  };
+});
+
+const r1Pill = document.getElementById("r1-pill");
+const r2Pill = document.getElementById("r2-pill");
+
+function reset() {
+  Object.values(cards).forEach(c => {
+    c.body.className = "body empty";
+    c.body.textContent = "awaiting...";
+    c.status.textContent = "idle";
+    c.status.className = "status";
+    c.meta.textContent = "";
+    c.think.style.display = "none";
+    c.think.textContent = "";
+    c.card.classList.remove("active","skipped","round2");
+    c.buffer = "";
+  });
+  document.getElementById("classify").classList.remove("show");
+  document.getElementById("footer").style.display = "none";
+  r1Pill.classList.remove("active"); r2Pill.classList.remove("active");
+}
+
+async function convene(opts) {
+  const q = document.getElementById("q").value.trim();
+  if (!q) return;
+  document.getElementById("go").disabled = true;
+  document.getElementById("forceAll").disabled = true;
+  document.getElementById("skipR2").disabled = true;
+  document.getElementById("skipVote").disabled = true;
+  document.getElementById("imgBtn").disabled = true;
+  reset();
+
+  const budget = parseInt(document.getElementById("budget").value || "0", 10) || 0;
+  const body = {
+    question: q,
+    force_all: opts.force_all,
+    skip_round2: opts.skip_round2,
+    skip_vote: opts.skip_vote,
+    max_session_tokens: budget,
+  };
+  if (window._imageDataUrl) body.image_data_url = window._imageDataUrl;
+
+  const resp = await fetch("/api/council", {
+    method: "POST",
+    headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body),
+  });
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = "";
+  while (true) {
+    const {value, done} = await reader.read();
+    if (done) break;
+    buf += decoder.decode(value, {stream:true});
+    const lines = buf.split("\\n");
+    buf = lines.pop();
+    for (const line of lines) {
+      if (!line.startsWith("data: ")) continue;
+      handleEvent(JSON.parse(line.slice(6)));
+    }
+  }
+  document.getElementById("go").disabled = false;
+  document.getElementById("forceAll").disabled = false;
+  document.getElementById("skipR2").disabled = false;
+  document.getElementById("skipVote").disabled = false;
+  document.getElementById("imgBtn").disabled = false;
+}
+
+// Keyboard shortcuts (Phase 8)
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    e.preventDefault();
+    document.getElementById('go').click();
+  }
+  if (e.key >= '1' && e.key <= '6' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const target = e.target.tagName;
+    if (target !== 'INPUT' && target !== 'TEXTAREA') {
+      const idx = parseInt(e.key) - 1;
+      const allCards = document.querySelectorAll('.card');
+      if (allCards[idx]) {
+        allCards[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
+        allCards[idx].focus();
+      }
+    }
+  }
+  if (e.key === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    const tgt = e.target.tagName;
+    if (tgt !== 'INPUT' && tgt !== 'TEXTAREA') {
+      const panel = document.getElementById('voting-panel');
+      if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+    }
+  }
+  if (e.key === 'Escape') {
+    document.getElementById('classify').classList.remove('show');
+    const vp = document.getElementById('voting-panel');
+    if (vp) vp.style.display = 'none';
+  }
+});
+document.getElementById("go").onclick = () => convene({force_all: false, skip_round2: false, skip_vote: false});
+document.getElementById("forceAll").onclick = () => convene({force_all: true, skip_round2: false, skip_vote: false});
+document.getElementById("skipR2").onclick = () => convene({force_all: false, skip_round2: true, skip_vote: false});
+document.getElementById("skipVote").onclick = () => convene({force_all: false, skip_round2: false, skip_vote: true});
+
+// Image upload
+document.getElementById("imgBtn").onclick = () => document.getElementById("img").click();
+document.getElementById("img").onchange = async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  document.getElementById("imgStatus").textContent = "uploading...";
+  const b64 = await new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+  try {
+    const resp = await fetch("/api/upload", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({filename: file.name, data_base64: b64, mime: file.type}),
+    });
+    const data = await resp.json();
+    if (data.data_url) {
+      window._imageDataUrl = data.data_url;
+      document.getElementById("imgPreview").src = data.data_url;
+      document.getElementById("kv-image").style.display = "block";
+      document.getElementById("imgStatus").textContent = `${file.name} (${Math.round(data.size_bytes/1024)} KB)`;
+    } else {
+      document.getElementById("imgStatus").textContent = "❌ " + (data.error || "upload failed");
+    }
+  } catch (err) {
+    document.getElementById("imgStatus").textContent = "❌ " + err.message;
+  }
+};
+
+// Human vote cast
+async function castVote(memberId) {
+  if (!window._currentSessionId) return;
+  const reason = document.getElementById("vote-reason").value.trim();
+  document.getElementById("vote-status").textContent = "submitting...";
+  try {
+    const resp = await fetch(`/api/sessions/${window._currentSessionId}/vote`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({voted_for_id: memberId, reason: reason}),
+    });
+    const data = await resp.json();
+    if (data.ok) {
+      document.getElementById("vote-status").textContent = `✅ Your vote for ${memberId} recorded`;
+      // Refresh tally
+      const tallyResp = await fetch(`/api/sessions/${window._currentSessionId}/votes`);
+      const tallyData = await tallyResp.json();
+      const items = Object.entries(tallyData.tally).sort((a,b)=>b[1]-a[1]);
+      let html = "<strong>Tally (incl. your vote):</strong> ";
+      html += items.map(([id, n]) => `<span style="margin-right:12px"><strong>${id}</strong>: ${n}</span>`).join("");
+      document.getElementById("vote-tally").innerHTML = html;
+    } else {
+      document.getElementById("vote-status").textContent = "❌ " + (data.error || "failed");
+    }
+  } catch (err) {
+    document.getElementById("vote-status").textContent = "❌ " + err.message;
+  }
+}
+
+function handleEvent(evt) {
+  if (evt.type === "classify") {
+    document.getElementById("classify").classList.add("show");
+    document.getElementById("kv-intent").textContent = evt.intent;
+    const routeEl = document.getElementById("kv-route");
+    routeEl.innerHTML = "";
+    evt.route.forEach(r => {
+      const pill = document.createElement("span");
+      pill.className = "route-pill active";
+      pill.textContent = r;
+      routeEl.appendChild(pill);
+    });
+    Object.keys(cards).forEach(id => {
+      if (id === "herald") return;
+      if (!evt.route.includes(id)) {
+        cards[id].card.classList.add("skipped");
+        cards[id].status.textContent = "skipped";
+        cards[id].status.className = "status skip";
+        cards[id].body.textContent = "(not routed)";
+      }
+    });
+    r1Pill.classList.add("active");
+    return;
+  }
+  if (evt.type === "round") {
+    if (evt.round === 2) r2Pill.classList.add("active");
+    return;
+  }
+  if (evt.type === "voting_start") {
+    document.getElementById("voting-panel").style.display = "block";
+    document.getElementById("vote-tally").textContent = "Members are voting...";
+    return;
+  }
+  if (evt.type === "vote_done") {
+    const detail = document.getElementById("vote-detail");
+    const div = document.createElement("div");
+    div.innerHTML = `<strong>${evt.voter}</strong> → <strong>${evt.voted_for}</strong>: "${evt.reason}"`;
+    detail.appendChild(div);
+    return;
+  }
+  if (evt.type === "voting_tally") {
+    let html = "<strong>Tally:</strong> ";
+    const items = Object.entries(evt.tally).sort((a,b)=>b[1]-a[1]);
+    html += items.map(([id, n]) => `<span style="margin-right:12px"><strong>${id}</strong>: ${n}</span>`).join("");
+    html += `<br><span style="color:var(--accent)">🏆 Winner: <strong>${evt.winner}</strong> (${evt.winner_votes} votes)</span>`;
+    document.getElementById("vote-tally").innerHTML = html;
+    // Populate human vote buttons
+    const btnContainer = document.getElementById("vote-buttons");
+    btnContainer.innerHTML = "";
+    council.forEach(m => {
+      const btn = document.createElement("button");
+      btn.className = "alt";
+      btn.style.padding = "4px 10px";
+      btn.style.fontSize = "12px";
+      btn.textContent = `${m.emoji} ${m.name}`;
+      btn.onclick = () => castVote(m.id);
+      btnContainer.appendChild(btn);
+    });
+    return;
+  }
+  if (evt.type === "skip" && evt.phase === "vote") {
+    const detail = document.getElementById("vote-detail");
+    detail.innerHTML += `<div style="color:var(--warn)">⏭️ ${evt.member} skipped (budget)</div>`;
+    return;
+  }
+  if (evt.type === "budget_exceeded") {
+    const detail = document.getElementById("vote-detail") || document.getElementById("voting-panel");
+    detail.innerHTML += `<div style="color:var(--warn);margin-top:8px">⚠️ Budget exceeded: ${evt.tokens_used}/${evt.limit} tokens</div>`;
+    return;
+  }
+  if (evt.type === "session") {
+    document.getElementById("footer").style.display = "flex";
+    document.getElementById("session-id").textContent = "session: " + evt.session_id;
+    document.getElementById("export-link").href = "/api/sessions/" + evt.session_id + "/export.md";
+    document.getElementById("session-link").href = "/api/sessions/" + evt.session_id;
+    window._currentSessionId = evt.session_id;
+    return;
+  }
+  const c = cards[evt.member];
+  if (!c) return;
+  if (evt.type === "start") {
+    c.status.textContent = evt.round === 2 ? "round 2..." : "speaking...";
+    c.status.className = evt.round === 2 ? "status live-r2" : "status live";
+    c.body.className = "body";
+    c.body.textContent = "";
+    c.buffer = "";
+    c.card.classList.add("active");
+    if (evt.round === 2) c.card.classList.add("round2");
+  } else if (evt.type === "delta") {
+    // Accumulate raw markdown and re-render (Phase 6: streaming markdown)
+    c.buffer = (c.buffer || "") + evt.text;
+    try {
+      c.body.innerHTML = DOMPurify.sanitize(marked.parse(c.buffer));
+    } catch (e) {
+      c.body.textContent = c.buffer;
+    }
+  } else if (evt.type === "thinking") {
+    c.think.style.display = "block";
+    c.think.textContent += evt.text;
+  } else if (evt.type === "done") {
+    c.status.textContent = "done";
+    c.status.className = "status done";
+    c.meta.textContent = `R${evt.round} · ${evt.elapsed.toFixed(1)}s · ${evt.tokens} tokens`;
+    c.card.classList.remove("active");
+  } else if (evt.type === "error") {
+    c.body.textContent = "❌ " + evt.error;
+    c.status.textContent = "error";
+  }
+}
+</script>
+</body>
+</html>
+"""
+
+# --- Session list & stats HTML pages ---
+
+SESSIONS_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Agora — Sessions</title>
+<style>
+  body { background:#0f1115; color:#e7e9ee; font-family:system-ui; padding:24px; }
+  h1 { margin:0 0 16px; }
+  a { color:#7c9cff; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:10px; border-bottom:1px solid #2a2f3a; font-size:13px; }
+  th { color:#8a91a3; text-transform:uppercase; font-size:11px; letter-spacing:.5px; }
+  td.q { max-width:500px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  td.num { font-family:monospace; color:#8a91a3; }
+</style></head>
+<body>
+<h1>📚 Agora — Past Sessions</h1>
+<p><a href="/">← back to council</a></p>
+<table>
+  <tr><th>ID</th><th>Question</th><th>Intent</th><th>Total Tokens</th><th>Elapsed</th><th>Created</th></tr>
+  {rows}
+</table>
+</body></html>"""
+
+STATS_HTML = """<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Agora — Stats</title>
+<style>
+  body { background:#0f1115; color:#e7e9ee; font-family:system-ui; padding:24px; }
+  h1 { margin:0 0 16px; }
+  .kpi { display:flex; gap:16px; margin-bottom:24px; }
+  .kpi .box { background:#181b22; border:1px solid #2a2f3a; border-radius:12px; padding:16px 24px; }
+  .kpi .n { font-size:32px; font-weight:700; color:#7c9cff; }
+  .kpi .l { font-size:11px; color:#8a91a3; text-transform:uppercase; letter-spacing:.5px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:10px; border-bottom:1px solid #2a2f3a; font-size:13px; }
+  th { color:#8a91a3; text-transform:uppercase; font-size:11px; letter-spacing:.5px; }
+  td.num { font-family:monospace; color:#8a91a3; }
+  a { color:#7c9cff; }
+</style></head>
+<body>
+<h1>📊 Agora — Council Statistics</h1>
+<p><a href="/">← back to council</a></p>
+<div class="kpi">
+  <div class="box"><div class="n">{total_sessions}</div><div class="l">Total Sessions</div></div>
+  <div class="box"><div class="n">{total_responses}</div><div class="l">Member Responses</div></div>
+  <div class="box"><div class="n">{unique_members}</div><div class="l">Active Members</div></div>
+</div>
+<h3>By Member</h3>
+<table>
+  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning Tokens</th><th>Avg Latency</th></tr>
+  {member_rows}
+</table>
+</body></html>"""
+
+
+@app.get("/", response_class=HTMLResponse)
+async def root():
+    return HTML
+
+
+@app.get("/health")
+async def health():
+    return {"status": "ok", "council_size": len(COUNCIL), "db_path": str(DB_PATH)}
+
+
+@app.get("/stats", response_class=HTMLResponse)
+async def stats_page():
+    stats = db_stats()
+    member_rows = "\n".join(
+        f"<tr><td>{m['name']}</td><td class='num'>{m['calls']}</td>"
+        f"<td class='num'>{m['tokens']:,}</td>"
+        f"<td class='num'>{m['reasoning_tokens']:,}</td>"
+        f"<td class='num'>{m['avg_elapsed']}s</td></tr>"
+        for m in stats["by_member"]
+    )
+    member_rows_html = member_rows or "<tr><td colspan='5'>no sessions yet</td></tr>"
+    return (STATS_HTML
+            .replace("{total_sessions}", str(stats["total_sessions"]))
+            .replace("{total_responses}", str(stats["total_responses"]))
+            .replace("{unique_members}", str(len(stats["by_member"])))
+            .replace("{member_rows}", member_rows_html))
+
+
+@app.get("/sessions", response_class=HTMLResponse)
+async def sessions_page():
+    sessions = db_list_sessions()
+    import datetime
+    rows = []
+    for s in sessions:
+        ts = datetime.datetime.fromtimestamp(s["created_at"]).strftime("%Y-%m-%d %H:%M")
+        rows.append(
+            f"<tr><td><a href='/api/sessions/{s['id']}'>{s['id'][:8]}</a></td>"
+            f"<td class='q'>{s['question']}</td>"
+            f"<td>{s['intent'] or '—'}</td>"
+            f"<td class='num'>{s['total_tokens'] or 0:,}</td>"
+            f"<td class='num'>{(s['elapsed_total'] or 0):.1f}s</td>"
+            f"<td class='num'>{ts}</td></tr>"
+        )
+    rows_html = "\n".join(rows) or "<tr><td colspan='6'>no sessions yet</td></tr>"
+    return SESSIONS_HTML.replace("{rows}", rows_html)
+
+
+@app.get("/api/sessions/{session_id}")
+async def get_session(session_id: str):
+    data = db_get_session(session_id)
+    if not data:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    data["votes"] = db_get_votes(session_id)
+    # Add tally
+    tally = {}
+    for v in data["votes"]:
+        tally[v["voted_for_id"]] = tally.get(v["voted_for_id"], 0) + 1
+    data["vote_tally"] = tally
+    return JSONResponse(data)
+
+
+@app.get("/api/sessions/{session_id}/export.md")
+async def export_session(session_id: str):
+    data = db_get_session(session_id)
+    if not data:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    md = [f"# Agora Session: {data['question']}\n"]
+    md.append(f"**Intent:** {data['intent'] or '—'}  ")
+    md.append(f"**Route:** {', '.join(data['route'])}  ")
+    md.append(f"**Created:** {data['created_at']}  ")
+    md.append(f"**Total tokens:** {data['total_tokens']:,}  ")
+    md.append(f"**Elapsed:** {data['elapsed_total']:.1f}s\n")
+    md.append("---\n")
+    # Group by round
+    rounds = {}
+    for r in data["responses"]:
+        rounds.setdefault(r["round"], []).append(r)
+    for round_num in sorted(rounds.keys()):
+        md.append(f"\n## Round {round_num}\n")
+        for r in rounds[round_num]:
+            md.append(f"\n### {r['member_name']} ({r['member_id']})\n")
+            md.append(f"_{r['elapsed']:.1f}s · {r['tokens']} tokens ({r['reasoning_tokens']} reasoning)_\n")
+            md.append(r["text"])
+            md.append("\n")
+
+    # Add voting section
+    votes = db_get_votes(data["id"])
+    if votes:
+        md.append("\n## 🗳️ Council Voting\n")
+        tally = {}
+        for v in votes:
+            tally[v["voted_for_id"]] = tally.get(v["voted_for_id"], 0) + 1
+        sorted_tally = sorted(tally.items(), key=lambda x: -x[1])
+        md.append("\n### Tally\n")
+        for mid, count in sorted_tally:
+            md.append(f"- **{mid}**: {count} vote{'s' if count != 1 else ''}")
+        if sorted_tally:
+            md.append(f"\n🏆 **Winner:** {sorted_tally[0][0]} ({sorted_tally[0][1]} votes)\n")
+        md.append("\n### Individual Votes\n")
+        for v in votes:
+            md.append(f"- **{v['voter_id']}** → **{v['voted_for_id']}**: \"{v.get('reason', '')}\"")
+    return StreamingResponse(iter(["\n".join(md)]), media_type="text/markdown",
+                             headers={"Content-Disposition": f'attachment; filename="agora-{session_id[:8]}.md"'})
+
+
+@app.get("/api/stats")
+async def stats_json():
+    return db_stats()
+
+
+# --- Phase 6: Council templates marketplace ---
+
+@app.get("/api/templates")
+async def list_templates():
+    """List available council templates (Phase 6 marketplace)."""
+    return {
+        "templates": [
+            {
+                "id": t["id"],
+                "name": t["name"],
+                "emoji": t["emoji"],
+                "description": t["description"],
+                "members": [m["id"] for m in t["members"]],
+            }
+            for t in TEMPLATES
+        ]
+    }
+
+
+@app.post("/api/council/from-template")
+async def council_from_template(request: Request):
+    """Run a deliberation using a pre-built template (Phase 6 marketplace)."""
+    body = await request.json()
+    template_id = body.get("template") or body.get("template_id") or ""
+    question = body.get("question", "").strip()
+    force_all = bool(body.get("force_all", False))
+    skip_round2 = bool(body.get("skip_round2", False))
+    skip_vote = bool(body.get("skip_vote", False))
+    image_data_url = body.get("image_data_url") or None
+    max_session_tokens = int(body.get("max_session_tokens", 0) or 0)
+
+    if not template_id:
+        return {"error": "template is required"}
+    if not question:
+        return {"error": "question is required"}
+
+    overrides_list = resolve_members(template_id)
+    if overrides_list is None:
+        return {"error": f"unknown template '{template_id}'", "available": [t["id"] for t in TEMPLATES]}
+
+    # Convert list -> dict keyed by member_id for stream_council
+    member_overrides = {ov["id"]: ov for ov in overrides_list if "id" in ov}
+
+    # Build a route from the override member IDs (templates don't include herald — Herald already classified)
+    # If force_all is True, use the full COUNCIL set as fallback
+    if force_all:
+        route = None  # stream_council will use default
+    else:
+        route = list(member_overrides.keys())
+
+    return StreamingResponse(
+        stream_council(question, force_all, skip_round2, skip_vote,
+                       image_data_url=image_data_url,
+                       max_session_tokens=max_session_tokens,
+                       member_overrides=member_overrides),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Retry-After": "3"},
+    )
+
+
+# --- Phase 6: async background deliberation ---
+
+@app.post("/api/council/async")
+async def council_async(request: Request):
+    """Queue a background deliberation. Returns immediately with session_id (Phase 6)."""
+    body = await request.json()
+    question = body.get("question", "").strip()
+    force_all = bool(body.get("force_all", False))
+    skip_round2 = bool(body.get("skip_round2", False))
+    skip_vote = bool(body.get("skip_vote", False))
+    image_data_url = body.get("image_data_url") or None
+    max_session_tokens = int(body.get("max_session_tokens", 0) or 0)
+    template_id = (body.get("template") or body.get("template_id") or "").strip()
+
+    if not question:
+        return {"error": "question is required"}
+
+    # Pre-generate a session_id so the caller can poll status immediately
+    session_id = str(uuid.uuid4())[:12]
+
+    # Resolve overrides if a template was named
+    member_overrides = None
+    if template_id:
+        overrides_list = resolve_members(template_id)
+        if overrides_list is None:
+            return {"error": f"unknown template '{template_id}'"}
+        member_overrides = {ov["id"]: ov for ov in overrides_list if "id" in ov}
+
+    ASYNC_TASKS[session_id] = {
+        "status": "queued",
+        "started_at": None,
+        "finished_at": None,
+        "question": question,
+        "total_tokens": 0,
+        "error": None,
+    }
+
+    # Fire-and-forget background task. Use the default loop's create_task.
+    loop = _asyncio.get_event_loop()
+    loop.create_task(_run_async_council(
+        session_id, question,
+        force_all=force_all, skip_round2=skip_round2, skip_vote=skip_vote,
+        image_data_url=image_data_url, max_session_tokens=max_session_tokens,
+        member_overrides=member_overrides,
+    ))
+
+    return {
+        "session_id": session_id,
+        "status": "queued",
+        "poll_url": f"/api/council/async/{session_id}",
+        "export_url": f"/api/sessions/{session_id}/export.md",
+    }
+
+
+@app.get("/api/council/async/{session_id}")
+async def get_async_status(session_id: str):
+    """Check status of a background deliberation (Phase 6)."""
+    task = ASYNC_TASKS.get(session_id)
+    if not task:
+        # Maybe session_id is already complete and we lost it from memory — check DB
+        try:
+            conn = sqlite3.connect(DB_PATH)
+            row = conn.execute(
+                "SELECT id, question, elapsed_total, total_tokens, created_at FROM sessions WHERE id = ?",
+                (session_id,)).fetchone()
+            conn.close()
+        except Exception:
+            row = None
+        if row:
+            return {
+                "session_id": session_id,
+                "status": "completed",
+                "note": "session in DB but not in memory (likely server restart)",
+                "found_in_db": True,
+                "elapsed": row[2],
+                "total_tokens": row[3],
+                "question": row[1],
+            }
+        return JSONResponse({"error": "unknown session_id", "session_id": session_id}, status_code=404)
+
+    payload = {
+        "session_id": session_id,
+        "status": task["status"],
+        "question": task["question"],
+        "started_at": task["started_at"],
+        "finished_at": task["finished_at"],
+        "total_tokens": task.get("total_tokens", 0),
+        "elapsed": task.get("elapsed"),
+    }
+    if task.get("error"):
+        payload["error"] = task["error"]
+    return payload
+
+
+# --- Orchestration ---
+
+CLASSIFIER_PROMPT = """Classify the user query. Output strict JSON only — no prose, no markdown fences.
+
+Schema: {"intent":"<short phrase>","route":["<member_id>"]}
+
+Members:
+- scholar: long docs, research, synthesis, RAG
+- seer: vision, images, code, diagrams, creative, visual
+- sage: deep reasoning, math, logic, careful analysis
+- moderator: synthesis, balance, multi-perspective (only for contested/multi-faceted)
+- arbiter: ALWAYS include (final synthesis)
+
+Rules:
+- Always include "arbiter".
+- Include "moderator" when there are multiple competing perspectives.
+- Be conservative — skip members that don't add value (free tier).
+
+Query: {question}
+
+JSON:"""
+
+MODERATOR_SYNTHESIS_PROMPT = """You are The Moderator. Read the council's round-1 responses below and produce TWO things:
+1. A 2-3 sentence synthesis of agreements and tensions
+2. ONE sharp follow-up question that, when answered, would resolve the strongest point of disagreement
+
+Topic: {question}
+
+Round 1 voices:
+{voices}
+
+Output format:
+SYNTHESIS: <2-3 sentences>
+FOLLOWUP: <one sharp question>
+"""
+
+
+async def classify(question: str) -> dict:
+    prompt = CLASSIFIER_PROMPT.replace("{question}", question)
+    try:
+        resp = await client.chat.completions.create(
+            model="gpt-oss:20b-cloud",
+            messages=[
+                {"role": "system", "content": "You output strict JSON only. No prose."},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=600,
+            temperature=0.1,
+        )
+        text = resp.choices[0].message.content.strip()
+        if text.startswith("```"):
+            text = text.split("```", 2)[1]
+            if text.startswith("json"):
+                text = text[4:]
+            text = text.strip()
+        data = json.loads(text)
+        raw_route = data.get("route") or data.get("members") or []
+        valid = {m["id"] for m in COUNCIL}
+        route = [r for r in raw_route if r in valid]
+        if "arbiter" not in route:
+            route.append("arbiter")
+        if not route or route == ["arbiter"]:
+            route = ["sage", "arbiter"]
+        return {"intent": data.get("intent", ""), "route": route}
+    except Exception as e:
+        return {"intent": f"(classifier fallback: {e})", "route": ["sage", "arbiter"]}
+
+
+async def call_member(
+    member: dict,
+    messages: list,
+    max_tokens: Optional[int] = None,
+    image_data_url: Optional[str] = None,
+) -> AsyncGenerator[dict, None]:
+    """Stream a member's response given a fully-built messages array.
+    If image_data_url is provided, the last user message is converted to a
+    multi-content array with the image + text (Ollama vision format).
+    """
+    if max_tokens is None:
+        if member["model"] in ("nemotron-3-super", "nemotron-3-ultra", "nemotron-3-nano:30b-cloud"):
+            max_tokens = 1200
+        else:
+            max_tokens = 500
+
+    # Inject image into the last user message if provided + model supports vision
+    if image_data_url and member["model"] == "gemma4:31b":
+        # Find the last user message and convert to multi-content
+        for i in range(len(messages) - 1, -1, -1):
+            if messages[i]["role"] == "user":
+                original_text = messages[i]["content"]
+                messages[i] = {
+                    "role": "user",
+                    "content": [
+                        {"type": "image_url", "image_url": {"url": image_data_url}},
+                        {"type": "text", "text": original_text},
+                    ],
+                }
+                break
+
+    yield {"type": "start", "member": member["id"]}
+    t0 = time.time()
+    text_chunks = []
+    token_count = 0
+    reasoning_count = 0
+    try:
+        stream = await client.chat.completions.create(
+            model=member["model"],
+            messages=messages,
+            max_tokens=max_tokens,
+            temperature=0.7,
+            stream=True,
+        )
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if getattr(delta, "content", None):
+                text = delta.content
+                text_chunks.append(text)
+                token_count += 1
+                yield {"type": "delta", "member": member["id"], "text": text}
+            if getattr(delta, "reasoning", None):
+                reasoning_count += 1
+                yield {"type": "thinking", "member": member["id"], "text": "💭 " + delta.reasoning}
+    except Exception as e:
+        yield {"type": "error", "member": member["id"], "error": str(e)}
+
+    elapsed = time.time() - t0
+    full_text = "".join(text_chunks)
+    yield {
+        "type": "done", "member": member["id"],
+        "elapsed": elapsed, "tokens": token_count,
+        "reasoning_tokens": reasoning_count,
+        "_full_text": full_text,
+        "_member_name": member["name"],
+    }
+
+
+VOTING_PROMPT = """You are {voter_name}. The council just deliberated on this topic:
+
+Topic: {question}
+
+Members' responses:
+{voices}
+
+Read all responses. Vote for the SINGLE best response (it can be your own, or another member's). Reply in STRICT JSON with no other text:
+{{"voted_for": "<member_id>", "reason": "<one sentence, max 25 words>"}}
+
+Valid member IDs: {valid_ids}
+JSON:"""
+
+
+async def stream_council(question: str, force_all: bool, skip_round2: bool,
+                          skip_vote: bool = False,
+                          image_data_url: Optional[str] = None,
+                          max_session_tokens: int = 0,
+                          member_overrides: Optional[dict] = None,
+                          session_id: Optional[str] = None,
+                          last_event_id: str = '' ) -> AsyncGenerator[str, None]:
+    """Phase 4+ multi-round orchestration with persistence.
+
+    member_overrides: optional dict mapping member_id -> {name, system, emoji, role}
+    used when the council is invoked via a template. The override name/system
+    flows into DB persistence and SSE events; the model tag stays from COUNCIL_BY_ID.
+    session_id: optional pre-generated id (Phase 6: async). If None, generate fresh.
+    """
+    overrides = member_overrides or {}
+    if session_id is None:
+        session_id = str(uuid.uuid4())[:12]
+    event_id = 0
+    if last_event_id:
+        print(f"[SSE reconnect] client sent Last-Event-ID: {last_event_id}", file=sys.stderr)
+    event_id += 1
+    yield f"id: {event_id}\nretry: 3000\n\n"
+    event_id += 1
+    yield f"id: {event_id}\ndata: {json.dumps({'type':'session','session_id':session_id})}\n\n"
+    event_id += 1
+    yield f"id: {event_id}\n: heartbeat\n\n"  # Initial keepalive (SSE comment = no client event)
+
+    t_start = time.time()
+    if overrides:
+        # Template path: skip the classifier; use override IDs as the route (Phase 6)
+        template_ids = [ov.get('id') for ov in overrides.values()]
+        classification = {
+            "intent": "(template: " + ", ".join(template_ids) + ")",
+            "route": list(overrides.keys()),
+        }
+    else:
+        classification = await classify(question)
+    event_id += 1
+    yield f"id: {event_id}\ndata: {json.dumps({'type':'classify', **classification})}\n\n"
+    route = classification["route"]
+
+    # If image is provided, ensure Seer is in route
+    if image_data_url and "seer" not in route:
+        route.append("seer")
+
+    if force_all and not overrides:
+        route = ["scholar", "seer", "sage", "moderator", "arbiter"]
+    elif force_all:
+        # Template in use — expand to all template members + arbiter if not present
+        route = list(overrides.keys())
+
+    # Token budget tracking
+    tokens_used = 0
+    over_budget = False
+
+    def budget_check():
+        return max_session_tokens > 0 and tokens_used >= max_session_tokens
+
+    # Round 1
+    round1_members = [COUNCIL_BY_ID[r] for r in route if r not in ("herald", "arbiter")]
+    round1_voices = {}
+    total_tokens = 0
+    for member in round1_members:
+        # Apply template override (Phase 6: templates marketplace)
+        ov = overrides.get(member["id"])
+        if ov:
+            member = {**member, **ov}
+        if budget_check():
+            over_budget = True
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':member['id'],'reason':'session_token_budget'})}\n\n"
+            continue
+        messages = [
+            {"role": "system", "content": member["system"]},
+            {"role": "user", "content": question},
+        ]
+        # Pass image only to vision-capable models (gemma4)
+        member_image = image_data_url if member["model"] == "gemma4:31b" else None
+        full_text = ""
+        for event in []:  # placeholder
+            pass
+        async for event in call_member(member, messages, image_data_url=member_image):
+            event["round"] = 1
+            if event["type"] == "delta":
+                full_text += event["text"]
+            if event["type"] == "done":
+                tokens_used += event["tokens"]
+                total_tokens += event["tokens"]
+                db_save_response(session_id, member["id"], member["name"], 1,
+                                 full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
+        round1_voices[member["id"]] = full_text.strip()
+
+    event_id += 1
+    yield f"id: {event_id}\n: heartbeat\n\n"  # Keepalive after round-1 members
+
+    # Arbiter R1
+    if "arbiter" in route:
+        if budget_check():
+            over_budget = True
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':'arbiter','reason':'session_token_budget'})}\n\n"
+        else:
+            arbiter = COUNCIL_BY_ID["arbiter"]
+            arbiter_ov = overrides.get("arbiter")
+            if arbiter_ov:
+                arbiter = {**arbiter, **arbiter_ov}
+            arbiter_messages = [
+                {"role": "system", "content": arbiter["system"]},
+                {"role": "user", "content":
+                    f"Topic: {question}\n\n"
+                    f"Round 1 voices:\n" +
+                    "\n".join(f"- {COUNCIL_BY_ID[mid]['name']}: {voice}" for mid, voice in round1_voices.items()) +
+                    "\n\nCite which members said what, then write the strongest synthesis."}
+            ]
+            full_text = ""
+            async for event in call_member(arbiter, arbiter_messages, max_tokens=600):
+                event["round"] = 1
+                if event["type"] == "delta":
+                    full_text += event["text"]
+                if event["type"] == "done":
+                    tokens_used += event["tokens"]
+                    total_tokens += event["tokens"]
+                    db_save_response(session_id, "arbiter", "The Arbiter", 1,
+                                     full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+                event_id += 1
+                yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
+
+    # Voting phase: each member votes on the best response (if round-1 voices exist)
+    event_id += 1
+    yield f"id: {event_id}\ndata: {json.dumps({'type':'debug_vote_phase','skip_vote':skip_vote,'round1_keys':list(round1_voices.keys())})}\n\n"
+    if not skip_vote and round1_voices:
+        event_id += 1
+        yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_start'})}\n\n"
+        # Use only round-1 voices (not full debate) for clarity
+        # Apply overrides so template-customized names show up in voting
+        voters = [{**m, **(overrides.get(m["id"]) or {})} for m in round1_members]
+        valid_ids = sorted({m["id"] for m in voters} | {"arbiter"})
+        vote_voices_block = "\n".join(
+            f"- {COUNCIL_BY_ID[mid]['name']} ({mid}): {voice[:300]}"  # truncate to keep tokens low
+            for mid, voice in round1_voices.items()
+        )
+        vote_tally = {}
+        for voter in voters:
+            if budget_check():
+                over_budget = True
+                event_id += 1
+                yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':voter['id'],'reason':'session_token_budget','phase':'vote'})}\n\n"
+                continue
+            prompt = VOTING_PROMPT.replace("{voter_name}", voter["name"]) \
+                                   .replace("{question}", question) \
+                                   .replace("{voices}", vote_voices_block) \
+                                   .replace("{valid_ids}", ", ".join(valid_ids))
+            messages = [
+                {"role": "system", "content": voter["system"]},
+                {"role": "user", "content": prompt},
+            ]
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_start','voter':voter['id']})}\n\n"
+            try:
+                resp = await client.chat.completions.create(
+                    model=voter["model"],
+                    messages=messages,
+                    max_tokens=600,
+                    temperature=0.2,
+                )
+                vote_text = resp.choices[0].message.content.strip() if resp.choices[0].message.content else ""
+                if vote_text.startswith("```"):
+                    vote_text = vote_text.split("```", 2)[1]
+                    if vote_text.startswith("json"):
+                        vote_text = vote_text[4:]
+                    vote_text = vote_text.strip()
+                if not vote_text:
+                    # Reasoning model — no visible content. Capture reasoning instead.
+                    reasoning = getattr(resp.choices[0].message, "reasoning", "") or ""
+                    event_id += 1
+                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':f'(empty content) reasoning={reasoning[:200]}'})}\n\n"
+                    continue
+                try:
+                    vote_data = json.loads(vote_text)
+                except json.JSONDecodeError as je:
+                    event_id += 1
+                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200]})}\n\n"
+                    continue
+                voted_for = vote_data.get("voted_for", "")
+                reason = vote_data.get("reason", "")
+                if voted_for in valid_ids:
+                    db_save_vote(session_id, voter["id"], voted_for, reason)
+                    vote_tally[voted_for] = vote_tally.get(voted_for, 0) + 1
+                    event_id += 1
+                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_done','voter':voter['id'],'voted_for':voted_for,'reason':reason})}\n\n"
+                else:
+                    event_id += 1
+                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200]})}\n\n"
+                # Count usage
+                if resp.usage:
+                    tokens_used += resp.usage.total_tokens
+                    total_tokens += resp.usage.total_tokens
+            except Exception as e:
+                event_id += 1
+                yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_error','voter':voter['id'],'error':str(e)[:200]})}\n\n"
+
+        if vote_tally:
+            winner = max(vote_tally.items(), key=lambda x: x[1])
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_tally','tally':vote_tally,'winner':winner[0],'winner_votes':winner[1]})}\n\n"
+
+    if skip_round2:
+        elapsed_total = time.time() - t_start
+        db_save_session(session_id, question, classification["intent"], route, elapsed_total, total_tokens)
+        return
+
+    if not round1_voices:
+        elapsed_total = time.time() - t_start
+        db_save_session(session_id, question, classification["intent"], route, elapsed_total, total_tokens)
+        return
+
+    event_id += 1
+    yield f"id: {event_id}\ndata: {json.dumps({'type':'round','round':2})}\n\n"
+
+    voices_block = "\n".join(
+        f"- {COUNCIL_BY_ID[mid]['name']} ({mid}): {voice}" for mid, voice in round1_voices.items()
+    )
+
+    moderator = COUNCIL_BY_ID.get("moderator")
+    mod_ov = overrides.get("moderator")
+    if moderator and mod_ov:
+        moderator = {**moderator, **mod_ov}
+    followup = ""
+    if moderator and moderator["id"] in route:
+        if budget_check():
+            over_budget = True
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':'moderator','reason':'session_token_budget'})}\n\n"
+        else:
+            moderator_prompt = MODERATOR_SYNTHESIS_PROMPT.replace("{question}", question).replace("{voices}", voices_block)
+            mod_messages = [
+                {"role": "system", "content": moderator["system"]},
+                {"role": "user", "content": moderator_prompt},
+            ]
+            mod_text = ""
+            async for event in call_member(moderator, mod_messages, max_tokens=300):
+                event["round"] = 2
+                if event["type"] == "delta":
+                    mod_text += event["text"]
+                if event["type"] == "done":
+                    tokens_used += event["tokens"]
+                    total_tokens += event["tokens"]
+                    db_save_response(session_id, "moderator", "The Moderator", 2,
+                                     mod_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+                event_id += 1
+                yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
+            if "FOLLOWUP:" in mod_text:
+                followup = mod_text.split("FOLLOWUP:", 1)[1].strip().split("\n")[0]
+            else:
+                sentences = mod_text.strip().split(".")
+                followup = (sentences[-2] + ".").strip() if len(sentences) > 1 else mod_text.strip()
+
+    if not followup:
+        followup = "Given the strongest point of disagreement above, which side is right and why?"
+
+    round2_voices = {}
+    for member in round1_members:
+        # Apply override again (fresh per-iteration since round 1 rebound member)
+        ov2 = overrides.get(member["id"])
+        if ov2:
+            member = {**member, **ov2}
+        if budget_check():
+            over_budget = True
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':member['id'],'reason':'session_token_budget','round':2})}\n\n"
+            continue
+        member_messages = [
+            {"role": "system", "content": member["system"]},
+            {"role": "user", "content":
+                f"Topic: {question}\n\n"
+                f"Other council members' round-1 responses:\n{voices_block}\n\n"
+                f"Moderator's follow-up: {followup}\n\n"
+                f"Answer the follow-up. Reference other members where relevant. Keep under 200 words."}
+        ]
+        full_text = ""
+        async for event in call_member(member, member_messages, max_tokens=300):
+            event["round"] = 2
+            if event["type"] == "delta":
+                full_text += event["text"]
+            if event["type"] == "done":
+                tokens_used += event["tokens"]
+                total_tokens += event["tokens"]
+                db_save_response(session_id, member["id"], member["name"], 2,
+                                 full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
+        round2_voices[member["id"]] = full_text.strip()
+
+    if "arbiter" in route:
+        if budget_check():
+            over_budget = True
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':'arbiter','reason':'session_token_budget','round':2})}\n\n"
+        else:
+            arbiter = COUNCIL_BY_ID["arbiter"]
+            arbiter_ov = overrides.get("arbiter")
+            if arbiter_ov:
+                arbiter = {**arbiter, **arbiter_ov}
+            # Use override names if present (Phase 6: templates)
+            all_voices = "\n\n".join(
+                f"--- {overrides.get(mid, {}).get('name', COUNCIL_BY_ID[mid]['name'])} ROUND 1 ---\n{voices1}\n--- ROUND 2 ---\n{round2_voices.get(mid, '(no response)')}"
+                for mid, voices1 in round1_voices.items()
+            )
+            arbiter_messages = [
+                {"role": "system", "content": arbiter["system"]},
+                {"role": "user", "content":
+                    f"Topic: {question}\n\n"
+                    f"Moderator's follow-up: {followup}\n\n"
+                    f"All voices (Rounds 1 & 2):\n{all_voices}\n\n"
+                    f"Write the final, decisive synthesis. Cite members."}
+            ]
+            full_text = ""
+            async for event in call_member(arbiter, arbiter_messages, max_tokens=600):
+                event["round"] = 2
+                if event["type"] == "delta":
+                    full_text += event["text"]
+                if event["type"] == "done":
+                    tokens_used += event["tokens"]
+                    total_tokens += event["tokens"]
+                    db_save_response(session_id, "arbiter", "The Arbiter", 2,
+                                     full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+                event_id += 1
+                yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
+
+    if over_budget:
+        event_id += 1
+        yield f"id: {event_id}\ndata: {json.dumps({'type':'budget_exceeded','tokens_used':tokens_used,'limit':max_session_tokens})}\n\n"
+
+    event_id += 1
+    yield f"id: {event_id}\n: heartbeat\n\n"  # Final keepalive before session save
+
+    elapsed_total = time.time() - t_start
+    db_save_session(session_id, question, classification["intent"], route, elapsed_total, total_tokens)
+
+
+@app.post("/api/upload")
+async def upload_image(request: Request):
+    """Accept an image upload, return a data URL the UI can pass back to /api/council."""
+    import base64
+    body = await request.json()
+    filename = body.get("filename", "image")
+    b64 = body.get("data_base64", "")
+    mime = body.get("mime", "image/png")
+    if not b64:
+        return JSONResponse({"error": "data_base64 required"}, status_code=400)
+    # Strip data URL prefix if present
+    if "," in b64:
+        b64 = b64.split(",", 1)[1]
+    # Size cap: ~5MB decoded (~7MB base64) — keep free-tier friendly
+    if len(b64) > 7_000_000:
+        return JSONResponse({"error": "image too large (max ~5MB)"}, status_code=413)
+    data_url = f"data:{mime};base64,{b64}"
+    return {"data_url": data_url, "filename": filename, "size_bytes": len(b64) * 3 // 4}
+
+
+@app.post("/api/council")
+async def council(request: Request):
+    body = await request.json()
+    last_event_id = request.headers.get('last-event-id', '')
+    question = body.get("question", "").strip()
+    force_all = bool(body.get("force_all", False))
+    skip_round2 = bool(body.get("skip_round2", False))
+    skip_vote = bool(body.get("skip_vote", False))
+    image_data_url = body.get("image_data_url") or None
+    max_session_tokens = int(body.get("max_session_tokens", 0) or 0)
+    if not question:
+        return {"error": "question is required"}
+    return StreamingResponse(
+        stream_council(question, force_all, skip_round2, skip_vote,
+                       image_data_url=image_data_url,
+                       max_session_tokens=max_session_tokens,
+                       last_event_id=last_event_id),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.post("/api/sessions/{session_id}/vote")
+async def submit_vote(session_id: str, request: Request):
+    """Human votes on which council member gave the best response."""
+    body = await request.json()
+    voted_for = body.get("voted_for_id", "").strip()
+    reason = body.get("reason", "").strip()
+    if not voted_for:
+        return JSONResponse({"error": "voted_for_id required"}, status_code=400)
+    valid = {m["id"] for m in COUNCIL}
+    if voted_for not in valid:
+        return JSONResponse({"error": f"invalid member_id; choose from {sorted(valid)}"}, status_code=400)
+    session = db_get_session(session_id)
+    if not session:
+        return JSONResponse({"error": "session not found"}, status_code=404)
+    db_save_vote(session_id, "human", voted_for, reason)
+    return {"ok": True, "voted_for": voted_for}
+
+
+@app.get("/api/sessions/{session_id}/votes")
+async def get_votes(session_id: str):
+    """Tally all votes (member-to-member + human)."""
+    member_votes = db_get_votes(session_id)
+    # Group by voted_for
+    tally = {}
+    for v in member_votes:
+        tally[v["voted_for_id"]] = tally.get(v["voted_for_id"], 0) + 1
+    return {"session_id": session_id, "votes": member_votes, "tally": tally}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="127.0.0.1", port=8765)

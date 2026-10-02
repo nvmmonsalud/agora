@@ -1,0 +1,25 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local database (live data — never commit)
+agora.db
+agora.db-shm
+agora.db-wal
+*.db.bak
+*.db.*.bak
+
+# Secrets
+.env
+.env.*
+
+# macOS
+.DS_Store
+
+# Baseline marker created by the Phase-7 hardening plan
+.baseline-commit
