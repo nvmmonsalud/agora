@@ -495,9 +495,6 @@ HTML = """<!DOCTYPE html>
   --r1: 6px; --r2: 10px; --r3: 999px;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
   --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-  /* Legacy aliases so older inline styles keep resolving. */
-  --bg: var(--void); --panel: var(--s1); --border: var(--line);
-  --muted: var(--text-2); --ok: var(--accent-2); --r2c: var(--accent);
 }
 * { box-sizing: border-box; }
 body {
@@ -1356,10 +1353,7 @@ function handleEvent(evt) {
 
 # --- Session list & stats HTML pages ---
 
-SESSIONS_HTML = """<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Agora — Sessions</title>
-<style>
-:root {
+PAGE_CSS = """:root {
   --void:#08090a; --s1:#0f1011; --s2:#161718; --s3:#1c1d20;
   --line:#23252a; --line-2:#303338;
   --text:#f7f8f8; --text-body:#d4d7dc; --text-2:#8a8f98; --text-3:#5c6169;
@@ -1396,85 +1390,51 @@ td.q { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space:
   color: var(--text); font-variant-numeric: tabular-nums; }
 .kpi .l { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
   color: var(--text-3); margin-top: 5px; }
-.note { font-size: 12px; color: var(--text-3); margin-top: 16px; max-width: 72ch; line-height: 1.6; }
-</style></head>
-<body>
-<div class="masthead">
-  <div><div class="eyebrow">Archive</div><h1>Past sessions</h1></div>
-  <a href="/">Back to council</a>
-</div>
-<table>
-  <tr><th>Session</th><th>Question</th><th>Intent</th><th>Tokens</th><th>Elapsed</th><th>Created</th></tr>
-  {rows}
-</table>
-</body></html>"""
+.note { font-size: 12px; color: var(--text-3); margin-top: 16px; max-width: 72ch; line-height: 1.6; }"""
 
-STATS_HTML = """<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>Agora — Stats</title>
-<style>
-:root {
-  --void:#08090a; --s1:#0f1011; --s2:#161718; --s3:#1c1d20;
-  --line:#23252a; --line-2:#303338;
-  --text:#f7f8f8; --text-body:#d4d7dc; --text-2:#8a8f98; --text-3:#5c6169;
-  --accent:#6470e8; --accent-2:#8f97f2; --accent-bg:rgba(100,112,232,.12);
-  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0 auto; max-width: 1180px; padding: 40px 32px 64px;
-  background: var(--void); color: var(--text-body);
-  font-family: var(--sans); font-size: 14px; line-height: 1.55;
-  font-feature-settings: "cv01", "ss03"; -webkit-font-smoothing: antialiased;
-}
-h1 { font-size: 19px; font-weight: 560; letter-spacing: -0.021em; color: var(--text); margin: 0; }
-h3 { font-size: 13px; font-weight: 560; color: var(--text); margin: 28px 0 10px; letter-spacing: -0.006em; }
-.eyebrow { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em;
-  text-transform: uppercase; color: var(--text-3); }
-a { color: var(--accent-2); text-decoration: none; } a:hover { color: var(--text); }
-.masthead { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
-table { border-collapse: collapse; width: 100%; }
-th { text-align: left; padding: 0 12px 8px 0; border-bottom: 1px solid var(--line);
-  font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em;
-  text-transform: uppercase; color: var(--text-3); }
-td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text-body); }
-tr:last-child td { border-bottom: 0; }
-td.num, .num { font-family: var(--mono); font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-td.q { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-/* KPI row: hairline dividers from a 1px grid gap, no nested cards. */
-.kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px;
-  background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
-.kpi .box { background: var(--s1); padding: 15px 16px; }
-.kpi .n { font-family: var(--mono); font-size: 26px; font-weight: 500; letter-spacing: -0.02em;
-  color: var(--text); font-variant-numeric: tabular-nums; }
-.kpi .l { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
-  color: var(--text-3); margin-top: 5px; }
-.note { font-size: 12px; color: var(--text-3); margin-top: 16px; max-width: 72ch; line-height: 1.6; }
-</style></head>
-<body>
-<div class="masthead">
-  <div><div class="eyebrow">Ledger</div><h1>Council statistics</h1></div>
-  <a href="/">Back to council</a>
-</div>
-<div class="kpi">
-  <div class="box"><div class="n">{total_sessions}</div><div class="l">Sessions</div></div>
-  <div class="box"><div class="n">{total_responses}</div><div class="l">Member responses</div></div>
-  <div class="box"><div class="n">{unique_members}</div><div class="l">Active members</div></div>
-  <div class="box"><div class="n">{estimated_responses}</div><div class="l">Pre-fix token rows</div></div>
-</div>
-<h3>By member</h3>
-<table>
-  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning tokens</th><th>Avg latency</th></tr>
-  {member_rows}
-</table>
-<h3>Today — per model</h3>
-<table>
-  <tr><th>Model</th><th>Calls</th><th>Tokens</th></tr>
-  {today_rows}
-</table>
-<p class="note">Provider-reported usage. The free tier allows one concurrent request and resets
-every 5h / 7d; a single deliberation is 8+ calls.</p>
-</body></html>"""
+def _page(title, eyebrow, heading, body):
+    """Secondary pages share PAGE_CSS so their palettes cannot drift apart.
+    Each page previously carried its own copy, which is how one of them kept a
+    one-off accent colour after the redesign."""
+    return (
+        '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>' + title
+        + '</title>\n<style>\n' + PAGE_CSS + '\n</style></head>\n<body>\n'
+        + '<div class="masthead">\n  <div><div class="eyebrow">' + eyebrow
+        + '</div><h1>' + heading + '</h1></div>\n  <a href="/">Back to council</a>\n</div>\n'
+        + body + '\n</body></html>'
+    )
+
+
+SESSIONS_HTML = _page(
+    "Agora — Sessions", "Archive", "Past sessions",
+    '<table>\n'
+    '  <tr><th>Session</th><th>Question</th><th>Intent</th><th>Tokens</th>'
+    '<th>Elapsed</th><th>Created</th></tr>\n'
+    '{rows}\n'
+    '</table>',
+)
+
+STATS_HTML = _page(
+    "Agora — Stats", "Ledger", "Council statistics",
+    '<div class="kpi">\n'
+    '  <div class="box"><div class="n">{total_sessions}</div><div class="l">Sessions</div></div>\n'
+    '  <div class="box"><div class="n">{total_responses}</div><div class="l">Member responses</div></div>\n'
+    '  <div class="box"><div class="n">{unique_members}</div><div class="l">Active members</div></div>\n'
+    '  <div class="box"><div class="n">{estimated_responses}</div><div class="l">Pre-fix token rows</div></div>\n'
+    '</div>\n'
+    '<h3>By member</h3>\n'
+    '<table>\n'
+    '  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning tokens</th><th>Avg latency</th></tr>\n'
+    '  {member_rows}\n'
+    '</table>\n'
+    '<h3>Today — per model</h3>\n'
+    '<table>\n'
+    '  <tr><th>Model</th><th>Calls</th><th>Tokens</th></tr>\n'
+    '  {today_rows}\n'
+    '</table>\n'
+    '<p class="note">Provider-reported usage. The free tier allows one concurrent request '
+    'and resets every 5h / 7d; a single deliberation is 8+ calls.</p>',
+)
 
 
 @app.get("/", response_class=HTMLResponse)
