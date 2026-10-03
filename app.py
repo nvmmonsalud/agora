@@ -19,6 +19,7 @@ import sqlite3
 import traceback
 import uuid
 from pathlib import Path
+from urllib.parse import quote
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import AsyncGenerator, Optional
@@ -1001,9 +1002,15 @@ function setControlsDisabled(state) {
   });
 }
 
+// Only the current observation may mutate run-specific UI after awaiting I/O.
+// Superseding observation stops polling/rendering, not the durable background job.
+let displayGeneration = 0;
+
 async function convene(opts) {
+  if (document.getElementById("go").disabled) return;
   const q = document.getElementById("q").value.trim();
   if (!q) return;
+  const generation = ++displayGeneration;
   setControlsDisabled(true);
   reset();
   setPhase("classifying");
@@ -1040,18 +1047,20 @@ async function convene(opts) {
         body: JSON.stringify(body),
       });
       const start = await resp.json().catch(() => ({}));
+      if (generation !== displayGeneration) return;
       if (!resp.ok || !start.session_id) {
         throw new Error(start.error || `Request rejected (${resp.status})`);
       }
       rememberSession(start.session_id);
       document.getElementById("footprint").textContent =
         "queued as " + start.session_id + " — you can close this tab; it keeps running.";
-      await pollBackground(start.session_id);
+      await pollBackground(start.session_id, generation);
     } catch (err) {
+      if (generation !== displayGeneration) return;
       setPhase("background error");
       document.getElementById("footprint").textContent = err.message;
     } finally {
-      setControlsDisabled(false);
+      if (generation === displayGeneration) setControlsDisabled(false);
     }
     return;
   }
@@ -1063,6 +1072,7 @@ async function convene(opts) {
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify(body),
     });
+    if (generation !== displayGeneration) return;
     if (!resp.ok) {
       const rejected = await resp.json().catch(() => ({}));
       const detail = Array.isArray(rejected.detail)
@@ -1070,6 +1080,7 @@ async function convene(opts) {
       throw new Error(rejected.error || detail || `Request rejected (${resp.status})`);
     }
   } catch (err) {
+    if (generation !== displayGeneration) return;
     setPhase("request rejected");
     document.getElementById("footprint").textContent = err.message;
     setControlsDisabled(false);
@@ -1081,6 +1092,10 @@ async function convene(opts) {
     let buf = "";
     while (true) {
       const {value, done} = await reader.read();
+      if (generation !== displayGeneration) {
+        if (reader.cancel) await reader.cancel();
+        return;
+      }
       if (done) break;
       buf += decoder.decode(value, {stream:true});
       const lines = buf.split("\\n");
@@ -1091,11 +1106,13 @@ async function convene(opts) {
       }
     }
   } catch (err) {
+    if (generation !== displayGeneration) return;
     setPhase("stream interrupted");
     document.getElementById("footprint").textContent = err.message || "stream interrupted";
   } finally {
-    setControlsDisabled(false);
+    if (generation === displayGeneration) setControlsDisabled(false);
   }
+  if (generation !== displayGeneration) return;
   // EOF is NOT a terminal outcome. Only a session_end event can say the run
   // finished — and it says WHICH outcome. Without one, never claim "complete".
   let fpText = document.getElementById("footprint").textContent;
@@ -1106,6 +1123,7 @@ async function convene(opts) {
       const q = await (await agoraFetch("/api/quota")).json();
       fpText += `   |   today: ${q.total_calls} calls · ${q.total_tokens.toLocaleString()} tokens`;
     } catch (e) { /* the session figure alone is still useful */ }
+    if (generation !== displayGeneration) return;
     document.getElementById("footprint").textContent = fpText;
     return;
   }
@@ -1268,16 +1286,18 @@ function rememberSession(sid) {
   document.getElementById("session-link").href = "/api/sessions/" + sid;
 }
 
-function pollBackground(sid) {
+function pollBackground(sid, generation = ++displayGeneration) {
   return new Promise(resolve => {
     let httpFailures = 0;
     const tick = async () => {
+      if (generation !== displayGeneration) return resolve();
       let resp = null;
       let s = null;
       try {
         resp = await agoraFetch("/api/council/async/" + sid);
         s = await resp.json().catch(() => ({}));
       } catch (e) { s = null; }
+      if (generation !== displayGeneration) return resolve();
       // Status-aware HTTP handling: a network/HTTP failure is retried a
       // bounded number of times, then we stop — never poll forever.
       if (!resp || !resp.ok || !s || !s.status) {
@@ -1311,10 +1331,10 @@ function pollBackground(sid) {
       // Terminal outcome from the authoritative poll endpoint. Render stored
       // results honestly for every terminal status — partial results still
       // export and replay; failure keeps the session link.
-      if (status !== "completed" && s.error_code) window._pollErrorCode = s.error_code;
       try {
-        await loadFinishedSession(sid, status);
+        await loadFinishedSession(sid, status, generation, s);
       } catch (e) {
+        if (generation !== displayGeneration) return resolve();
         setPhase(status + " (background)");
         document.getElementById("footprint").textContent =
           status + (s.error_code ? " · " + s.error_code : "") +
@@ -1326,7 +1346,8 @@ function pollBackground(sid) {
   });
 }
 
-async function loadFinishedSession(sid, pollStatus) {
+async function loadFinishedSession(sid, pollStatus, generation = displayGeneration, pollOutcome = null) {
+  if (generation !== displayGeneration) return;
   setPhase("loading results");
   let session = null;
   try {
@@ -1334,19 +1355,21 @@ async function loadFinishedSession(sid, pollStatus) {
     const data = await resp.json().catch(() => ({}));
     if (resp.ok && data && !data.error) session = data;
   } catch (e) { session = null; }
+  if (generation !== displayGeneration) return;
   if (!session) {
     setPhase((pollStatus || "session") + " — results unavailable");
     return;
   }
   let votes = null;
   try { votes = await (await agoraFetch("/api/sessions/" + sid + "/votes")).json(); } catch (e) { /* optional */ }
-  renderSession(session, votes, pollStatus);
+  if (generation !== displayGeneration) return;
+  renderSession(session, votes, pollStatus, pollOutcome);
 }
 
-function renderSession(session, votes, pollStatus) {
-  // Read poll bookkeeping BEFORE reset() clears it.
-  const pollError = window._pollErrorCode || null;
-  window._pollErrorCode = null;
+function renderSession(session, votes, pollStatus, pollOutcome = null) {
+  // Bookkeeping belongs to this snapshot, not whichever observer last set a global.
+  const pollError = pollOutcome && pollOutcome.error_code;
+  const pollMetric = (pollOutcome && pollOutcome.metric_status) || "unavailable";
   reset();
   // Only an explicit "completed" status reads as a complete run. Legacy rows
   // carry no status; trust the poll outcome that led us here, and label
@@ -1406,7 +1429,7 @@ function renderSession(session, votes, pollStatus) {
   if (!complete) fp += " · " + status;
   const errorCode = session.error_code || pollError;
   if (errorCode) fp += " · " + errorCode;
-  const metric = session.metric_status || window._metricStatus;
+  const metric = session.metric_status || pollMetric;
   if (metric && metric !== "available" && metric !== "pending") {
     fp += " · convergence metric " + metric;
   }
@@ -1513,6 +1536,18 @@ function handleEvent(evt) {
   if (evt.type === "skip" && evt.phase === "vote") {
     const detail = document.getElementById("vote-detail");
     detail.innerHTML += `<div style="color:var(--warn)">${evt.member} skipped (budget)</div>`;
+    return;
+  }
+  if (evt.type === "skip" && cards[evt.member]) {
+    const c = cards[evt.member];
+    c.status.textContent = "skipped";
+    c.status.className = "status skip";
+    c.card.dataset.finished = "1";
+    c.card.classList.remove("active");
+    c.card.classList.add("done");
+    // A skipped R2 must not erase the visible R1 answer.
+    if (!c.buffer) c.body.textContent = "(skipped · " + (evt.reason || "not_requested") + ")";
+    c.meta.textContent = "R" + (evt.round || 1) + " · elapsed unknown · tokens unknown";
     return;
   }
   if (evt.type === "consensus") {
@@ -1671,7 +1706,10 @@ function handleEvent(evt) {
   rememberSession(sid);
   setControlsDisabled(true);
   setPhase("loading session " + sid);
-  window._reopenPromise = pollBackground(sid).finally(() => setControlsDisabled(false));
+  const generation = ++displayGeneration;
+  window._reopenPromise = pollBackground(sid, generation).finally(() => {
+    if (generation === displayGeneration) setControlsDisabled(false);
+  });
 })();
 </script>
 </body>
@@ -1735,7 +1773,7 @@ def _page(title, eyebrow, heading, body):
 SESSIONS_HTML = _page(
     "Agora — Sessions", "Archive", "Past sessions",
     '<table>\n'
-    '  <tr><th>Session</th><th>Question</th><th>Intent</th><th>Tokens</th>'
+    '  <tr><th>Session</th><th>Question</th><th>Intent</th><th>State</th><th>Tokens</th>'
     '<th>Elapsed</th><th>Created</th></tr>\n'
     '{rows}\n'
     '</table>',
@@ -1817,16 +1855,17 @@ async def sessions_page():
     for s in sessions:
         ts = datetime.datetime.fromtimestamp(s["created_at"]).strftime("%Y-%m-%d %H:%M")
         # question is user input and intent is LLM output: both are untrusted
-        # HTML. Harmless on localhost, stored XSS the moment this is deployed.
+        # HTML. Same-origin scripts can obtain the local launch capability.
         rows.append(
-            f"<tr><td><a href='/api/sessions/{html.escape(s['id'])}'>{html.escape(s['id'][:8])}</a></td>"
+            f"<tr><td><a href='/?session={quote(s['id'], safe='')}'>{html.escape(s['id'][:8])}</a></td>"
             f"<td class='q'>{html.escape(s['question'])}</td>"
             f"<td>{html.escape(s['intent'] or '—')}</td>"
-            f"<td class='num'>{s['total_tokens'] or 0:,}</td>"
-            f"<td class='num'>{(s['elapsed_total'] or 0):.1f}s</td>"
+            f"<td>{html.escape(s['status'])}</td>"
+            f"<td class='num'>{_format_tokens(s['total_tokens'])}</td>"
+            f"<td class='num'>{_format_duration(s['elapsed_total'])}</td>"
             f"<td class='num'>{ts}</td></tr>"
         )
-    rows_html = "\n".join(rows) or "<tr><td colspan='6'>no sessions yet</td></tr>"
+    rows_html = "\n".join(rows) or "<tr><td colspan='7'>no sessions yet</td></tr>"
     return SESSIONS_HTML.replace("{rows}", rows_html)
 
 

@@ -357,6 +357,98 @@ function evidenceOf(ctx) {
 // ----------------------------------------------------------------- scenarios
 const SCENARIOS = [
   {
+    name: "stale_foreground_quota",
+    cfg: () => ({background: false, route: apiRouter({
+      fgSse: sse(fgBase("oldA").concat([{type: "session_end", session_id: "oldA", status: "completed", total_tokens: 40, elapsed: 1.5, metric_status: "not_requested"}])),
+      queueBody: {session_id: "newB", status: "queued"},
+      pollSeq: [{status: "partial"}], session: Object.assign({}, PARTIAL, {id: "newB"}),
+    })}),
+    async run(ctx, fail) {
+      const base = ctx.sandbox.fetch;
+      let release;
+      ctx.sandbox.fetch = (path, opts) => path === "/api/quota"
+        ? new Promise(resolve => {release = () => resolve(makeResponse(200, {total_calls: 99, total_tokens: 999}));})
+        : base(path, opts);
+      const old = ctx.document.getElementById("go").onclick();
+      await new Promise(r => setImmediate(r));
+      fail.unless(typeof release === "function", "foreground quota not suspended");
+      fail.unless(!ctx.document.getElementById("go").disabled, "terminal foreground controls not restored");
+      ctx.document.getElementById("bgRun").checked = true;
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const footprint = ctx.document.getElementById("footprint").textContent;
+      release();
+      await drive(ctx, old);
+      fail.unless(ctx.document.getElementById("footprint").textContent === footprint, "old quota overwrote newer run footprint");
+      fail.unless(ctx.location.search === "?session=newB", "new run URL lost");
+    },
+  },
+  // Review regressions execute shipped code, with deferred older snapshots.
+  ...["poll", "session", "votes"].map(stage => ({
+    name: "stale_observer_" + stage,
+    cfg: () => ({route: apiRouter({session: Object.assign({}, PARTIAL, {id: "newB"})})}),
+    async run(ctx, fail) {
+      const base = ctx.sandbox.fetch;
+      let release;
+      const paths = {poll: "/api/council/async/oldA", session: "/api/sessions/oldA", votes: "/api/sessions/oldA/votes"};
+      ctx.sandbox.fetch = (path, opts) => {
+        let response;
+        if (path === paths.poll) response = makeResponse(200, {status: "failed", error_code: "old_a_error"});
+        else if (path === paths.session) response = makeResponse(200, Object.assign({}, COMPLETED, {id: "oldA"}));
+        else if (path === paths.votes) response = makeResponse(200, {n_voters: 0});
+        else return base(path, opts);
+        if (path === paths[stage]) return new Promise(resolve => {release = () => resolve(response);});
+        return Promise.resolve(response);
+      };
+      const older = vm.runInContext("pollBackground('oldA')", ctx.context);
+      await new Promise(r => setImmediate(r));
+      fail.unless(typeof release === "function", "older request not suspended at " + stage);
+      const newer = vm.runInContext("pollBackground('newB')", ctx.context);
+      await drive(ctx, newer);
+      const phase = ctx.document.getElementById("phase").textContent;
+      const footprint = ctx.document.getElementById("footprint").textContent;
+      fail.unless(!footprint.includes("old_a_error"), "older poll error contaminated newer result");
+      const url = ctx.location.search;
+      release();
+      await drive(ctx, older);
+      fail.unless(ctx.location.search === url && url === "?session=newB", "older observer changed URL: " + ctx.location.search);
+      fail.unless(ctx.document.getElementById("phase").textContent === phase, "older observer changed phase");
+      fail.unless(ctx.document.getElementById("footprint").textContent === footprint, "older observer changed footprint");
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  })),
+  {
+    name: "reopen_blocks_duplicate_dispatch",
+    cfg: () => ({search: "?session=reopen42", background: true,
+      route: apiRouter({pollSeq: [{status: "running"}, {status: "completed"}], session: Object.assign({}, COMPLETED, {id: "reopen42"})})}),
+    async run(ctx, fail) {
+      fail.unless(ctx.document.getElementById("go").disabled, "reopen must own controls");
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      await drive(ctx, ctx.sandbox._reopenPromise);
+      fail.unless(!ctx.state.requests.some(r => r.method === "POST"), "duplicate handler bypassed disabled controls");
+      fail.unless(ctx.location.search === "?session=reopen42", "reopen observation was replaced");
+    },
+  },
+  {
+    name: "metric_fallback_survives_reset",
+    cfg: () => ({}),
+    async run(ctx, fail) {
+      vm.runInContext("renderSession({id:'legacy', status:'legacy_unverified', responses:[]}, null, 'legacy_unverified', {metric_status:'not_requested'})", ctx.context);
+      fail.unless(ctx.document.getElementById("footprint").textContent.includes("convergence metric not_requested"), "reset lost metric fallback");
+    },
+  },
+  ...[1, 2].map(round => ({
+    name: "live_budget_skip_r" + round,
+    cfg: () => ({}),
+    async run(ctx, fail) {
+      if (round === 2) vm.runInContext("handleEvent({type:'delta', member:'scholar', text:'Preserve R1 visible answer'})", ctx.context);
+      vm.runInContext("handleEvent({type:'skip', member:'scholar', round:" + round + ", reason:'session_token_budget'})", ctx.context);
+      fail.unless(ctx.document.getElementById("status-scholar").textContent === "skipped", "budget skip status invisible");
+      fail.unless(vm.runInContext("cards.scholar.card.dataset.finished", ctx.context) === "1", "budget skip card unfinished");
+      const body = ctx.document.getElementById("body-scholar").textContent;
+      fail.unless(body.includes(round === 2 ? "Preserve R1 visible answer" : "session_token_budget"), "lost prior visible answer or skip reason");
+    },
+  })),
+  {
     name: "bg_default_dispatch",
     cfg: () => ({
       background: true, question: "Q-default",

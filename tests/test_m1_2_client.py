@@ -176,3 +176,20 @@ def test_background_reopens_from_session_url(ui_script):
     assert result["evidence"]["posts"] == []
     assert result["evidence"]["locationSearch"] == "?session=reopen42"
     assert result["evidence"]["sessionLink"].endswith("/reopen42")
+
+
+@requires_node
+@pytest.mark.parametrize("scenario", [
+    "stale_observer_poll", "stale_observer_session", "stale_observer_votes",
+    "reopen_blocks_duplicate_dispatch", "metric_fallback_survives_reset",
+    "live_budget_skip_r1", "live_budget_skip_r2", "stale_foreground_quota",
+])
+def test_review_ui_regressions(ui_script, scenario):
+    _assert_scenario(scenario, ui_script)
+
+
+def test_client_terminal_status_vocabulary_matches_backend():
+    from agora.outcomes import TERMINAL_STATUSES
+    match = re.search(r"const TERMINAL_STATUSES = (\[.*?\]);", _inline_script(), re.S)
+    assert match
+    assert set(json.loads(match.group(1))) == set(TERMINAL_STATUSES)

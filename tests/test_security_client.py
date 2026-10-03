@@ -71,15 +71,15 @@ def test_every_existing_ui_fetch_uses_the_adapter():
 @pytest.mark.skipif(NODE is None, reason="node not installed")
 def test_rejected_foreground_request_is_not_shown_as_complete():
     script = _inline_script()
-    function = "async function convene" + script.split("async function convene", 1)[1].split("// Keyboard shortcuts", 1)[0]
+    function = "let displayGeneration" + script.split("let displayGeneration", 1)[1].split("// Keyboard shortcuts", 1)[0]
     program = """
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const controls = [];
 const phases = [];
-const elements = {q:{value:'q'}, budget:{value:'0'}, bgRun:{checked:false}, footprint:{textContent:''}};
+const elements = {go:{disabled:false}, q:{value:'q'}, budget:{value:'0'}, bgRun:{checked:false}, footprint:{textContent:''}};
 const context = vm.createContext({window:{}, document:{getElementById:id=>elements[id]},
-    templateSelect:{value:''}, reset:()=>{}, setControlsDisabled:x=>controls.push(x),
+    templateSelect:{value:''}, reset:()=>{}, setControlsDisabled:x=>{controls.push(x); elements.go.disabled=x;},
     setPhase:x=>phases.push(x), agoraFetch:async()=>({ok:false,status:422,
         json:async()=>({detail:[{msg:'Input should be a valid boolean'}]})})});
 vm.runInContext(FUNCTION + ';globalThis.convene = convene;', context);

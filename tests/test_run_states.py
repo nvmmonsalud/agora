@@ -304,3 +304,40 @@ async def test_length_limited_visible_output_is_partial(fake_client, monkeypatch
     assert session["status"] == "partial"
     assert all(row["status"] == "partial" and row["finish_reason"] == "length"
                and row["error_code"] == "output_truncated" for row in session["responses"])
+
+
+def test_sqlite_backup_restore_then_migrate_scratch_copy(fake_client, monkeypatch, tmp_path):
+    import app
+    original = sqlite3.connect(tmp_path / "original.db")
+    original.execute("PRAGMA journal_mode=WAL")
+    original.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY,question TEXT NOT NULL,intent TEXT,route TEXT,created_at REAL NOT NULL,elapsed_total REAL,total_tokens INTEGER,agreement_before REAL,agreement_after REAL,fault_line TEXT)")
+    original.execute("INSERT INTO sessions (id,question,created_at,elapsed_total,total_tokens) VALUES ('historical','q',1,4,7)")
+    original.commit()
+    backup = sqlite3.connect(tmp_path / "backup.db")
+    original.backup(backup)  # handles committed WAL content; never shutil.copy
+    restored_path = tmp_path / "restored.db"
+    restored = sqlite3.connect(restored_path)
+    backup.backup(restored)
+    restored.close()
+    backup.close()
+    monkeypatch.setattr(app, "DB_PATH", str(restored_path))
+    app.db_init()
+    historical = app.db_get_session("historical")
+    assert historical["status"] == "legacy_unverified"
+    assert historical["elapsed_total"] == 4 and historical["total_tokens"] == 7
+    assert "status" not in {row[1] for row in original.execute("PRAGMA table_info(sessions)")}
+    assert original.execute("SELECT elapsed_total,total_tokens FROM sessions").fetchone() == (4, 7)
+    original.close()
+
+
+def test_history_shows_durable_outcome_and_missing_values(fake_client):
+    import app
+    with authorized_client(app.app) as client:
+        app.db_begin_session("history-record", "<script>q</script>", status="queued")
+        response = client.get("/sessions")
+    assert response.status_code == 200
+    assert "<td>queued</td>" in response.text
+    assert "unavailable" in response.text
+    assert "?session=history-record" in response.text
+    assert "<script>q</script>" not in response.text
+    assert "&lt;script&gt;q&lt;/script&gt;" in response.text
