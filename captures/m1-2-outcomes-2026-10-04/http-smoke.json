@@ -1,0 +1,71 @@
+{
+  "checks": [
+    {
+      "check": "legacy replay and null-safe export",
+      "state": "legacy_unverified",
+      "id": "legacy-done"
+    },
+    {
+      "check": "legacy replay and null-safe export",
+      "state": "legacy_unverified",
+      "id": "legacy-open"
+    },
+    {
+      "check": "background success",
+      "state": "completed",
+      "template": null
+    },
+    {
+      "check": "background success",
+      "state": "completed",
+      "template": "research"
+    },
+    {
+      "check": "background one-fail",
+      "state": "partial",
+      "template": null
+    },
+    {
+      "check": "background all-fail",
+      "state": "failed",
+      "template": null
+    },
+    {
+      "check": "background mid-fail",
+      "state": "partial",
+      "template": null
+    },
+    {
+      "check": "foreground terminal is durable and errors are safe",
+      "state": "partial"
+    },
+    {
+      "check": "foreground HTTP disconnect",
+      "state": "cancelled",
+      "partial_text_preserved": true
+    },
+    {
+      "check": "background task cancellation",
+      "state": "cancelled"
+    },
+    {
+      "check": "notifications use persisted terminal outcome",
+      "observed_states": [
+        "completed",
+        "failed",
+        "partial"
+      ]
+    },
+    {
+      "check": "hard process restart",
+      "state": "interrupted",
+      "partial_text_preserved": true
+    }
+  ],
+  "live_provider_calls": 0,
+  "telegram_sends": 0,
+  "live_database_hashes_unchanged": true,
+  "runtime_tokens_saved": false,
+  "scratch_server_stopped": true,
+  "fake_provider_calls_before_restart": 29
+}

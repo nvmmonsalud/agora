@@ -1,6 +1,6 @@
 # Milestone M1 — Trusted Local Deliberation
 
-Created 2026-10-04 JST. **Status: M1.1 implemented and verified; ready for user branch review. M1.2–M1.6 not started.**
+Created 2026-10-04 JST. **Status: M1.1 implemented and verified. M1.2 approved and in progress on `fix/agora-m1-2-run-outcomes`; backend/UI/browser verification complete, backend review pending. M1.3–M1.6 not started.**
 
 Baseline: `599c4e6`, 93 passing offline tests. Local artifact on `docs/agora-review-2026-10-04`; no GitHub milestone, issue, due date or assignee was created.
 

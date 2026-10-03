@@ -1,0 +1,225 @@
+{
+  "checks": [
+    {
+      "check": "actual browser background dispatch",
+      "template": null,
+      "state": "completed",
+      "posted_path": "/api/council/async"
+    },
+    {
+      "check": "actual browser terminal reopen without requeue",
+      "template": null
+    },
+    {
+      "check": "actual browser background dispatch",
+      "template": "research",
+      "state": "completed",
+      "posted_path": "/api/council/async"
+    },
+    {
+      "check": "actual browser terminal reopen without requeue",
+      "template": "research"
+    },
+    {
+      "check": "actual browser partial failure",
+      "state": "partial",
+      "failed_member_not_done": true
+    },
+    {
+      "check": "actual browser total failure",
+      "state": "failed"
+    },
+    {
+      "check": "actual browser mid-stream failure",
+      "state": "partial",
+      "text_preserved": true
+    },
+    {
+      "check": "actual browser running reopen blocks shortcut redispatch",
+      "no_requeue": true
+    },
+    {
+      "check": "actual browser live reopen and cancellation",
+      "state": "cancelled",
+      "no_requeue": true
+    },
+    {
+      "check": "actual browser stale observer cannot overwrite current durable run",
+      "synthetic_older_poll": true,
+      "current_state": "cancelled"
+    },
+    {
+      "check": "actual browser hard restart and reopen",
+      "state": "interrupted",
+      "no_requeue": true
+    },
+    {
+      "check": "actual browser legacy reopen",
+      "state": "legacy_unverified",
+      "unavailable_usage_labeled": true
+    },
+    {
+      "check": "actual browser rejected queue restores controls",
+      "http_status": 422
+    },
+    {
+      "check": "actual browser EOF never claims completion",
+      "terminal_seen": false
+    },
+    {
+      "check": "actual browser live budget skips finish cards honestly",
+      "state": "failed"
+    },
+    {
+      "check": "actual browser live and replay sanitization",
+      "actual_libraries": true,
+      "script_executions": 0
+    }
+  ],
+  "browser_version": "154.0.8037.95",
+  "browser": "isolated headless Chrome context",
+  "assets_fulfilled_from_local_cache": [
+    {
+      "url": "https://cdn.jsdelivr.net/npm/marked/marked.min.js",
+      "sha256": "3e7e7d7feb3e5d58cb6c804f68ab5c24cc7e5eb6270fd6e5cbb9124739217d0c",
+      "bytes": 39903
+    },
+    {
+      "url": "https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js",
+      "sha256": "2c90a9b46d6463f26038a29b686e82bc91de01fdac9d5229e7cfe3b360134ea2",
+      "bytes": 28885
+    },
+    {
+      "url": "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js",
+      "sha256": "c4a399dd6f488bc97a3546e3476747b3e714c99c57b9473154c6fb8d259b9381",
+      "bytes": 127496
+    },
+    {
+      "url": "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css",
+      "sha256": "9f208d022102b1d0c7aebfecd8e42ca7997d5de636649d2b31ea63093d809019",
+      "bytes": 1315
+    }
+  ],
+  "external_browser_requests_allowed": 0,
+  "page_errors": [],
+  "blocked_unexpected_requests": [],
+  "posts": [
+    {
+      "path": "/api/council/async",
+      "body": {
+        "question": "SCENARIO:success",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    },
+    {
+      "path": "/api/council/async",
+      "body": {
+        "question": "SCENARIO:success",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0,
+        "template_id": "research"
+      }
+    },
+    {
+      "path": "/api/council/async",
+      "body": {
+        "question": "SCENARIO:one-fail",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    },
+    {
+      "path": "/api/council/async",
+      "body": {
+        "question": "SCENARIO:all-fail",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    },
+    {
+      "path": "/api/council/async",
+      "body": {
+        "question": "SCENARIO:mid-fail",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    },
+    {
+      "path": "/api/council/async",
+      "body": {
+        "question": "SCENARIO:hold",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    },
+    {
+      "path": "/api/council/async",
+      "body": {
+        "question": "SCENARIO:hold",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    },
+    {
+      "path": "/api/council/async",
+      "body": {
+        "question": "Should AGI be regulated by a global body, and if so, how?",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    },
+    {
+      "path": "/api/council",
+      "body": {
+        "question": "Should AGI be regulated by a global body, and if so, how?",
+        "force_all": false,
+        "skip_round2": false,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    },
+    {
+      "path": "/api/council",
+      "body": {
+        "question": "SCENARIO:success",
+        "force_all": false,
+        "skip_round2": true,
+        "skip_vote": false,
+        "max_session_tokens": 1
+      }
+    },
+    {
+      "path": "/api/council",
+      "body": {
+        "question": "SCENARIO:hostile",
+        "force_all": false,
+        "skip_round2": true,
+        "skip_vote": false,
+        "max_session_tokens": 0
+      }
+    }
+  ],
+  "live_provider_calls": 0,
+  "telegram_sends": 0,
+  "live_database_hashes_unchanged": true,
+  "runtime_tokens_saved": false,
+  "scratch_server_stopped": true,
+  "asset_policy_caveat": "Production URLs remain unpinned; asset/CSP release hardening is deferred to M1.6."
+}

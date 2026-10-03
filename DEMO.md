@@ -1,7 +1,17 @@
 # DEMO — Agora, for a mentor walkthrough
 
-Everything below is verified behaviour, not aspiration. Numbers are from real
-runs; where something is a limitation, it says so.
+Historical demonstration numbers below are from the original real-provider runs,
+not re-measured after M1.2. Offline release verification is separate from latency
+and quality claims; it uses fake providers and does not spend quota.
+
+**M1.2 walkthrough note:** Background now works for auto-routed and curated
+councils. Reopen `?session=<id>` to observe the same run without another job.
+Show the terminal outcome (`completed`, `partial`, `failed`, `cancelled`,
+`interrupted`, or `legacy_unverified`), not just EOF. Partial exports retain usable
+text; missing duration/usage are labeled unavailable. Restart does not resume
+paid work or certify unfinished work as completed. Reasoning-only output is not
+presented as a final answer. Voting/tally and complete usage accounting are still
+M1.3/M1.4 limitations, even when a run's required stages completed.
 
 **Total runtime:** ~4 minutes on the fast path (`essay-grade`). ~9 minutes if you
 also show the full-council variant — measured 195s + 233s for its two runs.

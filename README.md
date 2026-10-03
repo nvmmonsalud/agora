@@ -90,9 +90,49 @@ capability to a redirected target.
   **403**; body/image size **413**; media type **415**; payload/image shape **422**.
   Public `/health` no longer discloses the DB path. API docs UI is disabled.
 
-The CDN asset/CSP hardening, notifications, workload scheduling, lifecycle,
-voting and usage-accounting corrections remain subsequent M1 work packages.
-Background **UI dispatch is still defective** until M1.2; the async API itself works.
+The CDN asset/CSP and notification privacy hardening, workload scheduling,
+voting and full usage-accounting corrections remain subsequent M1 work packages.
+
+### Durable outcomes and background mode (M1.2)
+
+**Background** now submits both auto-routed and curated councils to
+`POST /api/council/async`. The selected template is persisted, along with run
+options. The browser stores only the session ID in `?session=<id>`; reopening
+polls the same run and does not queue another model job. This restores observation,
+not execution resume. A restart marks unfinished work **interrupted**, not complete.
+
+The same durable state drives foreground terminal SSE, background polling,
+Session JSON, history and Markdown export:
+
+| State | Meaning |
+|---|---|
+| `queued` / `running` | Admitted / executing; not a successful result yet |
+| `completed` | Required stages for the selected mode returned their expected outcomes |
+| `partial` | Usable visible text remains, but a member, requested vote or metric stage is missing/failed |
+| `failed` | No usable visible answer; reasoning alone is not a final answer |
+| `cancelled` | Work was cancelled or the foreground client disconnected |
+| `interrupted` | Previous process ended with queued/running work; no automatic retry |
+| `legacy_unverified` | Historical result whose success cannot be retrospectively certified |
+
+Only the persisted `session_end` event can confirm a foreground terminal outcome.
+EOF alone is not success. Each member has its own status/answer kind; visible
+prefixes survive errors, cancellation and crash recovery without duplicate response
+rows. Reasoning remains diagnostic, never promoted to verified answer text.
+Convergence has separate `available`, `unavailable` or `not_requested` labeling;
+an unavailable requested metric makes an otherwise usable run partial.
+
+Partial and legacy exports work with missing duration/usage, explicitly labeled
+**unavailable**. Null is not an observed zero. Counts remain **recorded subtotals**,
+not a billing guarantee: complete every-call usage and vote/tally parity are still
+M1.3/M1.4 work. Background notifications use the persisted outcome, not a generic
+"done" message; privacy/opt-in notification changes are deferred to M1.6.
+
+On launch, additive migration preserves old values and labels old outcomes
+unverified. Before upgrading a live database, stop the old server and use SQLite's
+`Connection.backup` or `VACUUM INTO`, not a bare copy of a WAL-active database.
+Backup/restore and migration were exercised on an old-schema **scratch** copy;
+no live database migration was performed during verification. M1.2 evidence is in
+[`captures/m1-2-outcomes-2026-10-04`](captures/m1-2-outcomes-2026-10-04).
 
 ## How a deliberation runs
 

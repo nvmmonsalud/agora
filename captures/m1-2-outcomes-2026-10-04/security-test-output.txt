@@ -1,0 +1,98 @@
+{
+  "checks": [
+    {
+      "check": "public shell",
+      "status": 200
+    },
+    {
+      "check": "public health",
+      "status": 200
+    },
+    {
+      "check": "unauthorized write",
+      "status": 403
+    },
+    {
+      "check": "unauthorized private read",
+      "status": 403
+    },
+    {
+      "check": "arbitrary Host",
+      "status": 400
+    },
+    {
+      "check": "simple bootstrap forbidden",
+      "status": 403
+    },
+    {
+      "check": "non-simple same-origin bootstrap",
+      "status": 200
+    },
+    {
+      "check": "read cookie navigation",
+      "status": 200
+    },
+    {
+      "check": "cookie cannot authorize write",
+      "status": 403
+    },
+    {
+      "check": "foreign Origin even with token",
+      "status": 403
+    },
+    {
+      "check": "null Origin",
+      "status": 403
+    },
+    {
+      "check": "wrong JSON scalar shape",
+      "status": 422
+    },
+    {
+      "check": "strict boolean",
+      "status": 422
+    },
+    {
+      "check": "simple text/plain rejected",
+      "status": 415
+    },
+    {
+      "check": "chunked body bounded",
+      "status": 413
+    },
+    {
+      "check": "verified image",
+      "status": 200
+    },
+    {
+      "check": "/api/council streaming",
+      "status": 200
+    },
+    {
+      "check": "/api/council/from-template streaming",
+      "status": 200
+    },
+    {
+      "check": "async API admission",
+      "status": 200
+    },
+    {
+      "check": "completed export via read cookie",
+      "status": 200
+    },
+    {
+      "check": "old launch capability revoked",
+      "status": 403
+    },
+    {
+      "check": "new launch authorized",
+      "status": 200
+    }
+  ],
+  "fake_provider_calls": 13,
+  "live_provider_calls": 0,
+  "telegram_sends": 0,
+  "live_database_hashes_unchanged": true,
+  "runtime_tokens_saved": false,
+  "scratch_server_stopped": true
+}

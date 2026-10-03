@@ -1,6 +1,6 @@
 # Agora — Trusted Local Deliberation implementation plan
 
-Created 2026-10-04 JST. **M1.1 approved, implemented and verified on `fix/agora-m1-1-local-security`; remaining packages are drafts, not executed. Not a formal interactive plan-eng-review sign-off.**
+Created 2026-10-04 JST. **M1.1 implemented and verified; M1.2 approved and in progress on `fix/agora-m1-2-run-outcomes`. M1.3–M1.6 are drafts, not executed. Not a formal interactive plan-eng-review sign-off.**
 
 Full review baseline `599c4e6eb9ca0110995550830f0886e937c42c73`; 93 tests pass. Companion [review](../reviews/2026-10-04-codebase-review.md) contains evidence and current line references; [milestone](../milestones/2026-10-04-trusted-local-deliberation.md) defines completion gates.
 

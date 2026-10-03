@@ -1,0 +1,90 @@
+{
+  "checks": [
+    {
+      "check": "actual browser background dispatch",
+      "template": null,
+      "state": "completed",
+      "posted_path": "/api/council/async"
+    },
+    {
+      "check": "actual browser terminal reopen without requeue",
+      "template": null
+    },
+    {
+      "check": "actual browser background dispatch",
+      "template": "research",
+      "state": "completed",
+      "posted_path": "/api/council/async"
+    },
+    {
+      "check": "actual browser terminal reopen without requeue",
+      "template": "research"
+    },
+    {
+      "check": "actual browser partial failure",
+      "state": "partial",
+      "failed_member_not_done": true
+    },
+    {
+      "check": "actual browser total failure",
+      "state": "failed"
+    },
+    {
+      "check": "actual browser mid-stream failure",
+      "state": "partial",
+      "text_preserved": true
+    },
+    {
+      "check": "actual browser running reopen blocks shortcut redispatch",
+      "no_requeue": true
+    },
+    {
+      "check": "actual browser live reopen and cancellation",
+      "state": "cancelled",
+      "no_requeue": true
+    },
+    {
+      "check": "actual browser stale observer cannot overwrite current durable run",
+      "synthetic_older_poll": true,
+      "current_state": "cancelled"
+    },
+    {
+      "check": "actual browser hard restart and reopen",
+      "state": "interrupted",
+      "no_requeue": true
+    },
+    {
+      "check": "actual browser legacy reopen",
+      "state": "legacy_unverified",
+      "unavailable_usage_labeled": true
+    },
+    {
+      "check": "actual browser rejected queue restores controls",
+      "http_status": 422
+    },
+    {
+      "check": "actual browser EOF never claims completion",
+      "terminal_seen": false
+    },
+    {
+      "check": "actual browser live budget skips finish cards honestly",
+      "state": "failed"
+    },
+    {
+      "check": "actual browser live and replay sanitization",
+      "actual_libraries": true,
+      "script_executions": 0
+    }
+  ],
+  "browser_version": "154.0.8037.95",
+  "browser": "isolated headless Chrome context",
+  "external_browser_requests_allowed": 0,
+  "page_errors": [],
+  "blocked_unexpected_requests": [],
+  "live_provider_calls": 0,
+  "telegram_sends": 0,
+  "live_database_hashes_unchanged": true,
+  "runtime_tokens_saved": false,
+  "scratch_server_stopped": true,
+  "asset_policy_caveat": "Production URLs remain unpinned; asset/CSP release hardening is deferred to M1.6."
+}
