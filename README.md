@@ -112,20 +112,23 @@ This is the honest answer to "why would I wait four minutes": you don't.
 > questions you'll be asked with answers, and a fallback table for when something
 > misbehaves on stage.
 
-Three questions were run end-to-end to characterise the convergence metric:
+Eleven runs across six council configurations characterise the convergence metric.
+The highlights:
 
-| Council | Question | Agreement R1 → R2 | Panel showed |
-|---|---|---|---|
-| `essay-grade` (3) | Should a three-person startup use microservices or a monolith? | **0 → 80** | converged · "Monolith is always best." |
-| `essay-grade` (3) | Is a hotdog a sandwich? | **0 → 100** | converged · "Whether a bun counts as separate bread pieces…" |
-| `essay-grade` (3) | Should AI-generated code ship to production without human review? | **100 → 100** | little movement · "No disagreement" |
-| full council (6) | Should a three-person startup use microservices or a monolith? | **90 → 100** | converged · "Seer's ambiguous stance on microservices" |
-| full council (6) | Should AI-generated code ship to production without human review? | **100 → 100** | little movement · "none" |
-| full council (6) | Is a hotdog a sandwich? | **0 → 0** | little movement · "Definition of sandwich vs cultural classification" |
+| Council | Question | Agreement R1 → R2 |
+|---|---|---|
+| `essay-grade` (3) | microservices or monolith? | **0 → 80** · converged |
+| `research` (3) | microservices or monolith? | **100 → 20** · diverged |
+| `essay-grade` (3) | AI code without human review? | **100 → 100** · *(control)* |
+| full council (6) | microservices or monolith? | **90 → 100** · converged |
 
-All six runs completed with **zero errors** and **zero self-votes** in the
-ranking matrix. The hotdog question is `0 → 100` on the small council and
-`0 → 0` on the full one — the pairing rule is real, and confirmed twice.
+All eleven runs completed with **zero errors** and **zero self-votes** in the
+ranking matrix. Full matrix, fault lines and measured timings: [`DEMO.md`](DEMO.md).
+
+> ⚠️ **The arc does not transfer between councils.** The same microservices
+> question is `0 → 80` on `essay-grade` and **`100 → 20` (diverges)** on
+> `research`. Because `research` scores the *control* question `100 → 100`, that
+> divergence is question-driven, not a council artifact.
 
 > ⚠️ **Pick a question–council PAIR, not just a question.** The same
 > microservices question moved **0 → 80** with the three-member council and

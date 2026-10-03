@@ -279,25 +279,54 @@ refuse-to-fake-a-winner behaviour, caught on live data rather than in a test.
 
 ## 6. Verified numbers reference
 
+Eleven measured runs. Every one: **zero errors, zero self-votes** in the ranking matrix.
+
 | Council | Question | Agreement R1 → R2 | Verdict |
 |---|---|---|---|
-| `essay-grade` (3) | three-person startup: microservices or monolith? | **0 → 80** | converged |
+| `essay-grade` (3) | microservices or monolith? | **0 → 80** | converged |
 | `essay-grade` (3) | is a hotdog a sandwich? | **0 → 100** | converged |
-| `essay-grade` (3) | AI code shipping without human review? | **100 → 100** | little movement *(control)* |
-| full council (6) | three-person startup: microservices or monolith? | **90 → 100** | converged |
-| full council (6) | AI code shipping without human review? | **100 → 100** | little movement *(control)* |
+| `essay-grade` (3) | AI code without human review? | **100 → 100** | little movement *(control)* |
+| full council (6) | microservices or monolith? | **90 → 100** | converged |
+| full council (6) | AI code without human review? | **100 → 100** | little movement *(control)* |
 | full council (6) | is a hotdog a sandwich? | **0 → 0** | little movement |
+| `research` (3) | microservices or monolith? | **100 → 20** | **diverged** |
+| `research` (3) | AI code without human review? | **100 → 100** | little movement *(control)* |
+| `code-review` (4) | microservices or monolith? | **90 → 95** | little movement |
+| `trip-plan` (4) | microservices or monolith? | **100 → 100** | little movement |
+| `decision-help` (5) | microservices or monolith? | **90 → 100** | converged |
 
-**All six runs: zero errors**, and zero self-votes in every ranking matrix.
+> ⚠️ **The arc does not transfer between councils — this is the headline finding.**
+> The same question is `0 → 80` on `essay-grade`, flat on `code-review` and
+> `trip-plan`, and **`100 → 20` (diverges) on `research`.** Never assume a number
+> carries over: pick a *question–council pair* and verify it in the exact config
+> you'll present.
 
-> ⚠️ **The hotdog question does not transfer between councils.** `0 → 100` on the
-> three-member council, `0 → 0` on the full council. That is the
-> question–council pairing rule confirmed twice, independently. Do not use it in
-> the full-council script.
+> ✅ **The strongest result in this table is the `research` pair.** That council
+> scores the *control* question `100 → 100` and the microservices question
+> `100 → 20` — same council, same models, opposite outcomes. So the divergence is
+> **question-driven, not a council artifact.** That is the metric working in both
+> directions, and it is the best answer to "isn't it just always agreeing?"
 
-> ⚠️ Note the last two rows: the *same question* scored 0 → 80 on a three-member
-> council and 90 → 100 on the full council. **Pick a question–council pair**, and
-> verify the arc in the exact configuration you'll present.
+### Choosing the council for the story you want
 
-**Timings measured:** single-round 2-member question ~30s; three-member two-round
-deliberation ~70s; full five-member two-round + arbiter: 3–4 minutes.
+| Story you're telling | Council | Arc |
+|---|---|---|
+| "watch a council converge" | `essay-grade` | 0 → 80 |
+| "watch a council fall apart" | `research` | 100 → 20 |
+| "already agreed — and it knows" | any council + the control question | 100 → 100 |
+
+### Timings measured
+
+The driver is output length and whether round 2 runs — **not** raw member count.
+
+| Config | Measured wall |
+|---|---|
+| `research` (3) | 64s / 91s |
+| `essay-grade` (3) | 71s |
+| `trip-plan` (4) | 81s |
+| `decision-help` (5) | 103s |
+| `code-review` (4) | 137s |
+| full council (6, Force All) | 195s / 233s |
+
+Curated templates land in **1–2.5 minutes**. Only the full six-member council —
+with the Moderator's round-2 synthesis — reaches **3–4 minutes**.
