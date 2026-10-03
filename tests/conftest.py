@@ -112,11 +112,17 @@ class _Completions:
 
     def __init__(self, route=("sage", "moderator", "arbiter"),
                  stream_tokens=5, fail_times=0, vote_for=None,
-                 stream_text="ok done", reasoning_text=None, fail_models=None):
+                 stream_text="ok done", reasoning_text=None, fail_models=None,
+                 vote_ranking=None, consensus_json=None):
         self.route = list(route)
         self.stream_tokens = stream_tokens
         self.fail_times = fail_times
         self.vote_for = vote_for
+        # Peer ranking returned by voters, best first. Members are allowed to
+        # include themselves here on purpose: the server must filter that out.
+        self.vote_ranking = vote_ranking
+        # Strict-JSON body returned by the convergence judge (the Herald).
+        self.consensus_json = consensus_json
         self.stream_text = stream_text
         self.reasoning_text = reasoning_text
         # {model_tag: Exception} -> that model always fails (lets a test break
@@ -141,8 +147,17 @@ class _Completions:
                 reasoning_text=self.reasoning_text,
             )
 
-        # Non-streaming: the classifier and the voting path land here.
+        # Non-streaming: the classifier, the convergence judge and the voting
+        # path all land here. Detect them from a token unique to each PROMPT.
         blob = json.dumps(kwargs.get("messages"))
+        if "agreement_before" in blob:
+            return _Resp(self.consensus_json or json.dumps({
+                "agreement_before": 40, "agreement_after": 75,
+                "fault_line": "test fault line",
+            }))
+        if "ranking" in blob.lower():
+            ranking = self.vote_ranking if self.vote_ranking is not None else list(self.route)
+            return _Resp(json.dumps({"ranking": ranking, "reason": "test reason"}))
         if "SINGLE best response" in blob:
             return _Resp(json.dumps({
                 "voted_for": self.vote_for or self.route[0],

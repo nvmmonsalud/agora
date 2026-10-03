@@ -116,7 +116,10 @@ def db_init():
             route TEXT,
             created_at REAL NOT NULL,
             elapsed_total REAL,
-            total_tokens INTEGER
+            total_tokens INTEGER,
+            agreement_before REAL,
+            agreement_after REAL,
+            fault_line TEXT
         )
     """)
     conn.execute("""
@@ -141,6 +144,7 @@ def db_init():
             voted_for_id TEXT NOT NULL,
             reason TEXT,
             created_at REAL NOT NULL,
+            ranking TEXT,
             FOREIGN KEY (session_id) REFERENCES sessions(id)
         )
     """)
@@ -151,6 +155,14 @@ def db_init():
     cols = {r["name"] for r in conn.execute("PRAGMA table_info(responses)")}
     if "tokens_estimated" not in cols:
         conn.execute("ALTER TABLE responses ADD COLUMN tokens_estimated INTEGER DEFAULT 1")
+    vcols = {r["name"] for r in conn.execute("PRAGMA table_info(votes)")}
+    if "ranking" not in vcols:
+        conn.execute("ALTER TABLE votes ADD COLUMN ranking TEXT")
+    scols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
+    for col, decl in (("agreement_before", "REAL"), ("agreement_after", "REAL"),
+                      ("fault_line", "TEXT")):
+        if col not in scols:
+            conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_responses_session ON responses(session_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_responses_round ON responses(session_id, round)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_votes_session ON votes(session_id)")
@@ -237,16 +249,33 @@ def db_get_session(session_id: str) -> Optional[dict]:
         "created_at": session["created_at"],
         "elapsed_total": session["elapsed_total"],
         "total_tokens": session["total_tokens"],
+        "agreement_before": session["agreement_before"],
+        "agreement_after": session["agreement_after"],
+        "fault_line": session["fault_line"],
         "responses": [dict(r) for r in responses],
     }
 
 
-def db_save_vote(session_id: str, voter_id: str, voted_for_id: str, reason: str = ""):
+def db_save_vote(session_id: str, voter_id: str, voted_for_id: str, reason: str = "",
+                 ranking: str = ""):
     conn = get_conn()
     try:
         conn.execute(
-            "INSERT INTO votes (session_id, voter_id, voted_for_id, reason, created_at) VALUES (?, ?, ?, ?, ?)",
-            (session_id, voter_id, voted_for_id, reason, time.time())
+            "INSERT INTO votes (session_id, voter_id, voted_for_id, reason, created_at, ranking) VALUES (?, ?, ?, ?, ?, ?)",
+            (session_id, voter_id, voted_for_id, reason, time.time(), ranking)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_save_consensus(session_id: str, before, after, fault_line: str):
+    """Store the convergence measurement on the session row."""
+    conn = get_conn()
+    try:
+        conn.execute(
+            "UPDATE sessions SET agreement_before = ?, agreement_after = ?, fault_line = ? WHERE id = ?",
+            (before, after, fault_line, session_id),
         )
         conn.commit()
     finally:
@@ -257,7 +286,7 @@ def db_get_votes(session_id: str) -> list:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT voter_id, voted_for_id, reason, created_at FROM votes WHERE session_id = ? ORDER BY created_at",
+            "SELECT voter_id, voted_for_id, reason, created_at, ranking FROM votes WHERE session_id = ? ORDER BY created_at",
             (session_id,)
         ).fetchall()
     finally:
@@ -513,6 +542,11 @@ HTML = """<!DOCTYPE html>
   </div>
 </div>
 
+<div id="consensus-panel" style="display:none;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-top:20px">
+  <h3 style="margin:0 0 12px">📈 Convergence</h3>
+  <div id="consensus-body" style="font-size:13px"></div>
+</div>
+
 <div class="grid" id="grid"></div>
 
 <div class="footer" id="footer" style="display:none">
@@ -578,6 +612,15 @@ council.forEach(m => {
 const r1Pill = document.getElementById("r1-pill");
 const r2Pill = document.getElementById("r2-pill");
 
+// Member output (reasons, fault lines) is model-generated text going into
+// innerHTML, so it is untrusted exactly like user input.
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c =>
+    ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+}
+window._councilNames = {};
+function nameOf(id) { return window._councilNames[id] || id; }
+
 function reset() {
   Object.values(cards).forEach(c => {
     c.body.className = "body empty";
@@ -592,6 +635,9 @@ function reset() {
   });
   document.getElementById("classify").classList.remove("show");
   document.getElementById("footer").style.display = "none";
+  document.getElementById("consensus-panel").style.display = "none";
+  document.getElementById("vote-detail").innerHTML = "";
+  document.getElementById("vote-buttons").innerHTML = "";
   r1Pill.classList.remove("active"); r2Pill.classList.remove("active");
 }
 
@@ -725,9 +771,9 @@ async function castVote(memberId) {
       // Refresh tally
       const tallyResp = await fetch(`/api/sessions/${window._currentSessionId}/votes`);
       const tallyData = await tallyResp.json();
-      const items = Object.entries(tallyData.tally).sort((a,b)=>b[1]-a[1]);
-      let html = "<strong>Tally (incl. your vote):</strong> ";
-      html += items.map(([id, n]) => `<span style="margin-right:12px"><strong>${id}</strong>: ${n}</span>`).join("");
+      const items = Object.entries(tallyData.tally || {}).sort((a,b)=>b[1]-a[1]);
+      let html = "<strong>Peer endorsements (incl. your vote):</strong> ";
+      html += items.map(([id, n]) => `<span style="margin-right:12px">${esc(nameOf(id))}: ${n}</span>`).join("");
       document.getElementById("vote-tally").innerHTML = html;
     } else {
       document.getElementById("vote-status").textContent = "❌ " + (data.error || "failed");
@@ -740,6 +786,13 @@ async function castVote(memberId) {
 function handleEvent(evt) {
   if (evt.type === "classify") {
     document.getElementById("classify").classList.add("show");
+    if (evt.names) {
+      window._councilNames = evt.names;
+      Object.entries(evt.names).forEach(([id, nm]) => {
+        const el = document.querySelector("#card-" + id + " .name");
+        if (el) el.textContent = nm;
+      });
+    }
     document.getElementById("kv-intent").textContent = evt.intent;
     const routeEl = document.getElementById("kv-route");
     routeEl.innerHTML = "";
@@ -773,15 +826,40 @@ function handleEvent(evt) {
   if (evt.type === "vote_done") {
     const detail = document.getElementById("vote-detail");
     const div = document.createElement("div");
-    div.innerHTML = `<strong>${evt.voter}</strong> → <strong>${evt.voted_for}</strong>: "${evt.reason}"`;
+    const ranked = (evt.ranking && evt.ranking.length ? evt.ranking : [evt.voted_for])
+      .map((id, i) => `${i + 1}. ${esc(nameOf(id))}`).join("  ");
+    div.textContent = `${nameOf(evt.voter)} ranked: ${ranked} — "${evt.reason}"`;
     detail.appendChild(div);
     return;
   }
   if (evt.type === "voting_tally") {
-    let html = "<strong>Tally:</strong> ";
-    const items = Object.entries(evt.tally).sort((a,b)=>b[1]-a[1]);
-    html += items.map(([id, n]) => `<span style="margin-right:12px"><strong>${id}</strong>: ${n}</span>`).join("");
-    html += `<br><span style="color:var(--accent)">🏆 Winner: <strong>${evt.winner}</strong> (${evt.winner_votes} votes)</span>`;
+    const plural = evt.plurality || {};
+    let html = "";
+    if (evt.leader) {
+      html += `<div style="margin-bottom:12px">🏅 Most endorsed: <strong>${esc(nameOf(evt.leader))}</strong>`
+            + ` — ${plural[evt.leader]} of ${evt.n_voters} first-choice nominations</div>`;
+    } else {
+      const spread = Object.values(plural).join("–");
+      html += `<div style="margin-bottom:12px;color:var(--warn)">⚖️ <strong>No clear consensus</strong> — first-choice`
+            + ` nominations split ${spread} across ${Object.keys(plural).length} members.`
+            + ` The council did not converge on one best answer.</div>`;
+    }
+    html += `<table style="width:100%;border-collapse:collapse;font-size:12px">`
+          + `<tr><th style="text-align:left;color:var(--muted);font-weight:600;padding-bottom:4px">Voter</th>`
+          + `<th style="text-align:left;color:var(--muted);font-weight:600">Ranked, best first</th></tr>`;
+    Object.entries(evt.matrix || {}).forEach(([voter, ranked]) => {
+      html += `<tr><td style="padding:3px 10px 3px 0;white-space:nowrap">${esc(nameOf(voter))}</td>`
+            + `<td style="padding:3px 0">`
+            + ranked.map((id, i) => `<span class="route-pill${i === 0 ? " active" : ""}">${i + 1}. ${esc(nameOf(id))}</span>`).join(" ")
+            + `</td></tr>`;
+    });
+    html += `</table>`;
+    const borda = Object.entries(evt.borda || {}).sort((a, b) => b[1] - a[1]);
+    if (borda.length) {
+      html += `<div style="margin-top:10px;color:var(--muted);font-size:11px">Rank-aggregate points: `
+            + borda.map(([id, p]) => `${esc(nameOf(id))} ${p}`).join(" · ")
+            + ` — self-nominations excluded</div>`;
+    }
     document.getElementById("vote-tally").innerHTML = html;
     // Populate human vote buttons
     const btnContainer = document.getElementById("vote-buttons");
@@ -800,6 +878,22 @@ function handleEvent(evt) {
   if (evt.type === "skip" && evt.phase === "vote") {
     const detail = document.getElementById("vote-detail");
     detail.innerHTML += `<div style="color:var(--warn)">⏭️ ${evt.member} skipped (budget)</div>`;
+    return;
+  }
+  if (evt.type === "consensus") {
+    const panel = document.getElementById("consensus-panel");
+    panel.style.display = "block";
+    const b = evt.agreement_before, a = evt.agreement_after, d = a - b;
+    const colour = d > 0 ? "var(--ok)" : (d < 0 ? "var(--warn)" : "var(--muted)");
+    const arrow = d > 0 ? "↑" : (d < 0 ? "↓" : "→");
+    document.getElementById("consensus-body").innerHTML =
+      `<div style="display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap">`
+      + `<div><span class="k">Round 1 agreement</span><div style="font-size:28px;font-weight:700">${b}<span style="font-size:13px;color:var(--muted)">/100</span></div></div>`
+      + `<div style="font-size:20px;color:${colour};padding-bottom:6px">${arrow} ${d > 0 ? "+" : ""}${d}</div>`
+      + `<div><span class="k">Round 2 agreement</span><div style="font-size:28px;font-weight:700;color:${colour}">${a}<span style="font-size:13px;color:var(--muted)">/100</span></div></div>`
+      + `</div>`
+      + `<div style="margin-top:14px"><span class="k">Main fault line</span><div class="v">${esc(evt.fault_line)}</div></div>`
+      + `<div style="margin-top:10px;color:var(--muted);font-size:11px">Scored by a neutral judge reading both rounds — a measurement a single model answering alone cannot produce.</div>`;
     return;
   }
   if (evt.type === "budget_exceeded") {
@@ -994,22 +1088,48 @@ async def export_session(session_id: str):
             md.append(r["text"])
             md.append("\n")
 
-    # Add voting section
+    # Convergence (only measured when round 2 actually ran)
+    if data.get("agreement_before") is not None:
+        delta = (data["agreement_after"] or 0) - (data["agreement_before"] or 0)
+        md.append("\n## 📈 Convergence\n")
+        md.append(f"- Agreement after round 1: **{data['agreement_before']}/100**")
+        md.append(f"- Agreement after round 2: **{data['agreement_after']}/100**")
+        md.append(f"- Movement: **{'+' if delta > 0 else ''}{delta}**")
+        if data.get("fault_line"):
+            md.append(f"- Main fault line: {data['fault_line']}")
+        md.append("")
+
+    # Peer endorsements (members rank each other; self-nominations are dropped)
     votes = db_get_votes(data["id"])
     if votes:
-        md.append("\n## 🗳️ Council Voting\n")
-        tally = {}
-        for v in votes:
-            tally[v["voted_for_id"]] = tally.get(v["voted_for_id"], 0) + 1
-        sorted_tally = sorted(tally.items(), key=lambda x: -x[1])
-        md.append("\n### Tally\n")
-        for mid, count in sorted_tally:
-            md.append(f"- **{mid}**: {count} vote{'s' if count != 1 else ''}")
-        if sorted_tally:
-            md.append(f"\n🏆 **Winner:** {sorted_tally[0][0]} ({sorted_tally[0][1]} votes)\n")
-        md.append("\n### Individual Votes\n")
-        for v in votes:
-            md.append(f"- **{v['voter_id']}** → **{v['voted_for_id']}**: \"{v.get('reason', '')}\"")
+        member_votes = [v for v in votes if v["voter_id"] != "human"]
+        human_votes = [v for v in votes if v["voter_id"] == "human"]
+        if member_votes:
+            md.append("\n## 🗳️ Peer Endorsements\n")
+            md.append("\n### Rankings (best first)\n")
+            plurality = {}
+            for v in member_votes:
+                try:
+                    ranked = json.loads(v["ranking"]) if v.get("ranking") else [v["voted_for_id"]]
+                except (ValueError, TypeError):
+                    ranked = [v["voted_for_id"]]
+                md.append(f"- **{v['voter_id']}**: {' → '.join(ranked)}")
+                md.append(f"  - _{v.get('reason', '')}_")
+                if ranked:
+                    plurality[ranked[0]] = plurality.get(ranked[0], 0) + 1
+            if plurality:
+                md.append("\n### First-choice tally\n")
+                for mid, count in sorted(plurality.items(), key=lambda x: -x[1]):
+                    md.append(f"- **{mid}**: {count}")
+                leaders = [m for m, c in plurality.items() if c == max(plurality.values())]
+                if len(leaders) == 1:
+                    md.append(f"\n🏅 **Most endorsed:** {leaders[0]}\n")
+                else:
+                    md.append(f"\n⚖️ **No clear consensus** — {len(leaders)}-way split\n")
+        if human_votes:
+            md.append("\n### Your vote\n")
+            for v in human_votes:
+                md.append(f"- **{v['voted_for_id']}**: \"{v.get('reason', '')}\"")
     return StreamingResponse(iter(["\n".join(md)]), media_type="text/markdown",
                              headers={"Content-Disposition": f'attachment; filename="agora-{session_id[:8]}.md"'})
 
@@ -1252,6 +1372,78 @@ async def classify(question: str) -> dict:
         return {"intent": f"(classifier fallback: {e})", "route": ["sage", "arbiter"]}
 
 
+CONVERGENCE_JUDGE_PROMPT = """You are an impartial judge measuring how much a council AGREED.
+
+The council answered:
+{question}
+
+ROUND 1 responses:
+{round1}
+
+ROUND 2 responses (after a moderator follow-up):
+{round2}
+
+Score how much the members substantively agree, 0-100:
+  0   = they contradict each other
+  100 = they are aligned on substance
+
+Reply in STRICT JSON only, no prose, no markdown fences:
+{{"agreement_before": <0-100 for ROUND 1>, "agreement_after": <0-100 for ROUND 2>, "fault_line": "<the single main point of disagreement, max 20 words>"}}
+
+JSON:"""
+
+
+async def judge_convergence(question: str, round1: dict, round2: dict) -> Optional[dict]:
+    """Measure agreement before and after round 2 with one cheap call.
+
+    Deliberately a SEPARATE judge rather than asking the moderator or arbiter to
+    emit a parseable score: their prose streams straight to the user, so a
+    machine-readable line would either leak into the synthesis mid-render or
+    force us to buffer the whole answer. A single judge also puts both numbers
+    on one scale, which is what makes the delta meaningful.
+
+    Returns None on any failure — a broken measurement must never break the
+    deliberation.
+    """
+    def _block(voices: dict) -> str:
+        return "\n".join(f"- {text[:600]}" for text in voices.values()) or "(no responses)"
+
+    prompt = (CONVERGENCE_JUDGE_PROMPT
+              .replace("{question}", question)
+              .replace("{round1}", _block(round1))
+              .replace("{round2}", _block(round2)))
+    try:
+        resp = await client.chat.completions.create(
+            model="gpt-oss:20b-cloud",
+            messages=[
+                {"role": "system", "content": "You output strict JSON only. No prose."},
+                {"role": "user", "content": prompt},
+            ],
+            max_tokens=300,
+            temperature=0.0,
+        )
+        text = (resp.choices[0].message.content or "").strip()
+        if text.startswith("```"):
+            text = text.split("```", 2)[1]
+            if text.startswith("json"):
+                text = text[4:]
+            text = text.strip()
+        data = json.loads(text)
+        before, after = data.get("agreement_before"), data.get("agreement_after")
+        if not isinstance(before, (int, float)) or not isinstance(after, (int, float)):
+            return None
+        clamp = lambda v: int(max(0, min(100, v)))
+        return {
+            "agreement_before": clamp(before),
+            "agreement_after": clamp(after),
+            "fault_line": str(data.get("fault_line", ""))[:300],
+            "tokens": getattr(getattr(resp, "usage", None), "total_tokens", 0) or 0,
+        }
+    except Exception as e:
+        print(f"[judge-error] {e}", file=sys.stderr)
+        return None
+
+
 async def call_member(
     member: dict,
     messages: list,
@@ -1358,18 +1550,61 @@ async def call_member(
     }
 
 
-VOTING_PROMPT = """You are {voter_name}. The council just deliberated on this topic:
+VOTING_PROMPT = """You are {voter_name}, a member of a council that just deliberated on this topic.
 
 Topic: {question}
 
-Members' responses:
+What each member said:
 {voices}
 
-Read all responses. Vote for the SINGLE best response (it can be your own, or another member's). Reply in STRICT JSON with no other text:
-{{"voted_for": "<member_id>", "reason": "<one sentence, max 25 words>"}}
+Now RANK the members whose answers you found most compelling, BEST FIRST. Order
+matters. You may NOT rank yourself — a self-nomination measures nothing.
 
-Valid member IDs: {valid_ids}
+Reply in STRICT JSON with no other text:
+{{"ranking": ["<member_id>", "<member_id>"], "reason": "<one sentence, max 25 words>"}}
+
+Rank only from these member IDs: {valid_ids}
 JSON:"""
+
+
+def aggregate_rankings(rankings: dict, valid_ids: list) -> dict:
+    """Aggregate peer rankings into a consensus read.
+
+    Position p (0-based) earns (len(valid_ids) - p) points and unranked members
+    earn 0, so every voter is scored on one consistent scale.
+
+    `leader` is deliberately None when first-choice nominations tie. A council
+    that split 1-1-1 did not agree, and dressing that up as a winner is exactly
+    the kind of thing that falls apart under questioning.
+    """
+    n = len(valid_ids)
+    borda = {cid: 0 for cid in valid_ids}
+    plurality = {cid: 0 for cid in valid_ids}
+    matrix = {}
+    for voter_id, ranked in rankings.items():
+        matrix[voter_id] = list(ranked)
+        if ranked:
+            plurality[ranked[0]] += 1
+        for position, cid in enumerate(ranked):
+            borda[cid] += max(0, n - position)
+
+    top = max(plurality.values()) if plurality else 0
+    leaders = [cid for cid, count in plurality.items() if count == top and count > 0]
+    if len(leaders) == 1:
+        leader, consensus = leaders[0], "clear"
+    elif len(leaders) > 1:
+        leader, consensus = None, "split"
+    else:
+        leader, consensus = None, "none"
+
+    return {
+        "plurality": {k: v for k, v in plurality.items() if v},
+        "borda": {k: v for k, v in borda.items() if v},
+        "matrix": matrix,
+        "leader": leader,
+        "consensus": consensus,
+        "n_voters": len(rankings),
+    }
 
 
 def _display_name(member_id: str, overrides: dict) -> str:
@@ -1425,7 +1660,8 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     else:
         classification = await classify(question)
     event_id += 1
-    yield f"id: {event_id}\ndata: {json.dumps({'type':'classify', **classification})}\n\n"
+    _names = {m["id"]: _display_name(m["id"], overrides) for m in COUNCIL}
+    yield f"id: {event_id}\ndata: {json.dumps({'type':'classify', 'names': _names, **classification})}\n\n"
     route = classification["route"]
 
     # If image is provided, ensure Seer is in route
@@ -1536,7 +1772,8 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
             f"- {_display_name(mid, overrides)} ({mid}): {voice[:300]}"  # truncate to keep tokens low
             for mid, voice in round1_voices.items()
         )
-        vote_tally = {}
+        # voter_id -> ordered list of member ids this voter endorsed, best first
+        rankings = {}
         for voter in voters:
             if budget_check():
                 over_budget = True
@@ -1578,16 +1815,26 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200]})}\n\n"
                     continue
-                voted_for = vote_data.get("voted_for", "")
                 reason = vote_data.get("reason", "")
-                if voted_for in valid_ids:
-                    db_save_vote(session_id, voter["id"], voted_for, reason)
-                    vote_tally[voted_for] = vote_tally.get(voted_for, 0) + 1
+                raw = vote_data.get("ranking")
+                if raw is None and vote_data.get("voted_for"):
+                    raw = [vote_data["voted_for"]]      # tolerate the old shape
+                if isinstance(raw, str):
+                    raw = [raw]
+                raw = [str(cid) for cid in (raw or []) if isinstance(cid, str)]
+                # Drop the voter itself and anyone who produced no round-1 text.
+                # Self-nominations were 6 of 7 live votes and carried no signal;
+                # a member who never spoke must not be endorsable at all.
+                ranked = [cid for cid in raw if cid in valid_ids and cid != voter["id"]]
+                if ranked:
+                    rankings[voter["id"]] = ranked
+                    db_save_vote(session_id, voter["id"], ranked[0], reason,
+                                 json.dumps(ranked))
                     event_id += 1
-                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_done','voter':voter['id'],'voted_for':voted_for,'reason':reason})}\n\n"
+                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_done','voter':voter['id'],'voted_for':ranked[0],'ranking':ranked,'reason':reason})}\n\n"
                 else:
                     event_id += 1
-                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200]})}\n\n"
+                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200],'reason':'no eligible member ranked'})}\n\n"
                 # Count usage on the SAME scale as call_member, so session
                 # totals stay coherent (this used to be real while member
                 # responses were chunk counts: 799 vs 3493 in the live DB).
@@ -1599,10 +1846,11 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_error','voter':voter['id'],'error':str(e)[:200]})}\n\n"
 
-        if vote_tally:
-            winner = max(vote_tally.items(), key=lambda x: x[1])
+        if rankings:
+            agg = aggregate_rankings(rankings, valid_ids)
+            agg["names"] = {cid: _display_name(cid, overrides) for cid in valid_ids}
             event_id += 1
-            yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_tally','tally':vote_tally,'winner':winner[0],'winner_votes':winner[1]})}\n\n"
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_tally', **agg})}\n\n"
 
     if skip_round2:
         elapsed_total = time.time() - t_start
@@ -1733,6 +1981,19 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                                      int(event.get("tokens_estimated", True)))
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
+
+    # --- Convergence measurement (item P1) ---
+    # Only meaningful when round 2 actually ran: the whole point is the delta
+    # between the two rounds, and a single-model chatbot cannot produce it.
+    if round2_voices:
+        consensus = await judge_convergence(question, round1_voices, round2_voices)
+        if consensus:
+            tokens_used += consensus["tokens"]
+            total_tokens += consensus["tokens"]
+            db_save_consensus(session_id, consensus["agreement_before"],
+                              consensus["agreement_after"], consensus["fault_line"])
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'consensus','agreement_before':consensus['agreement_before'],'agreement_after':consensus['agreement_after'],'fault_line':consensus['fault_line']})}\n\n"
 
     if over_budget:
         event_id += 1

@@ -126,7 +126,7 @@ async def test_classifier_route_is_honoured(fake_client, parse_sse):
 async def test_voting_phase_records_votes(fake_client, parse_sse):
     import app
 
-    fake_client.chat.completions.vote_for = "arbiter"
+    fake_client.chat.completions.vote_ranking = ["arbiter", "sage", "moderator"]
     chunks = [c async for c in app.stream_council(
         question="q", force_all=False, skip_round2=True, skip_vote=False,
         session_id="sess-vote",

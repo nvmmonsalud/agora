@@ -1,0 +1,175 @@
+"""P1: the vote panel must measure CONSENSUS, not crown a self-vote.
+
+Live data that motivated this: 7 real votes, 6 of them self-votes, and a
+3-way tie "won" by whichever key the dict yielded first. A council where
+everyone nominates themselves cannot tell you whether it agreed.
+"""
+import json
+
+
+async def _run(session_id, question="q", force_all=False, skip_round2=False,
+               skip_vote=False, **kwargs):
+    import app
+
+    chunks = [c async for c in app.stream_council(
+        question=question, force_all=force_all, skip_round2=skip_round2,
+        skip_vote=skip_vote, session_id=session_id, **kwargs)]
+    return chunks, session_id
+
+
+def _events(parse_sse, chunks):
+    return parse_sse(chunks)
+
+
+def _tally(parse_sse, chunks):
+    return [e for e in parse_sse(chunks) if e["type"] == "voting_tally"][0]
+
+
+# ---------------------------------------------------------------- self-votes
+
+async def test_no_member_can_vote_for_itself(fake_client, parse_sse):
+    """The prompt used to explicitly permit it, and 6 of 7 live votes were self."""
+    import app
+
+    fake_client.chat.completions.vote_ranking = ["sage", "moderator", "arbiter"]
+    chunks, sid = await _run("c-self")
+
+    votes = app.db_get_votes(sid)
+    assert votes, "expected votes to be recorded"
+    for v in votes:
+        assert v["voter_id"] != v["voted_for_id"], (
+            f"{v['voter_id']} voted for itself"
+        )
+
+
+async def test_self_listed_first_in_a_ranking_is_skipped(fake_client):
+    """A model that ranks itself first must have that entry dropped, not honoured."""
+    import app
+
+    fake_client.chat.completions.vote_ranking = ["sage", "moderator", "arbiter"]
+    chunks, sid = await _run("c-self-first")
+
+    by_voter = {v["voter_id"]: v["voted_for_id"] for v in app.db_get_votes(sid)}
+    assert by_voter != {}
+    assert by_voter.get("sage") == "moderator", "sage's self-vote was honoured"
+
+
+# ------------------------------------------------------------- valid targets
+
+async def test_ranking_is_filtered_to_members_who_spoke(fake_client, parse_sse):
+    """A member absent from the round-1 transcript must not appear anywhere."""
+    import app
+
+    # "seer" is not in this route at all.
+    fake_client.chat.completions.vote_ranking = ["seer", "arbiter", "sage"]
+    chunks, sid = await _run("c-filter")
+
+    tally = _tally(parse_sse, chunks)
+    assert "seer" not in json.dumps(tally)
+    for v in app.db_get_votes(sid):
+        assert v["voted_for_id"] != "seer"
+
+
+# ------------------------------------------------------------- tally shape
+
+async def test_tally_reports_plurality_borda_and_matrix(fake_client, parse_sse):
+    import app
+
+    fake_client.chat.completions.vote_ranking = ["arbiter", "sage", "moderator"]
+    chunks, sid = await _run("c-tally")
+    tally = _tally(parse_sse, chunks)
+
+    assert tally["plurality"] == {"arbiter": 2}
+    assert tally["leader"] == "arbiter"
+    assert tally["consensus"] == "clear"
+    assert tally["n_voters"] == 2
+    # the full ranking matrix, so the panel can show who endorsed whom
+    assert tally["matrix"]["sage"][0] == "arbiter"
+    assert tally["matrix"]["moderator"][0] == "arbiter"
+    assert tally["borda"]["arbiter"] > 0
+
+
+async def test_a_tie_is_reported_as_no_consensus(fake_client, parse_sse):
+    """A fake 🏆 on a 1-1 split is worse than admitting there was no agreement."""
+    import app
+
+    fake_client.chat.completions.vote_ranking = ["sage", "moderator", "arbiter"]
+    chunks, sid = await _run("c-tie")
+    tally = _tally(parse_sse, chunks)
+
+    assert tally["consensus"] == "split"
+    assert tally["leader"] is None, "a tie must not be dressed up as a winner"
+    assert set(tally["plurality"].values()) == {1}
+
+
+async def test_vote_rows_persist_the_full_ranking(fake_client):
+    import app
+
+    fake_client.chat.completions.vote_ranking = ["arbiter", "sage", "moderator"]
+    chunks, sid = await _run("c-rank-store")
+
+    row = app.db_get_votes(sid)[0]
+    ranking = json.loads(row["ranking"])
+    assert isinstance(ranking, list) and ranking
+    assert ranking[0] == "arbiter"
+
+
+# -------------------------------------------------- convergence measurement
+
+async def test_convergence_judge_emits_and_persists(fake_client, parse_sse):
+    """The pitch differentiator: a single model cannot report this."""
+    import app
+
+    fake_client.chat.completions.consensus_json = json.dumps({
+        "agreement_before": 38,
+        "agreement_after": 81,
+        "fault_line": "whether remote work kills serendipity",
+    })
+    chunks, sid = await _run("c-converge")
+    events = [e for e in parse_sse(chunks) if e["type"] == "consensus"]
+
+    assert len(events) == 1
+    assert events[0]["agreement_before"] == 38
+    assert events[0]["agreement_after"] == 81
+    assert "serendipity" in events[0]["fault_line"]
+
+    sess = app.db_get_session(sid)
+    assert sess["agreement_before"] == 38
+    assert sess["agreement_after"] == 81
+    assert "serendipity" in sess["fault_line"]
+
+
+async def test_judge_sees_both_rounds(fake_client):
+    import app
+
+    chunks, sid = await _run("c-judge-input")
+    blob = json.dumps([c.get("messages") for c in fake_client.chat.completions.calls])
+    assert "agreement_before" in blob
+    assert "round-1" in blob.lower() or "ROUND 1" in blob
+
+
+async def test_single_round_run_reports_no_convergence(fake_client, parse_sse):
+    """Nothing to converge if round 2 never ran."""
+    chunks, sid = await _run("c-single", skip_round2=True)
+    types = [e["type"] for e in parse_sse(chunks)]
+    assert "consensus" not in types
+
+
+async def test_malformed_judge_output_degrades_gracefully(fake_client, parse_sse):
+    import app
+
+    fake_client.chat.completions.consensus_json = "not json at all {"
+    chunks, sid = await _run("c-bad-judge")
+    events = parse_sse(chunks)
+
+    assert not [e for e in events if e["type"] == "consensus"]
+    assert not [e for e in events if e["type"] == "error"], "judge failure is not fatal"
+    # and the deliberation itself still completed
+    assert [e for e in events if e["type"] == "done"]
+    assert app.db_get_session(sid)["responses"]
+
+
+async def test_skipped_voting_means_no_vote_panel(fake_client, parse_sse):
+    chunks, sid = await _run("c-novote", skip_vote=True)
+    types = [e["type"] for e in parse_sse(chunks)]
+    assert "voting_tally" not in types

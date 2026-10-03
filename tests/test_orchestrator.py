@@ -109,7 +109,7 @@ async def test_arbiter_is_not_votable_when_it_never_spoke(fake_client, parse_sse
         status_code = 429
 
     fake_client.chat.completions.fail_models = {"nemotron-3-ultra": Boom("down")}
-    fake_client.chat.completions.vote_for = "arbiter"
+    fake_client.chat.completions.vote_ranking = ["arbiter"]
 
     chunks, sid = await _run(skip_vote=False, session_id="sess-vote-hole")
     events = parse_sse(chunks)
@@ -127,7 +127,7 @@ async def test_arbiter_is_not_votable_when_it_never_spoke(fake_client, parse_sse
 async def test_votes_still_work_when_arbiter_did_speak(fake_client):
     import app
 
-    fake_client.chat.completions.vote_for = "arbiter"
+    fake_client.chat.completions.vote_ranking = ["arbiter"]
     chunks, sid = await _run(skip_vote=False, session_id="sess-vote-ok")
     votes = app.db_get_votes(sid)
     assert votes and all(v["voted_for_id"] == "arbiter" for v in votes)
