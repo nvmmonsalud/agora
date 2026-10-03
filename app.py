@@ -19,7 +19,10 @@ import sqlite3
 import traceback
 import uuid
 from pathlib import Path
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from typing import AsyncGenerator, Optional
+from agora.outcomes import MemberOutcome, RunOutcome, TERMINAL_STATUSES
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
@@ -165,6 +168,23 @@ def db_init():
                       ("fault_line", "TEXT")):
         if col not in scols:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
+    # Additive M1.2 migration. Historical finalization is NOT proof of success.
+    for col, decl in (
+        ("status", "TEXT NOT NULL DEFAULT 'legacy_unverified'"),
+        ("template_id", "TEXT"), ("mode", "TEXT"), ("options", "TEXT"),
+        ("started_at", "REAL"), ("finished_at", "REAL"),
+        ("error_code", "TEXT"), ("outcome_version", "INTEGER DEFAULT 0"),
+        ("metric_status", "TEXT NOT NULL DEFAULT 'unavailable'"),
+    ):
+        if col not in scols:
+            conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
+    for col, decl in (
+        ("status", "TEXT NOT NULL DEFAULT 'legacy_unverified'"),
+        ("answer_kind", "TEXT NOT NULL DEFAULT 'unverified'"),
+        ("finish_reason", "TEXT"), ("error_code", "TEXT"),
+    ):
+        if col not in cols:
+            conn.execute(f"ALTER TABLE responses ADD COLUMN {col} {decl}")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_responses_session ON responses(session_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_responses_round ON responses(session_id, round)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_votes_session ON votes(session_id)")
@@ -186,20 +206,86 @@ def db_init():
 
 db_init()
 
-def db_begin_session(session_id: str, question: str):
-    """Create the session row BEFORE any child write.
-
-    responses/votes declare FOREIGN KEY (session_id) -> sessions(id). With
-    foreign_keys=ON a child write that arrives before the parent row raises
-    IntegrityError mid-stream, so the row is created up front with NULL
-    intent/route and filled in later by db_save_session.
-    """
+def db_begin_session(session_id: str, question: str, *, status: str = "running",
+                     template_id: Optional[str] = None, mode: str = "foreground",
+                     options: Optional[dict] = None):
+    """Admit a durable parent before scheduling or any child writes."""
+    if status not in {"queued", "running"}:
+        raise ValueError("invalid admission state")
+    options = options or {}
+    now = time.time()
     conn = get_conn()
     try:
         conn.execute(
-            "INSERT INTO sessions (id, question, intent, route, created_at, elapsed_total, total_tokens) "
-            "VALUES (?, ?, NULL, NULL, ?, NULL, NULL) ON CONFLICT(id) DO NOTHING",
-            (session_id, question, time.time()),
+            "INSERT INTO sessions (id, question, created_at, status, template_id, mode, options, "
+            "started_at, outcome_version, metric_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?) "
+            "ON CONFLICT(id) DO NOTHING",
+            (session_id, question, now, status, template_id, mode, json.dumps(options),
+             now if status == "running" else None,
+             "not_requested" if options.get("skip_round2") else "pending"),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_start_session(session_id: str):
+    conn = get_conn()
+    try:
+        changed = conn.execute(
+            "UPDATE sessions SET status='running', started_at=? WHERE id=? AND status='queued'",
+            (time.time(), session_id),
+        ).rowcount
+        conn.commit()
+        if changed != 1:
+            raise ValueError("session is not queued")
+    finally:
+        conn.close()
+
+
+def db_finalize_session(session_id: str, status: str, *, error_code: Optional[str] = None,
+                        run: Optional[RunOutcome] = None):
+    """Compare-and-set: a terminal row cannot accidentally become completed."""
+    if status not in TERMINAL_STATUSES - {"legacy_unverified"}:
+        raise ValueError("invalid terminal state")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT started_at, metric_status FROM sessions WHERE id=?", (session_id,)).fetchone()
+        if row is None:
+            raise ValueError("unknown session")
+        now = time.time()
+        elapsed = now - row["started_at"] if row["started_at"] is not None else None
+        metric_status = run.metric_status if run else row["metric_status"]
+        if metric_status == "pending":
+            metric_status = "unavailable"
+        if run:
+            conn.execute(
+                "UPDATE sessions SET intent=?, route=?, total_tokens=? WHERE id=? AND status IN ('queued','running')",
+                (run.intent, json.dumps(run.route), run.total_tokens, session_id),
+            )
+        conn.execute(
+            "UPDATE sessions SET status=?, error_code=?, finished_at=?, elapsed_total=?, metric_status=? "
+            "WHERE id=? AND status IN ('queued','running')",
+            (status, error_code, now, elapsed, metric_status, session_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def recover_interrupted_sessions():
+    """Only the single-process startup invokes this; never on a poll or import."""
+    conn = get_conn()
+    try:
+        now = time.time()
+        conn.execute(
+            "UPDATE sessions SET status='interrupted', error_code='process_interrupted', finished_at=?, "
+            "elapsed_total=NULL, metric_status=CASE WHEN metric_status='pending' THEN 'unavailable' ELSE metric_status END "
+            "WHERE status IN ('queued','running')", (now,),
+        )
+        conn.execute(
+            "UPDATE responses SET status='cancelled', error_code='process_interrupted' "
+            "WHERE status='running' AND session_id IN (SELECT id FROM sessions WHERE status='interrupted')"
         )
         conn.commit()
     finally:
@@ -267,6 +353,11 @@ def db_get_session(session_id: str) -> Optional[dict]:
         "agreement_before": session["agreement_before"],
         "agreement_after": session["agreement_after"],
         "fault_line": session["fault_line"],
+        "status": session["status"], "template_id": session["template_id"],
+        "mode": session["mode"], "options": json.loads(session["options"]) if session["options"] else {},
+        "started_at": session["started_at"], "finished_at": session["finished_at"],
+        "error_code": session["error_code"], "outcome_version": session["outcome_version"],
+        "metric_status": session["metric_status"],
         "responses": [dict(r) for r in responses],
     }
 
@@ -346,7 +437,7 @@ def db_list_sessions(limit: int = 50) -> list:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT id, question, intent, created_at, elapsed_total, total_tokens FROM sessions ORDER BY created_at DESC LIMIT ?",
+            "SELECT id, question, intent, created_at, elapsed_total, total_tokens, status, template_id, mode, metric_status FROM sessions ORDER BY created_at DESC LIMIT ?",
             (limit,)
         ).fetchall()
     finally:
@@ -381,86 +472,81 @@ def db_stats() -> dict:
     }
 
 # --- Phase 6: async background deliberation state ---
-ASYNC_TASKS: dict = {}  # session_id -> {status, started_at, finished_at, question, total_tokens, error}
+def _format_tokens(value):
+    return f"{value:,}" if value is not None else "unavailable"
+
+
+def _format_duration(value):
+    return f"{value:.1f}s" if value is not None else "unavailable"
+
+
+ASYNC_TASKS: dict = {}  # session_id -> strong running-task handle; SQLite owns status
+
+
+def _background_finished(session_id: str, task: asyncio.Task):
+    try:
+        session = db_get_session(session_id)
+        if session and session["status"] in {"queued", "running"}:
+            db_finalize_session(session_id, "cancelled" if task.cancelled() else "failed",
+                                error_code="cancelled" if task.cancelled() else "worker_failed")
+        if not task.cancelled():
+            task.exception()  # retrieve failures without logging provider secrets
+    finally:
+        ASYNC_TASKS.pop(session_id, None)
 
 
 async def _run_async_council(session_id: str, question: str, **kwargs):
-    """Run stream_council in the background; persist completion + ping Telegram."""
-    task = ASYNC_TASKS.get(session_id)
-    if not task:
-        return
-    task["status"] = "running"
-    task["started_at"] = time.time()
+    """Drain without retaining SSE; notify only the persisted terminal state."""
+    kwargs.setdefault("force_all", False)
+    kwargs.setdefault("skip_round2", False)
+    kwargs.setdefault("skip_vote", False)
+    db_begin_session(session_id, question, status="queued", mode="background",
+                     template_id=kwargs.get("template_id"),
+                     options={k: kwargs[k] for k in ("force_all", "skip_round2", "skip_vote")})
+    gen = stream_council(question, session_id=session_id, mode="background", **kwargs)
     try:
-        # Phase 6: pass pre-generated session_id so DB row matches the polling key
-        gen = stream_council(question, session_id=session_id, **kwargs)
-        # Collect final SSE events into a buffer so we can read summary after completion
-        bytes_buf = []
-        token_count = 0
-        async for chunk in gen:
-            bytes_buf.append(chunk)
-            # Heuristic: extract total_tokens from any done event
-            if isinstance(chunk, str) and '"done"' in chunk:
-                try:
-                    parts = chunk.split('"type":"done"', 1)
-                    if len(parts) > 1:
-                        rest = parts[1].split('"tokens":', 1)
-                        if len(rest) > 1:
-                            num = ""
-                            for ch in rest[1].lstrip():
-                                if ch.isdigit():
-                                    num += ch
-                                else:
-                                    break
-                            if num:
-                                token_count += int(num)
-                except Exception:
-                    pass
-        # Find session duration from saved row
-        elapsed = 0.0
-        try:
-            conn = get_conn()
-            try:
-                row = conn.execute("SELECT elapsed_total, total_tokens FROM sessions WHERE id = ?", (session_id,)).fetchone()
-                if row:
-                    elapsed = row[0] or 0
-                    token_count = row[1] or token_count
-            finally:
-                conn.close()
-        except Exception:
+        async for _chunk in gen:
             pass
+    except asyncio.CancelledError:
+        db_finalize_session(session_id, "cancelled", error_code="cancelled")
+        raise
+    except Exception:
+        db_finalize_session(session_id, "failed", error_code="worker_failed")
+    finally:
+        await gen.aclose()
+    session = db_get_session(session_id)
+    if not session or session["status"] not in TERMINAL_STATUSES:
+        db_finalize_session(session_id, "failed", error_code="terminal_outcome_missing")
+        session = db_get_session(session_id)
+    msg = (f"Agora session `{session_id}`: {session['status']}.\n"
+           f"Q: {question[:120]}\n"
+           f"Tokens: {_format_tokens(session['total_tokens'])} · Time: {_format_duration(session['elapsed_total'])}\n"
+           f"Export: /api/sessions/{session_id}/export.md")
+    try:
+        await asyncio.to_thread(_telegram_send, msg)
+    except Exception:
+        print("[telegram-error] notification unavailable", file=sys.stderr)
 
-        task["status"] = "completed"
-        task["finished_at"] = time.time()
-        task["total_tokens"] = token_count
-        task["elapsed"] = elapsed
 
-        # Send Telegram DM (in a thread to avoid blocking the loop)
-        msg = (
-            f"Agora session `{session_id}` done.\n"
-            f"Q: \"{question[:120]}{'...' if len(question) > 120 else ''}\"\n"
-            f"Tokens: {token_count:,} · Elapsed: {elapsed:.1f}s\n"
-            f"Export: /api/sessions/{session_id}/export.md\n"
-            f"Detail: /api/sessions/{session_id}"
-        )
-        try:
-            await asyncio.to_thread(_telegram_send, msg)
-        except Exception as e:
-            print(f"[telegram-error] {e}", file=sys.stderr)
-    except Exception as e:
-        task["status"] = "failed"
-        task["finished_at"] = time.time()
-        task["error"] = str(e)
-        task["traceback"] = traceback.format_exc()
-        try:
-            await asyncio.to_thread(_telegram_send, f"Agora session `{session_id}` failed: {e}")
-        except Exception:
-            pass
+@asynccontextmanager
+async def app_lifespan(api):
+    recover_interrupted_sessions()
+    try:
+        yield
+    finally:
+        tasks = [entry["task"] for entry in list(ASYNC_TASKS.values()) if not entry["task"].done()]
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        # Done callbacks also cover cancellation before the coroutine's first step.
+        for sid, entry in list(ASYNC_TASKS.items()):
+            _background_finished(sid, entry["task"])
 
 
 LOCAL_PORT = int(os.getenv("AGORA_PORT", "8765"))
 app = FastAPI(title="Agora — Ollama Cloud Council", docs_url=None,
-              redoc_url=None, openapi_url=None)
+              redoc_url=None, openapi_url=None, lifespan=app_lifespan)
 configure_local_security(app, LOCAL_PORT)
 
 
@@ -1590,12 +1676,18 @@ async def export_session(session_id: str):
     data = db_get_session(session_id)
     if not data:
         return JSONResponse({"error": "not found"}, status_code=404)
-    md = [f"# Agora Session: {data['question']}\n"]
-    md.append(f"**Intent:** {data['intent'] or '—'}  ")
+    md = [f"# Agora Session: {html.escape(data['question'])}\n"]
+    md.append(f"**State:** {data['status']}  ")
+    md.append(f"**Intent:** {html.escape(data['intent'] or '—')}  ")
     md.append(f"**Route:** {', '.join(data['route'])}  ")
     md.append(f"**Created:** {data['created_at']}  ")
-    md.append(f"**Total tokens:** {data['total_tokens']:,}  ")
-    md.append(f"**Elapsed:** {data['elapsed_total']:.1f}s\n")
+    md.append(f"**Tokens: {_format_tokens(data['total_tokens'])}**  ")
+    md.append(f"**Time: {_format_duration(data['elapsed_total'])}**  ")
+    md.append("Usage is the recorded subtotal; missing/failed calls may have unknown billable usage.  ")
+    md.append(f"**Metric:** {data['metric_status']}  ")
+    if data['error_code']:
+        md.append(f"**Outcome code:** {data['error_code']}  ")
+    md.append("Model output below is untrusted Markdown; use a sanitized renderer.\n")
     md.append("---\n")
     # Group by round
     rounds = {}
@@ -1605,12 +1697,15 @@ async def export_session(session_id: str):
         md.append(f"\n## Round {round_num}\n")
         for r in rounds[round_num]:
             md.append(f"\n### {r['member_name']} ({r['member_id']})\n")
-            md.append(f"_{r['elapsed']:.1f}s · {r['tokens']} tokens ({r['reasoning_tokens']} reasoning)_\n")
+            md.append(f"_State: {r['status']} · {r['answer_kind']} · Time: {_format_duration(r['elapsed'])} · Tokens: {_format_tokens(r['tokens'])}" +
+                      (" (estimated)" if r['tokens_estimated'] else " (provider-reported)") + "_\n")
+            if r['error_code']:
+                md.append(f"Outcome code: {r['error_code']}\n")
             md.append(r["text"])
             md.append("\n")
 
-    # Convergence (only measured when round 2 actually ran)
-    if data.get("agreement_before") is not None:
+    # Legacy scores are historical, unverified measurements, not new outcomes.
+    if data.get("agreement_before") is not None and data.get("agreement_after") is not None:
         delta = (data["agreement_after"] or 0) - (data["agreement_before"] or 0)
         md.append("\n## Convergence\n")
         md.append(f"- Agreement after round 1: **{data['agreement_before']}/100**")
@@ -1732,7 +1827,7 @@ async def council_from_template(request: Request):
         stream_council(question, force_all, skip_round2, skip_vote,
                        image_data_url=image_data_url,
                        max_session_tokens=max_session_tokens,
-                       member_overrides=member_overrides),
+                       member_overrides=member_overrides, template_id=template_id),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Retry-After": "3"},
     )
@@ -1744,7 +1839,7 @@ async def council_from_template(request: Request):
 async def council_async(request: Request):
     """Queue a background deliberation. Returns immediately with session_id (Phase 6)."""
     body = await parse_request(request, CouncilRequest)
-    template_id = body.template_key
+    template_id = body.template_key or None
     question = body.question
     force_all, skip_round2, skip_vote = body.force_all, body.skip_round2, body.skip_vote
     image_data_url, max_session_tokens = body.image_data_url, body.max_session_tokens
@@ -1764,25 +1859,20 @@ async def council_async(request: Request):
                 {"error": f"unknown template '{template_id}'"}, status_code=400)
         member_overrides = {ov["id"]: ov for ov in overrides_list if "id" in ov}
 
-    ASYNC_TASKS[session_id] = {
-        "status": "queued",
-        "started_at": None,
-        "finished_at": None,
-        "question": question,
-        "total_tokens": 0,
-        "error": None,
-    }
-
-    # Fire-and-forget background task. Allocate the task on the RUNNING loop
-    # (get_event_loop() is deprecated inside a coroutine) and keep a strong
-    # reference — asyncio holds only weak refs, so a dropped handle can be
-    # collected mid-run.
-    ASYNC_TASKS[session_id]["task"] = asyncio.create_task(_run_async_council(
-        session_id, question,
-        force_all=force_all, skip_round2=skip_round2, skip_vote=skip_vote,
-        image_data_url=image_data_url, max_session_tokens=max_session_tokens,
-        member_overrides=member_overrides,
+    db_begin_session(session_id, question, status="queued", template_id=template_id,
+                     mode="background", options={
+                         "force_all": force_all, "skip_round2": skip_round2,
+                         "skip_vote": skip_vote, "max_session_tokens": max_session_tokens,
+                         "image_present": image_data_url is not None,
+                     })
+    job = asyncio.create_task(_run_async_council(
+        session_id, question, force_all=force_all, skip_round2=skip_round2,
+        skip_vote=skip_vote, image_data_url=image_data_url,
+        max_session_tokens=max_session_tokens, member_overrides=member_overrides,
+        template_id=template_id,
     ))
+    ASYNC_TASKS[session_id] = {"task": job}
+    job.add_done_callback(lambda task: _background_finished(session_id, task))
 
     return {
         "session_id": session_id,
@@ -1794,44 +1884,17 @@ async def council_async(request: Request):
 
 @app.get("/api/council/async/{session_id}")
 async def get_async_status(session_id: str):
-    """Check status of a background deliberation (Phase 6)."""
-    task = ASYNC_TASKS.get(session_id)
-    if not task:
-        # Maybe session_id is already complete and we lost it from memory — check DB
-        try:
-            conn = get_conn()
-            try:
-                row = conn.execute(
-                    "SELECT id, question, elapsed_total, total_tokens, created_at FROM sessions WHERE id = ?",
-                    (session_id,)).fetchone()
-            finally:
-                conn.close()
-        except Exception:
-            row = None
-        if row:
-            return {
-                "session_id": session_id,
-                "status": "completed",
-                "note": "session in DB but not in memory (likely server restart)",
-                "found_in_db": True,
-                "elapsed": row[2],
-                "total_tokens": row[3],
-                "question": row[1],
-            }
+    """SQLite is authoritative even after task handles vanish or a restart."""
+    session = db_get_session(session_id)
+    if not session:
         return JSONResponse({"error": "unknown session_id", "session_id": session_id}, status_code=404)
-
-    payload = {
-        "session_id": session_id,
-        "status": task["status"],
-        "question": task["question"],
-        "started_at": task["started_at"],
-        "finished_at": task["finished_at"],
-        "total_tokens": task.get("total_tokens", 0),
-        "elapsed": task.get("elapsed"),
+    return {
+        "session_id": session_id, "status": session["status"],
+        "question": session["question"], "started_at": session["started_at"],
+        "finished_at": session["finished_at"], "total_tokens": session["total_tokens"],
+        "elapsed": session["elapsed_total"], "error_code": session["error_code"],
+        "metric_status": session["metric_status"], "template_id": session["template_id"],
     }
-    if task.get("error"):
-        payload["error"] = task["error"]
-    return payload
 
 
 # --- Orchestration ---
@@ -1901,8 +1964,8 @@ async def classify(question: str) -> dict:
             route = ["sage", "arbiter"]
         return {"intent": data.get("intent", ""), "route": route, "tokens": _usage}
     except Exception as e:
-        return {"intent": f"(classifier fallback: {e})", "route": ["sage", "arbiter"],
-                "tokens": 0}
+        return {"intent": "(classifier fallback)", "route": ["sage", "arbiter"],
+                "tokens": 0, "error_code": "classifier_unavailable"}
 
 
 # The judge runs on the Herald (gpt-oss:20b-cloud) because it is the only
@@ -2020,110 +2083,167 @@ async def judge_convergence(question: str, round1: dict, round2: dict) -> Option
 
 
 async def call_member(
-    member: dict,
-    messages: list,
-    max_tokens: Optional[int] = None,
+    member: dict, messages: list, max_tokens: Optional[int] = None,
     image_data_url: Optional[str] = None,
 ) -> AsyncGenerator[dict, None]:
-    """Stream a member's response given a fully-built messages array.
-    If image_data_url is provided, the last user message is converted to a
-    multi-content array with the image + text (Ollama vision format).
-    """
+    """Yield exactly one typed terminal member outcome, never done after error."""
     if max_tokens is None:
         max_tokens = 1200 if member["model"] in REASONING_MODELS else 500
-
-    # Inject image into the last user message if provided + model supports vision
     if image_data_url and member["model"] == "gemma4:31b":
-        # Find the last user message and convert to multi-content
+        messages = [dict(message) for message in messages]
         for i in range(len(messages) - 1, -1, -1):
             if messages[i]["role"] == "user":
-                original_text = messages[i]["content"]
-                messages[i] = {
-                    "role": "user",
-                    "content": [
-                        {"type": "image_url", "image_url": {"url": image_data_url}},
-                        {"type": "text", "text": original_text},
-                    ],
-                }
+                messages[i]["content"] = [
+                    {"type": "image_url", "image_url": {"url": image_data_url}},
+                    {"type": "text", "text": messages[i]["content"]},
+                ]
                 break
-
-    yield {"type": "start", "member": member["id"]}
     t0 = time.time()
-    text_chunks = []
-    reasoning_chunks = []
-    usage_tokens = None
-
-    create_kwargs = dict(
-        model=member["model"],
-        messages=messages,
-        max_tokens=max_tokens,
-        temperature=0.7,
-        stream=True,
-    )
+    text_chunks, reasoning_chunks = [], []
+    usage_tokens, finish_reason, error_code, stream = None, None, None, None
+    yield {"type": "start", "member": member["id"]}
+    create_kwargs = dict(model=member["model"], messages=messages,
+                         max_tokens=max_tokens, temperature=0.7, stream=True)
     if INCLUDE_USAGE:
         create_kwargs["stream_options"] = {"include_usage": True}
-
-    # --- retry with backoff (free tier allows ONE concurrent request, so a 429
-    # is the expected failure, not an exceptional one) ---
-    stream = None
     delay = RETRY_BASE_DELAY
-    for attempt in range(1, RETRY_ATTEMPTS + 1):
-        try:
-            stream = await client.chat.completions.create(**create_kwargs)
-            break
-        except Exception as e:  # provider errors are polymorphic; duck-type the code
-            code = getattr(e, "status_code", None)
-            if code not in RETRYABLE_STATUS or attempt == RETRY_ATTEMPTS:
-                yield {
-                    "type": "error", "member": member["id"],
-                    "error": f"{type(e).__name__}: {e}",
-                }
-                return
-            yield {
-                "type": "waiting", "member": member["id"], "attempt": attempt,
-                "retry_in": delay,
-                "reason": "rate_limited" if code == 429 else "transient",
-            }
-            await asyncio.sleep(delay)
-            delay *= 2
-
     try:
-        async for chunk in stream:
-            # Usage rides a trailing chunk with an EMPTY choices list, so it must
-            # be read before the choices guard below skips it.
-            if getattr(chunk, "usage", None):
-                usage_tokens = chunk.usage.total_tokens
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            if getattr(delta, "content", None):
-                text_chunks.append(delta.content)
-                yield {"type": "delta", "member": member["id"], "text": delta.content}
-            if getattr(delta, "reasoning", None):
-                reasoning_chunks.append(delta.reasoning)
-                yield {"type": "thinking", "member": member["id"],
-                       "text": "" + delta.reasoning}
-    except Exception as e:
-        yield {"type": "error", "member": member["id"], "error": str(e)}
+        for attempt in range(1, RETRY_ATTEMPTS + 1):
+            try:
+                stream = await client.chat.completions.create(**create_kwargs)
+                break
+            except Exception as exc:
+                code = getattr(exc, "status_code", None)
+                if code not in RETRYABLE_STATUS or attempt == RETRY_ATTEMPTS:
+                    error_code = "provider_error"
+                    safe_code = f" (HTTP {code})" if isinstance(code, int) else ""
+                    yield {"type": "error", "member": member["id"],
+                           "error": "Provider request failed" + safe_code,
+                           "error_code": error_code}
+                    break
+                yield {"type": "waiting", "member": member["id"], "attempt": attempt,
+                       "retry_in": delay,
+                       "reason": "rate_limited" if code == 429 else "transient"}
+                await asyncio.sleep(delay)
+                delay *= 2
+        if stream is not None:
+            async for chunk in stream:
+                if getattr(chunk, "usage", None):
+                    usage_tokens = chunk.usage.total_tokens
+                if not chunk.choices:
+                    continue
+                reason = getattr(chunk.choices[0], "finish_reason", None)
+                if isinstance(reason, str):
+                    finish_reason = reason
+                delta = chunk.choices[0].delta
+                if getattr(delta, "content", None):
+                    text_chunks.append(delta.content)
+                    yield {"type": "delta", "member": member["id"], "text": delta.content}
+                if getattr(delta, "reasoning", None):
+                    reasoning_chunks.append(delta.reasoning)
+                    yield {"type": "thinking", "member": member["id"], "text": delta.reasoning}
+    except (asyncio.CancelledError, GeneratorExit):
+        raise
+    except Exception:
+        error_code = "provider_stream_error"
+        yield {"type": "error", "member": member["id"],
+               "error": "Provider stream failed", "error_code": error_code}
+    finally:
+        # Both OpenAI AsyncStream.close and async-generator.aclose are async.
+        if stream is not None:
+            close = getattr(stream, "close", None) or getattr(stream, "aclose", None)
+            if close:
+                try:
+                    await close()
+                except Exception:
+                    pass
+    text = "".join(text_chunks)
+    if finish_reason in {"length", "content_filter", "error"} and not error_code:
+        error_code = "output_truncated" if finish_reason == "length" else "output_unavailable"
+    if error_code:
+        status = "partial" if text.strip() else "failed"
+    else:
+        status = "completed" if text.strip() else "no_answer"
+        if status == "no_answer":
+            error_code = "no_visible_answer"
+    # No raw reasoning is promoted to an answer. Usage remains explicitly an
+    # estimate if absent; a failed request with no output has unknown usage.
+    tokens = usage_tokens
+    if tokens is None and (text.strip() or reasoning_chunks):
+        tokens = estimate_tokens(text or "".join(reasoning_chunks))
+    if tokens is not None:
+        db_record_usage(member["model"], tokens)
+    outcome = MemberOutcome(member["id"], member["name"], status, text,
+                            time.time() - t0, tokens, usage_tokens is None,
+                            len(reasoning_chunks), finish_reason, error_code)
+    yield outcome.event()
 
-    elapsed = time.time() - t0
-    full_text = "".join(text_chunks)
-    reasoning_text = "".join(reasoning_chunks)
-    if not full_text.strip() and reasoning_text.strip():
-        # Reasoning-only models can spend the entire budget on CoT and return no
-        # visible content — the live DB has a row with tokens=0/reasoning=1126.
-        # Surface the reasoning rather than persisting an empty answer.
-        full_text = reasoning_text
-    tokens = usage_tokens if usage_tokens is not None else estimate_tokens(full_text)
-    db_record_usage(member["model"], tokens)
-    yield {
-        "type": "done", "member": member["id"],
-        "elapsed": elapsed, "tokens": tokens,
-        "tokens_estimated": usage_tokens is None,
-        "reasoning_tokens": len(reasoning_chunks),
-        "_full_text": full_text,
-        "_member_name": member["name"],
-    }
+
+def db_save_member_outcome(session_id: str, round_num: int, outcome: MemberOutcome,
+                           response_id: Optional[int] = None) -> int:
+    """One canonical response row; checkpoints update it, never duplicate text."""
+    conn = get_conn()
+    try:
+        values = (outcome.text, outcome.elapsed, outcome.tokens, outcome.reasoning_tokens,
+                  int(outcome.tokens_estimated), outcome.status, outcome.answer_kind,
+                  outcome.finish_reason, outcome.error_code)
+        if response_id is None:
+            cursor = conn.execute(
+                "INSERT INTO responses (text,elapsed,tokens,reasoning_tokens,tokens_estimated,status,answer_kind,finish_reason,error_code,session_id,member_id,member_name,round) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                values + (session_id, outcome.member_id, outcome.member_name, round_num),
+            )
+            response_id = cursor.lastrowid
+        else:
+            conn.execute(
+                "UPDATE responses SET text=?,elapsed=?,tokens=?,reasoning_tokens=?,tokens_estimated=?,status=?,answer_kind=?,finish_reason=?,error_code=? WHERE id=? AND session_id=? AND EXISTS (SELECT 1 FROM sessions WHERE sessions.id=responses.session_id AND sessions.status='running')",
+                values + (response_id, session_id),
+            )
+        conn.commit()
+        return response_id
+    finally:
+        conn.close()
+
+
+def saved_member(run: RunOutcome, member: dict, messages: list, round_num: int, **kwargs):
+    async def generate():
+        response_id = None
+        outcome = MemberOutcome(member["id"], member["name"], "running")
+        gen = call_member(member, messages, **kwargs)
+        terminal = False
+        t0 = time.time()
+        try:
+            async for event in gen:
+                event["round"] = round_num
+                if event["type"] == "delta":
+                    outcome = replace(outcome, text=outcome.text + event["text"], elapsed=time.time() - t0)
+                elif event["type"] == "thinking":
+                    outcome = replace(outcome, reasoning_tokens=outcome.reasoning_tokens + 1)
+                elif "_outcome" in event:
+                    outcome = event["_outcome"]
+                    terminal = True
+                    run.members.append(outcome)
+                response_id = db_save_member_outcome(run.session_id, round_num, outcome, response_id)
+                yield event
+        finally:
+            try:
+                await gen.aclose()
+            finally:
+                if not terminal:
+                    outcome = replace(outcome, status="cancelled", error_code="cancelled", elapsed=time.time() - t0)
+                    db_save_member_outcome(run.session_id, round_num, outcome, response_id)
+                    run.members.append(outcome)
+                run.active_member = None
+    gen = generate()
+    run.active_member = gen
+    return gen
+
+
+def save_skipped_member(run: RunOutcome, member: dict, round_num: int):
+    outcome = MemberOutcome(member["id"], member["name"], "skipped", error_code="session_token_budget")
+    db_save_member_outcome(run.session_id, round_num, outcome)
+    run.members.append(outcome)
+    run.issues.add("session_token_budget")
 
 
 VOTING_PROMPT = """You are {voter_name}, a member of a council that just deliberated on this topic.
@@ -2195,13 +2315,78 @@ def _display_name(member_id: str, overrides: dict) -> str:
     return ov.get("name") or COUNCIL_BY_ID[member_id]["name"]
 
 
+def db_checkpoint_run(run: RunOutcome):
+    conn = get_conn()
+    try:
+        conn.execute(
+            "UPDATE sessions SET intent=?, route=?, total_tokens=?, metric_status=? WHERE id=? AND status='running'",
+            (run.intent, json.dumps(run.route), run.total_tokens, run.metric_status, run.session_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 async def stream_council(question: str, force_all: bool, skip_round2: bool,
+                         skip_vote: bool = False,
+                         image_data_url: Optional[str] = None,
+                         max_session_tokens: int = 0,
+                         member_overrides: Optional[dict] = None,
+                         session_id: Optional[str] = None,
+                         last_event_id: str = '', template_id: Optional[str] = None,
+                         mode: str = "foreground") -> AsyncGenerator[str, None]:
+    """Own lifecycle and terminal persistence independently of transport EOF."""
+    session_id = session_id or str(uuid.uuid4())[:12]
+    options = {"force_all": force_all, "skip_round2": skip_round2,
+               "skip_vote": skip_vote, "max_session_tokens": max_session_tokens,
+               "image_present": image_data_url is not None}
+    db_begin_session(session_id, question, status="queued", template_id=template_id,
+                     mode=mode, options=options)
+    db_start_session(session_id)
+    run = RunOutcome(session_id, metric_status="not_requested" if skip_round2 else "pending")
+    gen = _council_events(question, force_all, skip_round2, skip_vote,
+                          image_data_url, max_session_tokens, member_overrides,
+                          session_id, last_event_id, run)
+    status, error_code, event_id = None, None, 0
+    try:
+        async for chunk in gen:
+            if chunk.startswith("id: "):
+                event_id = int(chunk.split("\n", 1)[0][4:])
+            db_checkpoint_run(run)
+            yield chunk
+    except (asyncio.CancelledError, GeneratorExit):
+        status, error_code = "cancelled", "cancelled"
+        raise
+    except Exception:
+        run.issues.add("orchestration_failed")
+        error_code = "orchestration_failed"
+    finally:
+        try:
+            await gen.aclose()
+        finally:
+            if run.active_member is not None:
+                await run.active_member.aclose()
+            if run.metric_status == "pending":
+                run.metric_status = "unavailable"
+                run.issues.add("metric_unavailable")
+            status = status or run.terminal_status()
+            error_code = error_code or run.error_code
+            db_finalize_session(session_id, status, error_code=error_code, run=run)
+    session = db_get_session(session_id)
+    terminal = {"type": "session_end", "session_id": session_id,
+                "status": session["status"], "error_code": session["error_code"],
+                "total_tokens": session["total_tokens"], "elapsed": session["elapsed_total"],
+                "metric_status": session["metric_status"]}
+    yield f"id: {event_id + 1}\ndata: {json.dumps(terminal)}\n\n"
+
+
+async def _council_events(question: str, force_all: bool, skip_round2: bool,
                           skip_vote: bool = False,
                           image_data_url: Optional[str] = None,
                           max_session_tokens: int = 0,
                           member_overrides: Optional[dict] = None,
                           session_id: Optional[str] = None,
-                          last_event_id: str = '' ) -> AsyncGenerator[str, None]:
+                          last_event_id: str = '', run: Optional[RunOutcome] = None) -> AsyncGenerator[str, None]:
     """Phase 4+ multi-round orchestration with persistence.
 
     member_overrides: optional dict mapping member_id -> {name, system, emoji, role}
@@ -2214,7 +2399,6 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
         session_id = str(uuid.uuid4())[:12]
     # Create the session row before ANY child write so foreign-key enforcement
     # holds even if the client disconnects mid-deliberation.
-    db_begin_session(session_id, question)
     event_id = 0
     if last_event_id:
         print(f"[SSE reconnect] client sent Last-Event-ID: {last_event_id}", file=sys.stderr)
@@ -2248,6 +2432,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
         }
     yield f"id: {event_id}\ndata: {json.dumps({'type':'classify', 'names': {k: v['name'] for k, v in _members.items()}, 'members': _members, **classification})}\n\n"
     route = classification["route"]
+    run.intent = classification["intent"]
+    if classification.get("error_code"):
+        run.issues.add(classification["error_code"])
 
     # If image is provided, ensure Seer is in route
     if image_data_url and "seer" not in route:
@@ -2259,6 +2446,8 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
         # Template in use — expand to all template members + arbiter if not present
         route = list(overrides.keys())
 
+    run.route = route
+
     # Token budget tracking
     tokens_used = 0
     over_budget = False
@@ -2269,13 +2458,12 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     # Round 1
     round1_members = [COUNCIL_BY_ID[r] for r in route if r not in ("herald", "arbiter")]
     round1_voices = {}
-    total_tokens = 0
     # The router call is part of this session's spend; count it so the session
     # total and the usage ledger tell the same story. (Both counters must exist
     # before this runs — they are initialised just above.)
     _router_tokens = classification.get("tokens", 0)
     tokens_used += _router_tokens
-    total_tokens += _router_tokens
+    run.total_tokens += _router_tokens
     for member in round1_members:
         # Apply template override (Phase 6: templates marketplace)
         ov = overrides.get(member["id"])
@@ -2283,7 +2471,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
             member = {**member, **ov}
         if budget_check():
             over_budget = True
+            run.issues.add("session_token_budget")
             event_id += 1
+            save_skipped_member(run, member, 1)
             yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':member['id'],'reason':'session_token_budget'})}\n\n"
             continue
         messages = [
@@ -2293,16 +2483,13 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
         # Pass image only to vision-capable models (gemma4)
         member_image = image_data_url if member["model"] == "gemma4:31b" else None
         full_text = ""
-        async for event in call_member(member, messages, image_data_url=member_image):
+        async for event in saved_member(run, member, messages, 1, image_data_url=member_image):
             event["round"] = 1
             if event["type"] == "delta":
                 full_text += event["text"]
-            if event["type"] == "done":
-                tokens_used += event["tokens"]
-                total_tokens += event["tokens"]
-                db_save_response(session_id, member["id"], member["name"], 1,
-                                 full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
-                                 int(event.get("tokens_estimated", True)))
+            if event["type"] in {"done", "member_end"}:
+                tokens_used += event["tokens"] or 0
+                run.total_tokens += event["tokens"] or 0
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
         round1_voices[member["id"]] = full_text.strip()
@@ -2315,7 +2502,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     if "arbiter" in route:
         if budget_check():
             over_budget = True
+            run.issues.add("session_token_budget")
             event_id += 1
+            save_skipped_member(run, {**COUNCIL_BY_ID["arbiter"], **(overrides.get("arbiter") or {})}, 1)
             yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':'arbiter','reason':'session_token_budget'})}\n\n"
         else:
             arbiter = COUNCIL_BY_ID["arbiter"]
@@ -2331,16 +2520,13 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                     "\n\nCite which members said what, then write the strongest synthesis."}
             ]
             full_text = ""
-            async for event in call_member(arbiter, arbiter_messages, max_tokens=600):
+            async for event in saved_member(run, arbiter, arbiter_messages, 1, max_tokens=600):
                 event["round"] = 1
                 if event["type"] == "delta":
                     full_text += event["text"]
-                if event["type"] == "done":
-                    tokens_used += event["tokens"]
-                    total_tokens += event["tokens"]
-                    db_save_response(session_id, "arbiter", arbiter["name"], 1,
-                                     full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
-                                     int(event.get("tokens_estimated", True)))
+                if event["type"] in {"done", "member_end"}:
+                    tokens_used += event["tokens"] or 0
+                    run.total_tokens += event["tokens"] or 0
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
             arbiter_r1_text = full_text
@@ -2368,6 +2554,7 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
         for voter in voters:
             if budget_check():
                 over_budget = True
+                run.issues.add("session_token_budget")
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':voter['id'],'reason':'session_token_budget','phase':'vote'})}\n\n"
                 continue
@@ -2397,12 +2584,14 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 if not vote_text:
                     # Reasoning model — no visible content. Capture reasoning instead.
                     reasoning = getattr(resp.choices[0].message, "reasoning", "") or ""
+                    run.issues.add("vote_unavailable")
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':f'(empty content) reasoning={reasoning[:200]}'})}\n\n"
                     continue
                 try:
                     vote_data = json.loads(vote_text)
                 except json.JSONDecodeError as je:
+                    run.issues.add("vote_unavailable")
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200]})}\n\n"
                     continue
@@ -2424,6 +2613,7 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_done','voter':voter['id'],'voted_for':ranked[0],'ranking':ranked,'reason':reason})}\n\n"
                 else:
+                    run.issues.add("vote_unavailable")
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200],'reason':'no eligible member ranked'})}\n\n"
                 # Count usage on the SAME scale as call_member, so session
@@ -2432,11 +2622,12 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 _real = getattr(getattr(resp, "usage", None), "total_tokens", None)
                 _used = _real if _real is not None else estimate_tokens(vote_text)
                 tokens_used += _used
-                total_tokens += _used
+                run.total_tokens += _used
                 db_record_usage(voter["model"], _used)
-            except Exception as e:
+            except Exception:
+                run.issues.add("vote_unavailable")
                 event_id += 1
-                yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_error','voter':voter['id'],'error':str(e)[:200]})}\n\n"
+                yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_error','voter':voter['id'],'error':'Vote unavailable','error_code':'vote_unavailable'})}\n\n"
 
         if rankings:
             agg = aggregate_rankings(rankings, valid_ids)
@@ -2445,13 +2636,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
             yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_tally', **agg})}\n\n"
 
     if skip_round2:
-        elapsed_total = time.time() - t_start
-        db_save_session(session_id, question, classification["intent"], route, elapsed_total, total_tokens)
         return
 
     if not round1_voices:
-        elapsed_total = time.time() - t_start
-        db_save_session(session_id, question, classification["intent"], route, elapsed_total, total_tokens)
         return
 
     event_id += 1
@@ -2469,7 +2656,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     if moderator and moderator["id"] in route:
         if budget_check():
             over_budget = True
+            run.issues.add("session_token_budget")
             event_id += 1
+            save_skipped_member(run, {**COUNCIL_BY_ID["moderator"], **(overrides.get("moderator") or {})}, 2)
             yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':'moderator','reason':'session_token_budget'})}\n\n"
         else:
             moderator_prompt = MODERATOR_SYNTHESIS_PROMPT.replace("{question}", question).replace("{voices}", voices_block)
@@ -2478,16 +2667,13 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 {"role": "user", "content": moderator_prompt},
             ]
             mod_text = ""
-            async for event in call_member(moderator, mod_messages, max_tokens=300):
+            async for event in saved_member(run, moderator, mod_messages, 2, max_tokens=300):
                 event["round"] = 2
                 if event["type"] == "delta":
                     mod_text += event["text"]
-                if event["type"] == "done":
-                    tokens_used += event["tokens"]
-                    total_tokens += event["tokens"]
-                    db_save_response(session_id, "moderator", moderator["name"], 2,
-                                     mod_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
-                                     int(event.get("tokens_estimated", True)))
+                if event["type"] in {"done", "member_end"}:
+                    tokens_used += event["tokens"] or 0
+                    run.total_tokens += event["tokens"] or 0
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
             if "FOLLOWUP:" in mod_text:
@@ -2511,7 +2697,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
             member = {**member, **ov2}
         if budget_check():
             over_budget = True
+            run.issues.add("session_token_budget")
             event_id += 1
+            save_skipped_member(run, member, 2)
             yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':member['id'],'reason':'session_token_budget','round':2})}\n\n"
             continue
         member_messages = [
@@ -2523,16 +2711,13 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 f"Answer the follow-up. Reference other members where relevant. Keep under 200 words."}
         ]
         full_text = ""
-        async for event in call_member(member, member_messages, max_tokens=300):
+        async for event in saved_member(run, member, member_messages, 2, max_tokens=300):
             event["round"] = 2
             if event["type"] == "delta":
                 full_text += event["text"]
-            if event["type"] == "done":
-                tokens_used += event["tokens"]
-                total_tokens += event["tokens"]
-                db_save_response(session_id, member["id"], member["name"], 2,
-                                 full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
-                                 int(event.get("tokens_estimated", True)))
+            if event["type"] in {"done", "member_end"}:
+                tokens_used += event["tokens"] or 0
+                run.total_tokens += event["tokens"] or 0
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
         round2_voices[member["id"]] = full_text.strip()
@@ -2540,7 +2725,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     if "arbiter" in route:
         if budget_check():
             over_budget = True
+            run.issues.add("session_token_budget")
             event_id += 1
+            save_skipped_member(run, {**COUNCIL_BY_ID["arbiter"], **(overrides.get("arbiter") or {})}, 2)
             yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':'arbiter','reason':'session_token_budget','round':2})}\n\n"
         else:
             arbiter = COUNCIL_BY_ID["arbiter"]
@@ -2561,16 +2748,13 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                     f"Write the final, decisive synthesis. Cite members."}
             ]
             full_text = ""
-            async for event in call_member(arbiter, arbiter_messages, max_tokens=600):
+            async for event in saved_member(run, arbiter, arbiter_messages, 2, max_tokens=600):
                 event["round"] = 2
                 if event["type"] == "delta":
                     full_text += event["text"]
-                if event["type"] == "done":
-                    tokens_used += event["tokens"]
-                    total_tokens += event["tokens"]
-                    db_save_response(session_id, "arbiter", arbiter["name"], 2,
-                                     full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
-                                     int(event.get("tokens_estimated", True)))
+                if event["type"] in {"done", "member_end"}:
+                    tokens_used += event["tokens"] or 0
+                    run.total_tokens += event["tokens"] or 0
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
 
@@ -2580,12 +2764,19 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     if round2_voices:
         consensus = await judge_convergence(question, round1_voices, round2_voices)
         if consensus:
+            run.metric_status = "available"
             tokens_used += consensus["tokens"]
-            total_tokens += consensus["tokens"]
+            run.total_tokens += consensus["tokens"]
             db_save_consensus(session_id, consensus["agreement_before"],
                               consensus["agreement_after"], consensus["fault_line"])
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({'type':'consensus','agreement_before':consensus['agreement_before'],'agreement_after':consensus['agreement_after'],'fault_line':consensus['fault_line']})}\n\n"
+        else:
+            run.metric_status = "unavailable"
+            run.issues.add("metric_unavailable")
+            event_id += 1
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'metric_unavailable','metric_status':'unavailable'})}\n\n"
+
 
     if over_budget:
         event_id += 1
@@ -2594,8 +2785,6 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     event_id += 1
     yield f"id: {event_id}\n: heartbeat\n\n"  # Final keepalive before session save
 
-    elapsed_total = time.time() - t_start
-    db_save_session(session_id, question, classification["intent"], route, elapsed_total, total_tokens)
 
 
 @app.post("/api/upload")
@@ -2613,6 +2802,10 @@ async def upload_image(request: Request):
 async def council(request: Request):
     body = await parse_request(request, CouncilRequest)
     last_event_id = request.headers.get('last-event-id', '')
+    template_id = body.template_key or None
+    member_overrides = None
+    if template_id:
+        member_overrides = {member["id"]: member for member in resolve_members(template_id)}
     question = body.question
     force_all, skip_round2, skip_vote = body.force_all, body.skip_round2, body.skip_vote
     image_data_url, max_session_tokens = body.image_data_url, body.max_session_tokens
@@ -2622,7 +2815,8 @@ async def council(request: Request):
         stream_council(question, force_all, skip_round2, skip_vote,
                        image_data_url=image_data_url,
                        max_session_tokens=max_session_tokens,
-                       last_event_id=last_event_id),
+                       last_event_id=last_event_id, template_id=template_id,
+                       member_overrides=member_overrides),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

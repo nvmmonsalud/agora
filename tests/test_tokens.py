@@ -55,9 +55,8 @@ async def test_tokens_are_estimated_when_provider_sends_no_usage(fake_client):
     assert app.estimate_tokens("") == 1, "estimate must never return 0"
 
 
-async def test_reasoning_only_response_is_not_recorded_as_blank(fake_client):
-    """gemma4/nemotron can burn the budget on CoT and emit no visible content.
-    The live DB has a row with tokens=0 / reasoning_tokens=1126."""
+async def test_reasoning_only_response_is_explicitly_not_an_answer(fake_client):
+    """A model can spend its whole budget on reasoning with no visible answer."""
     import app
 
     fake_client.chat.completions.stream_text = ""
@@ -65,10 +64,13 @@ async def test_reasoning_only_response_is_not_recorded_as_blank(fake_client):
     member = app.COUNCIL_BY_ID["sage"]
     events = await _collect(app.call_member(member, [{"role": "user", "content": "hi"}]))
 
-    done = [e for e in events if e["type"] == "done"][0]
-    assert done["_full_text"].strip(), "reasoning-only answers must not persist empty"
-    assert "step one" in done["_full_text"]
-    assert done["reasoning_tokens"] > 0
+    assert not [event for event in events if event["type"] == "done"]
+    ended = [event for event in events if event["type"] == "member_end"][0]
+    assert ended["status"] == "no_answer"
+    assert ended["answer_kind"] == "no_visible_answer"
+    assert not ended["text"].strip()
+    assert ended["reasoning_tokens"] > 0
+    assert ended["_outcome"].text == ended["text"]
 
 
 async def test_retries_on_429_then_succeeds(fake_client, fast_retry):

@@ -220,9 +220,10 @@ def tmp_db():
 
 
 @pytest.fixture(autouse=True)
-def _clean_db():
-    """Wipe tables before each test so tests never see each other's rows."""
+def _clean_db(monkeypatch):
+    """Wipe tables and disable notification transport before each test."""
     import app
+    monkeypatch.setattr(app, "_telegram_send", lambda message: False)
     app.db_init()
     conn = app.get_conn()
     try:
