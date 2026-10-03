@@ -1,0 +1,293 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Agora — design preview</title>
+<style>
+:root {
+  /* Surfaces. On dark surfaces shadows are nearly invisible, so depth comes from
+     a luminance ladder plus hairline borders -- not from shadow darkness. */
+  --void: #08090a;   /* page canvas */
+  --s1:   #0f1011;   /* cards */
+  --s2:   #161718;   /* elevated panels */
+  --s3:   #1c1d20;   /* interactive tint / hover */
+  --line:   #23252a;
+  --line-2: #303338;
+  /* Text. Never pure white -- on a near-black canvas #fff is harsh and flat. */
+  --text:      #f7f8f8;
+  --text-body: #d4d7dc;
+  --text-2:    #8a8f98;
+  --text-3:    #5c6169;
+  /* ONE accent, reserved for interactive state and the live signal. Never a
+     decorative fill, never a gradient. Semantics live in two more colours that
+     are only ever text or indicators. */
+  --accent:   #6470e8;
+  --accent-2: #8f97f2;
+  --accent-bg: rgba(100,112,232,0.12);
+  --warn:   #d9a441;
+  --danger: #e5534b;
+  /* Exactly three radii: controls, surfaces, badges. */
+  --r1: 6px; --r2: 10px; --r3: 999px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  /* Legacy aliases so older inline styles keep resolving. */
+  --bg: var(--void); --panel: var(--s1); --border: var(--line);
+  --muted: var(--text-2); --ok: var(--accent-2); --r2c: var(--accent);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 1320px; padding: 40px 32px 72px;
+  background: var(--void); color: var(--text-body);
+  font-family: var(--sans); font-size: 14px; line-height: 1.55;
+  font-feature-settings: "cv01", "ss03";
+  -webkit-font-smoothing: antialiased;
+}
+h1 { font-size: 19px; font-weight: 560; letter-spacing: -0.021em; color: var(--text); margin: 0; }
+h3 { font-size: 13px; font-weight: 560; letter-spacing: -0.006em; color: var(--text); margin: 0; }
+a { color: var(--accent-2); text-decoration: none; }
+a:hover { color: var(--text); }
+/* Mono earns its place on metadata and identifiers -- not on prose. */
+.eyebrow, .k, th {
+  font-family: var(--mono); font-size: 10.5px; font-weight: 500;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3);
+}
+.masthead { display: flex; align-items: flex-start; justify-content: space-between; gap: 32px; }
+.masthead .lede { font-size: 13px; color: var(--text-2); margin-top: 7px; max-width: 60ch; line-height: 1.6; }
+.masthead .lede b { color: var(--text-body); font-weight: 520; }
+.rail { display: flex; margin-top: 14px; }
+.rail .step {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-3); padding: 5px 20px 0 0; border-top: 1px solid var(--line);
+  transition: color .12s ease, border-color .12s ease;
+}
+.rail .step.on, .rail .step.active { color: var(--accent-2); border-top-color: var(--accent); }
+.rail .step.past { color: var(--text-2); }
+.rail-status { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); text-align: right; padding-top: 2px; white-space: nowrap; }
+textarea {
+  width: 100%; min-height: 84px; margin-top: 22px; padding: 12px 14px; resize: vertical;
+  background: var(--s1); color: var(--text); font-family: var(--sans);
+  font-size: 14px; line-height: 1.6; border: 1px solid var(--line); border-radius: var(--r1);
+}
+textarea::placeholder { color: var(--text-3); }
+input, select {
+  background: var(--s1); color: var(--text); border: 1px solid var(--line);
+  border-radius: var(--r1); padding: 8px 10px; font-family: var(--sans); font-size: 13px;
+}
+textarea:focus, input:focus, select:focus, button:focus-visible, a:focus-visible {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg);
+}
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+button {
+  font-family: var(--sans); font-size: 13px; font-weight: 520; letter-spacing: -0.005em;
+  padding: 8px 13px; border-radius: var(--r1); cursor: pointer;
+  border: 1px solid var(--line-2); background: transparent; color: var(--text-body);
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+button:hover:not(:disabled) { background: var(--s3); color: var(--text); border-color: #3a3d43; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+/* Exactly one primary action, so it actually reads as primary. */
+#go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 540; padding: 8px 16px; }
+#go:hover:not(:disabled) { background: #5560d8; border-color: #5560d8; color: #fff; }
+.toolbar-sep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; }
+.link-group { margin-left: auto; display: flex; gap: 6px; }
+.check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.check input { accent-color: var(--accent); padding: 0; }
+.footnote { font-size: 12px; color: var(--text-3); margin-top: 10px; min-height: 15px; }
+.panel { background: var(--s2); border: 1px solid var(--line); border-radius: var(--r2); padding: 15px 16px; margin-top: 12px; }
+#classify { display: none; }
+#classify.show { display: flex; flex-wrap: wrap; gap: 6px 32px; align-items: baseline; }
+.kv { display: flex; flex-direction: column; gap: 3px; }
+.kv .v { font-size: 13px; color: var(--text-body); }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 10px; margin-top: 18px; align-items: start; }
+/* No min-height: card height is content-driven, so cards differ from each other
+   instead of all matching a template. Uniform sizing flattens hierarchy. */
+.card { background: var(--s1); border: 1px solid var(--line); border-radius: var(--r2); padding: 13px 15px 14px; }
+.card.active { border-color: var(--line-2); background: var(--s2); }
+.card.done { border-color: var(--line); opacity: 1; }
+.card.skipped { opacity: .38; }
+/* The Arbiter delivers the verdict -- give it the full width so the page has a
+   focal point. */
+.card.verdict { grid-column: 1 / -1; }
+.card.verdict .body { font-size: 14.5px; }
+/* The Herald only routes; it never speaks, so it stays recessive. */
+.card.router .mark, .card.router .name { color: var(--text-2); }
+.head { display: flex; align-items: center; gap: 8px; }
+.mark {
+  width: 20px; height: 20px; flex: 0 0 20px; display: grid; place-items: center;
+  background: var(--s3); border: 1px solid var(--line); border-radius: 4px;
+  font-family: var(--mono); font-size: 10px; color: var(--text-2);
+}
+.name { font-size: 13.5px; font-weight: 550; letter-spacing: -0.012em; color: var(--text); }
+.role { font-size: 11.5px; color: var(--text-3); }
+.status { margin-left: auto; font-family: var(--mono); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+.status.live { color: var(--accent-2); }
+.status.live::before {
+  content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--accent); margin-right: 5px; vertical-align: 1px;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+.status.wait { color: var(--warn); }
+.status.err { color: var(--danger); }
+/* Prose is sans. This is the single biggest tell in the old UI -- mono prose
+   reads as a terminal pastiche, not a document. */
+.body { margin-top: 9px; font-size: 13.5px; line-height: 1.62; color: var(--text-body); }
+.body.empty { color: var(--text-3); }
+.body > :first-child { margin-top: 0; }
+.body > :last-child { margin-bottom: 0; }
+.body code, .thinking { font-family: var(--mono); }
+.body code { font-size: 12px; background: var(--s3); padding: 1px 5px; border-radius: 4px; }
+.body pre { background: var(--void); border: 1px solid var(--line); border-radius: var(--r1); padding: 10px 12px; overflow-x: auto; }
+.body pre code { background: none; padding: 0; font-size: 12px; line-height: 1.5; }
+.body h1, .body h2, .body h3 { font-size: 13.5px; font-weight: 560; color: var(--text); margin: 14px 0 6px; letter-spacing: -0.006em; }
+.body ul, .body ol { padding-left: 18px; margin: 8px 0; }
+.body li { margin: 3px 0; }
+.body table { border-collapse: collapse; font-size: 12.5px; margin: 10px 0; }
+.body th, .body td { border: 1px solid var(--line); padding: 4px 8px; }
+.body blockquote { margin: 10px 0; padding-left: 12px; border-left: 2px solid var(--line-2); color: var(--text-2); }
+/* Round 2 is a labelled section inside the same card -- never a nested card. */
+.round2 { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.round2 .k { display: block; margin-bottom: 5px; }
+.thinking { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line); color: var(--text-3); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+.meta { margin-top: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; padding: 0 12px 7px 0; border-bottom: 1px solid var(--line); }
+td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text-body); }
+tr:last-child td { border-bottom: 0; }
+.num, td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-2); }
+.badge { display: inline-block; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.03em;
+  color: var(--text-2); background: var(--s3); border: 1px solid var(--line);
+  border-radius: var(--r3); padding: 1px 8px; margin-right: 4px; }
+.badge.on { color: var(--accent-2); border-color: rgba(100,112,232,.4); background: var(--accent-bg); }
+.tally-bar { height: 4px; background: var(--s3); border-radius: 2px; overflow: hidden; margin-top: 3px; }
+.tally-bar > i { display: block; height: 100%; background: var(--accent); }
+/* The convergence number is the product's one headline statistic -- it gets scale. */
+.verdict-num { font-family: var(--mono); font-size: 30px; font-weight: 500; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.verdict-arrow { color: var(--text-3); padding: 0 10px; font-size: 18px; }
+.dir-up { color: var(--accent-2); } .dir-down { color: var(--warn); } .dir-flat { color: var(--text-3); }
+.caveat { font-size: 11.5px; color: var(--text-3); margin-top: 10px; line-height: 1.55; }
+.footer { display: flex; align-items: center; gap: 16px; margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; }
+.session-id { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+.scroll-x { overflow-x: auto; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+.preview-note { font-family: var(--mono); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase;
+  color: var(--text-3); border: 1px dashed var(--line-2); border-radius: var(--r1); padding: 8px 12px; margin-bottom: 26px; }
+</style></head>
+<body>
+<div class="preview-note">Static design preview · sample content · not a live run</div>
+
+<div class="masthead">
+  <div>
+    <div class="eyebrow">Council of independent models</div>
+    <h1>Agora</h1>
+    <div class="lede">Multi-round deliberation across a council of independent models. The free tier
+      allows <b>one concurrent request</b>, so members answer in turn — a round pair takes 2–4 minutes.</div>
+    <div class="rail">
+      <span class="step past">01 route</span>
+      <span class="step past">02 round 1</span>
+      <span class="step past">03 vote</span>
+      <span class="step on active">04 round 2</span>
+      <span class="step">05 verdict</span>
+    </div>
+  </div>
+  <div class="rail-status">round 2 — follow-up</div>
+</div>
+
+<textarea>Should a three-person startup use microservices or a monolith?</textarea>
+<div class="controls">
+  <button class="alt">Add image</button>
+  <input type="number" placeholder="Token budget (0 = ∞)" value="40000" style="width:168px">
+  <select><option>Essay grading</option></select>
+  <label class="check"><input type="checkbox"> Background</label>
+  <span class="toolbar-sep"></span>
+  <button id="go">Convene</button>
+  <button class="alt">Force all</button>
+  <button class="alt">Skip round 2</button>
+  <button class="alt">Skip vote</button>
+  <span class="link-group"><a href="#"><button class="alt">Sessions</button></a><a href="#"><button class="alt">Stats</button></a></span>
+</div>
+<div class="footnote">Essay grading — counsel for prose that has to be argued, not computed — 3 members</div>
+
+<div class="panel" id="classify" style="display:flex">
+  <div class="kv"><span class="k">Intent</span><span class="v">Architecture decision for a small team</span></div>
+  <div class="kv"><span class="k">Route</span><span class="v">
+    <span class="badge on">seer</span><span class="badge on">sage</span><span class="badge on">moderator</span>
+    <span class="badge">arbiter</span></span></div>
+</div>
+
+<div class="grid">
+  <div class="card router">
+    <div class="head">
+      <span class="mark">H</span>
+      <span class="name">The Herald</span><span class="role">Classifies &amp; routes</span>
+      <span class="status ">done</span>
+    </div>
+    <div class="body">Routed to three members plus the Arbiter. Architecture question, small-team constraints, no image.</div>
+    <div class="meta">1 call · 412 tok · 1.8s · gpt-oss:20b-cloud</div>
+  </div>
+  <div class="card ">
+    <div class="head">
+      <span class="mark">S</span>
+      <span class="name">The Seer</span><span class="role">Style, structure, persuasion</span>
+      <span class="status ">done</span>
+    </div>
+    <div class="body"><p>A three-person startup should start with a monolith — not because microservices are wrong, but because at three people the dominant cost is <em>coordination</em>, and splitting a system into services multiplies the surfaces you must coordinate across.</p><p>The monolith is the only architecture where one person can still hold the whole system in their head. That property is worth more than independent deployability when nobody is blocked on a deploy.</p></div>
+<div class="round2"><span class="k">Round 2 · follow-up</span><div style="margin-top:5px">The strongest counter is that a monolith delays the moment you <em>can</em> split. Real, but it is a one-way door only if you couple modules that have no reason to be coupled. Keep the seams honest and the split stays cheap.</div></div>    <div class="meta">2 calls · 1,843 tok · 22.4s · gemma4:31b</div>
+  </div>
+  <div class="card ">
+    <div class="head">
+      <span class="mark">S</span>
+      <span class="name">The Sage</span><span class="role">Evidence &amp; claims</span>
+      <span class="status live">writing</span>
+    </div>
+    <div class="body"><p>Monolith is always best.</p></div>
+    <div class="meta">1 call · 612 tok · 6.1s · gpt-oss:120b-cloud</div>
+  </div>
+  <div class="card verdict">
+    <div class="head">
+      <span class="mark">A</span>
+      <span class="name">The Arbiter</span><span class="role">Final synthesis</span>
+      <span class="status ">done</span>
+    </div>
+    <div class="body"><p><strong>Adopt a modular monolith, and write down the module boundaries as if they were service boundaries.</strong> You get today's coordination win — one deploy, one person able to hold the system — without paying the distributed-systems tax before you can afford it.</p><p>Revisit when the first of these is true: a module needs to scale on a different curve than the rest, a module needs a different language or runtime, or two people are regularly blocked waiting on each other's deploys.</p></div>
+<div class="round2"><span class="k">Round 2 · follow-up</span><div style="margin-top:5px">Rebutting the Seer: "one-way door" overstates it. The cost of splitting is a function of coupling, not of elapsed time, so a monolith with clean seams is not a trap — it is a deferred decision you can still take.</div></div>    <div class="meta">2 calls · 2,198 tok · 31.2s · nemotron-3-ultra</div>
+  </div>
+</div>
+
+<div class="panel" id="voting-panel">
+  <div class="panel-head"><h3>Council vote</h3><span class="k">peer ranking · self-votes rejected</span></div>
+  <div id="vote-tally">
+    <table>
+      <tr><th>Voter</th><th>Ranked, best first</th></tr>
+      <tr><td style="white-space:nowrap">The Herald</td><td>
+        <span class="badge on">1. The Seer</span> <span class="badge">2. The Sage</span> <span class="badge">3. The Moderator</span></td></tr>
+      <tr><td style="white-space:nowrap">The Seer</td><td>
+        <span class="badge on">1. The Sage</span> <span class="badge">2. The Moderator</span></td></tr>
+      <tr><td style="white-space:nowrap">The Sage</td><td>
+        <span class="badge on">1. The Seer</span> <span class="badge">2. The Moderator</span></td></tr>
+    </table>
+    <div class="caveat">Rank-aggregate points: The Seer 5 · The Sage 3 · The Moderator 1 — self-nominations excluded</div>
+  </div>
+</div>
+
+<div class="panel" id="consensus-panel">
+  <div class="panel-head"><h3>Convergence</h3><span class="k">herald · never answers, so it can judge</span></div>
+  <div id="consensus-body">
+    <div style="display:flex;align-items:center;flex-wrap:wrap">
+      <span class="verdict-num">0</span><span class="verdict-arrow">↑</span>
+      <span class="verdict-num dir-up">80</span>
+      <span class="badge dir-up" style="margin-left:14px">converged</span>
+      <span class="num" style="margin-left:12px">+80 points</span>
+    </div>
+    <div style="margin-top:14px"><span class="k">Main fault line</span>
+      <div style="margin-top:4px">Whether a monolith forecloses scaling, or merely defers the decision.</div></div>
+    <div class="caveat">Scored by a neutral judge (the router model, which never answers) reading both rounds.
+      The DIRECTION of movement is the signal; the absolute 0-100 scale is one judge's estimate and is not
+      calibrated across models.</div>
+  </div>
+</div>
+
+<div class="footer">
+  <a href="#">Export markdown</a><a href="#">Session JSON</a>
+  <span class="footnote" style="margin:0">4,209 tokens · 3 members · 71.5s</span>
+  <span class="session-id">4e6566c3-f29</span>
+</div>
+</body></html>

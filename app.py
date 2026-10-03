@@ -37,7 +37,7 @@ API_KEY = os.getenv("OLLAMA_API_KEY")
 BASE_URL = os.getenv("OLLAMA_BASE_URL", "https://ollama.com/v1")
 
 if not API_KEY:
-    print("❌ OLLAMA_API_KEY missing", file=sys.stderr)
+    print("OLLAMA_API_KEY missing", file=sys.stderr)
     sys.exit(1)
 
 client = AsyncOpenAI(api_key=API_KEY, base_url=BASE_URL)
@@ -435,7 +435,7 @@ async def _run_async_council(session_id: str, question: str, **kwargs):
 
         # Send Telegram DM (in a thread to avoid blocking the loop)
         msg = (
-            f"🏛️ Agora session `{session_id}` done.\n"
+            f"Agora session `{session_id}` done.\n"
             f"Q: \"{question[:120]}{'...' if len(question) > 120 else ''}\"\n"
             f"Tokens: {token_count:,} · Elapsed: {elapsed:.1f}s\n"
             f"Export: /api/sessions/{session_id}/export.md\n"
@@ -451,7 +451,7 @@ async def _run_async_council(session_id: str, question: str, **kwargs):
         task["error"] = str(e)
         task["traceback"] = traceback.format_exc()
         try:
-            await asyncio.to_thread(_telegram_send, f"⚠️ Agora session `{session_id}` failed: {e}")
+            await asyncio.to_thread(_telegram_send, f"Agora session `{session_id}` failed: {e}")
         except Exception:
             pass
 
@@ -463,155 +463,253 @@ HTML = """<!DOCTYPE html>
 <html>
 <head>
 <meta charset="utf-8">
-<title>🏛️ Agora — Ollama Cloud Council</title>
+<title>Agora — council of independent models</title>
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js"></script>
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css">
 <style>
-  :root { --bg:#0f1115; --panel:#181b22; --border:#2a2f3a; --text:#e7e9ee;
-          --muted:#8a91a3; --accent:#7c9cff; --ok:#4ade80; --warn:#fbbf24; --r2:#a78bfa; }
-  * { box-sizing:border-box; }
-  body { margin:0; padding:24px; background:var(--bg); color:var(--text);
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif; line-height:1.5; }
-  h1 { margin:0 0 4px; font-size:26px; }
-  .sub { color:var(--muted); margin-bottom:20px; font-size:13px; }
-  textarea { width:100%; min-height:80px; padding:12px; background:var(--panel);
-    color:var(--text); border:1px solid var(--border); border-radius:8px;
-    font-family:inherit; font-size:14px; resize:vertical; }
-  .controls { display:flex; gap:12px; margin-top:8px; flex-wrap:wrap; align-items:center; }
-  button { background:var(--accent); color:#0f1115; border:0; padding:10px 18px;
-    border-radius:8px; font-weight:600; cursor:pointer; font-size:14px; }
-  button:disabled { opacity:0.5; cursor:not-allowed; }
-  button.alt { background:var(--panel); color:var(--text); border:1px solid var(--border); }
-  .round-pill { padding:4px 12px; background:var(--panel); border:1px solid var(--border);
-    border-radius:99px; font-size:12px; color:var(--muted); }
-  .round-pill.active { background:var(--r2); color:#0f1115; border-color:var(--r2); }
-
-  .classify-panel { background:var(--panel); border:1px solid var(--border);
-    border-radius:12px; padding:16px; margin:20px 0; display:none; }
-  .classify-panel.show { display:block; }
-  .kv { font-size:13px; margin-bottom:8px; }
-  .k { color:var(--muted); text-transform:uppercase; font-size:11px; letter-spacing:.5px; margin-right:8px; }
-  .v { font-size:14px; }
-  .route-pill { display:inline-block; padding:3px 10px; margin:2px;
-    background:var(--bg); border:1px solid var(--border); border-radius:99px; font-size:12px; }
-  .route-pill.active { background:var(--accent); color:#0f1115; border-color:var(--accent); }
-
-  .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(380px,1fr));
-    gap:16px; margin-top:20px; }
-  .card { background:var(--panel); border:1px solid var(--border); border-radius:12px;
-    padding:16px; min-height:160px; opacity:0.4; transition: opacity 0.3s, border-color 0.2s; }
-  .card.active { border-color:var(--accent); opacity:1; }
-  .card.done { opacity:1; }   /* finished cards must stay legible, not fade to 0.4 */
-  .card.round2 { border-color:var(--r2); }
-  .card.skipped { opacity:0.25; }
-  .head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
-  .emoji { font-size:22px; }
-  .name { font-weight:700; font-size:15px; }
-  .role { color:var(--muted); font-size:12px; }
-  .status { margin-left:auto; font-size:12px; color:var(--muted); }
-  .status.live { color:var(--accent); }
-  .status.live-r2 { color:var(--r2); }
-  .status.done { color:var(--ok); }
-  .status.skip { color:var(--warn); }
-  .body { white-space:pre-wrap; font-size:13px;
-    font-family:ui-monospace,"SF Mono",Menlo,monospace; max-height:400px; overflow-y:auto; }
-  .thinking { color:var(--muted); font-style:italic; font-size:12px;
-    margin-top:6px; padding-top:6px; border-top:1px dashed var(--border); max-height:120px; overflow-y:auto; }
-  .meta { color:var(--muted); font-size:11px; margin-top:8px; }
-  .empty { color:var(--muted); font-style:italic; }
-
-  .footer { margin-top:30px; padding:16px; background:var(--panel); border:1px solid var(--border);
-    border-radius:12px; display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
-  .footer a { color:var(--accent); text-decoration:none; font-size:13px; padding:4px 10px;
-    border:1px solid var(--border); border-radius:6px; }
-  .footer a:hover { background:var(--accent); color:#0f1115; }
-  .session-id { font-family:monospace; font-size:11px; color:var(--muted); margin-left:auto; }
-
-  /* --- Markdown rendering for streaming content (Phase 6) --- */
-  .body { line-height: 1.6; }
-  .body h1, .body h2, .body h3 { margin: 12px 0 6px; color: var(--text); }
-  .body p { margin: 6px 0; }
-  .body code { background:#1a1d24; padding:2px 6px; border-radius:4px; font-size:12px; color:#e7e9ee; }
-  .body pre { background:#1a1d24; padding:12px; border-radius:8px; overflow-x:auto; margin:8px 0; }
-  .body pre code { background:transparent; padding:0; font-size:12px; }
-  .body pre code.hljs { padding: 0; background: transparent; }
-  .body table { width: 100%; margin: 12px 0; }
-  .body table th { background: #1a1d24; font-weight: 600; }
-  .body hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
-  .body img { max-width: 100%; border-radius: 8px; }
-  .body ul, .body ol { margin: 8px 0; padding-left: 24px; }
-  .body li { margin: 4px 0; }
-  .body a { color: var(--accent); text-decoration: underline; }
-  .body blockquote { border-left:3px solid var(--accent); padding-left:12px; margin:8px 0; color:var(--muted); }
-  .body strong { color: #fff; }
-  .body em { color: var(--muted); }
-  .body table { border-collapse: collapse; margin: 8px 0; }
-  .body table th, .body table td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; }
-  .body table th { background: var(--panel); }
+:root {
+  /* Surfaces. On dark surfaces shadows are nearly invisible, so depth comes from
+     a luminance ladder plus hairline borders -- not from shadow darkness. */
+  --void: #08090a;   /* page canvas */
+  --s1:   #0f1011;   /* cards */
+  --s2:   #161718;   /* elevated panels */
+  --s3:   #1c1d20;   /* interactive tint / hover */
+  --line:   #23252a;
+  --line-2: #303338;
+  /* Text. Never pure white -- on a near-black canvas #fff is harsh and flat. */
+  --text:      #f7f8f8;
+  --text-body: #d4d7dc;
+  --text-2:    #8a8f98;
+  --text-3:    #5c6169;
+  /* ONE accent, reserved for interactive state and the live signal. Never a
+     decorative fill, never a gradient. Semantics live in two more colours that
+     are only ever text or indicators. */
+  --accent:   #6470e8;
+  --accent-2: #8f97f2;
+  --accent-bg: rgba(100,112,232,0.12);
+  --warn:   #d9a441;
+  --danger: #e5534b;
+  /* Exactly three radii: controls, surfaces, badges. */
+  --r1: 6px; --r2: 10px; --r3: 999px;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  /* Legacy aliases so older inline styles keep resolving. */
+  --bg: var(--void); --panel: var(--s1); --border: var(--line);
+  --muted: var(--text-2); --ok: var(--accent-2); --r2c: var(--accent);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 1320px; padding: 40px 32px 72px;
+  background: var(--void); color: var(--text-body);
+  font-family: var(--sans); font-size: 14px; line-height: 1.55;
+  font-feature-settings: "cv01", "ss03";
+  -webkit-font-smoothing: antialiased;
+}
+h1 { font-size: 19px; font-weight: 560; letter-spacing: -0.021em; color: var(--text); margin: 0; }
+h3 { font-size: 13px; font-weight: 560; letter-spacing: -0.006em; color: var(--text); margin: 0; }
+a { color: var(--accent-2); text-decoration: none; }
+a:hover { color: var(--text); }
+/* Mono earns its place on metadata and identifiers -- not on prose. */
+.eyebrow, .k, th {
+  font-family: var(--mono); font-size: 10.5px; font-weight: 500;
+  letter-spacing: 0.08em; text-transform: uppercase; color: var(--text-3);
+}
+.masthead { display: flex; align-items: flex-start; justify-content: space-between; gap: 32px; }
+.masthead .lede { font-size: 13px; color: var(--text-2); margin-top: 7px; max-width: 60ch; line-height: 1.6; }
+.masthead .lede b { color: var(--text-body); font-weight: 520; }
+.rail { display: flex; margin-top: 14px; }
+.rail .step {
+  font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--text-3); padding: 5px 20px 0 0; border-top: 1px solid var(--line);
+  transition: color .12s ease, border-color .12s ease;
+}
+.rail .step.on, .rail .step.active { color: var(--accent-2); border-top-color: var(--accent); }
+.rail .step.past { color: var(--text-2); }
+.rail-status { font-family: var(--mono); font-size: 10.5px; color: var(--text-2); text-align: right; padding-top: 2px; white-space: nowrap; }
+textarea {
+  width: 100%; min-height: 84px; margin-top: 22px; padding: 12px 14px; resize: vertical;
+  background: var(--s1); color: var(--text); font-family: var(--sans);
+  font-size: 14px; line-height: 1.6; border: 1px solid var(--line); border-radius: var(--r1);
+}
+textarea::placeholder { color: var(--text-3); }
+input, select {
+  background: var(--s1); color: var(--text); border: 1px solid var(--line);
+  border-radius: var(--r1); padding: 8px 10px; font-family: var(--sans); font-size: 13px;
+}
+textarea:focus, input:focus, select:focus, button:focus-visible, a:focus-visible {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-bg);
+}
+.controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+button {
+  font-family: var(--sans); font-size: 13px; font-weight: 520; letter-spacing: -0.005em;
+  padding: 8px 13px; border-radius: var(--r1); cursor: pointer;
+  border: 1px solid var(--line-2); background: transparent; color: var(--text-body);
+  transition: background .12s ease, border-color .12s ease, color .12s ease;
+}
+button:hover:not(:disabled) { background: var(--s3); color: var(--text); border-color: #3a3d43; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+/* Exactly one primary action, so it actually reads as primary. */
+#go { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 540; padding: 8px 16px; }
+#go:hover:not(:disabled) { background: #5560d8; border-color: #5560d8; color: #fff; }
+.toolbar-sep { width: 1px; height: 20px; background: var(--line); margin: 0 3px; }
+.link-group { margin-left: auto; display: flex; gap: 6px; }
+.check { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-2); cursor: pointer; }
+.check input { accent-color: var(--accent); padding: 0; }
+.footnote { font-size: 12px; color: var(--text-3); margin-top: 10px; min-height: 15px; }
+.panel { background: var(--s2); border: 1px solid var(--line); border-radius: var(--r2); padding: 15px 16px; margin-top: 12px; }
+#classify { display: none; }
+#classify.show { display: flex; flex-wrap: wrap; gap: 6px 32px; align-items: baseline; }
+.kv { display: flex; flex-direction: column; gap: 3px; }
+.kv .v { font-size: 13px; color: var(--text-body); }
+.panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; margin-bottom: 12px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(400px, 1fr)); gap: 10px; margin-top: 18px; align-items: start; }
+/* No min-height: card height is content-driven, so cards differ from each other
+   instead of all matching a template. Uniform sizing flattens hierarchy. */
+.card { background: var(--s1); border: 1px solid var(--line); border-radius: var(--r2); padding: 13px 15px 14px; }
+.card.active { border-color: var(--line-2); background: var(--s2); }
+.card.done { border-color: var(--line); opacity: 1; }
+.card.skipped { opacity: .38; }
+/* The Arbiter delivers the verdict -- give it the full width so the page has a
+   focal point. */
+.card.verdict { grid-column: 1 / -1; }
+.card.verdict .body { font-size: 14.5px; }
+/* The Herald only routes; it never speaks, so it stays recessive. */
+.card.router .mark, .card.router .name { color: var(--text-2); }
+.head { display: flex; align-items: center; gap: 8px; }
+.mark {
+  width: 20px; height: 20px; flex: 0 0 20px; display: grid; place-items: center;
+  background: var(--s3); border: 1px solid var(--line); border-radius: 4px;
+  font-family: var(--mono); font-size: 10px; color: var(--text-2);
+}
+.name { font-size: 13.5px; font-weight: 550; letter-spacing: -0.012em; color: var(--text); }
+.role { font-size: 11.5px; color: var(--text-3); }
+.status { margin-left: auto; font-family: var(--mono); font-size: 10px; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-3); }
+.status.live { color: var(--accent-2); }
+.status.live::before {
+  content: ""; display: inline-block; width: 5px; height: 5px; border-radius: 50%;
+  background: var(--accent); margin-right: 5px; vertical-align: 1px;
+  animation: pulse 1.4s ease-in-out infinite;
+}
+@keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+.status.wait { color: var(--warn); }
+.status.err { color: var(--danger); }
+/* Prose is sans. This is the single biggest tell in the old UI -- mono prose
+   reads as a terminal pastiche, not a document. */
+.body { margin-top: 9px; font-size: 13.5px; line-height: 1.62; color: var(--text-body); }
+.body.empty { color: var(--text-3); }
+.body > :first-child { margin-top: 0; }
+.body > :last-child { margin-bottom: 0; }
+.body code, .thinking { font-family: var(--mono); }
+.body code { font-size: 12px; background: var(--s3); padding: 1px 5px; border-radius: 4px; }
+.body pre { background: var(--void); border: 1px solid var(--line); border-radius: var(--r1); padding: 10px 12px; overflow-x: auto; }
+.body pre code { background: none; padding: 0; font-size: 12px; line-height: 1.5; }
+.body h1, .body h2, .body h3 { font-size: 13.5px; font-weight: 560; color: var(--text); margin: 14px 0 6px; letter-spacing: -0.006em; }
+.body ul, .body ol { padding-left: 18px; margin: 8px 0; }
+.body li { margin: 3px 0; }
+.body table { border-collapse: collapse; font-size: 12.5px; margin: 10px 0; }
+.body th, .body td { border: 1px solid var(--line); padding: 4px 8px; }
+.body blockquote { margin: 10px 0; padding-left: 12px; border-left: 2px solid var(--line-2); color: var(--text-2); }
+/* Round 2 is a labelled section inside the same card -- never a nested card. */
+.round2 { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }
+.round2 .k { display: block; margin-bottom: 5px; }
+.thinking { margin-top: 10px; padding-top: 9px; border-top: 1px dashed var(--line); color: var(--text-3); font-size: 12px; line-height: 1.5; white-space: pre-wrap; }
+.meta { margin-top: 10px; font-family: var(--mono); font-size: 10.5px; color: var(--text-3); font-variant-numeric: tabular-nums; letter-spacing: 0.02em; }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; padding: 0 12px 7px 0; border-bottom: 1px solid var(--line); }
+td { padding: 7px 12px 7px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text-body); }
+tr:last-child td { border-bottom: 0; }
+.num, td.num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; color: var(--text-2); }
+.badge { display: inline-block; font-family: var(--mono); font-size: 10.5px; letter-spacing: 0.03em;
+  color: var(--text-2); background: var(--s3); border: 1px solid var(--line);
+  border-radius: var(--r3); padding: 1px 8px; margin-right: 4px; }
+.badge.on { color: var(--accent-2); border-color: rgba(100,112,232,.4); background: var(--accent-bg); }
+.tally-bar { height: 4px; background: var(--s3); border-radius: 2px; overflow: hidden; margin-top: 3px; }
+.tally-bar > i { display: block; height: 100%; background: var(--accent); }
+/* The convergence number is the product's one headline statistic -- it gets scale. */
+.verdict-num { font-family: var(--mono); font-size: 30px; font-weight: 500; letter-spacing: -0.02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.verdict-arrow { color: var(--text-3); padding: 0 10px; font-size: 18px; }
+.dir-up { color: var(--accent-2); } .dir-down { color: var(--warn); } .dir-flat { color: var(--text-3); }
+.caveat { font-size: 11.5px; color: var(--text-3); margin-top: 10px; line-height: 1.55; }
+.footer { display: flex; align-items: center; gap: 16px; margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; }
+.session-id { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); margin-left: auto; }
+.scroll-x { overflow-x: auto; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 </style>
 </head>
 <body>
-<h1>🏛️ Agora — Ollama Cloud Council</h1>
-<div class="sub">Multi-round deliberation by a council of independent models. The free tier allows <strong>one concurrent request</strong>, so members answer in turn — a full round-pair takes 2-4 minutes. <span id="r1-pill" class="round-pill">Round 1</span> <span id="r2-pill" class="round-pill">Round 2</span> <span id="phase" class="round-pill">idle</span></div>
+<div class="masthead">
+  <div>
+    <div class="eyebrow">Council of independent models</div>
+    <h1>Agora</h1>
+    <div class="lede">Multi-round deliberation across a council of independent models. The free tier
+      allows <b>one concurrent request</b>, so members answer in turn — a round pair takes 2–4 minutes.</div>
+    <div class="rail" id="rail">
+      <span class="step" id="step-route">01 route</span>
+      <span class="step" id="r1-pill">02 round 1</span>
+      <span class="step" id="step-vote">03 vote</span>
+      <span class="step" id="r2-pill">04 round 2</span>
+      <span class="step" id="step-verdict">05 verdict</span>
+    </div>
+  </div>
+  <div class="rail-status" id="phase">idle</div>
+</div>
 
 <textarea id="q">Should AGI be regulated by a global body, and if so, how?</textarea>
 <div class="controls">
   <input type="file" id="img" accept="image/*" style="display:none">
-  <button id="imgBtn" class="alt">🖼️ Add Image</button>
-  <span id="imgStatus" style="font-size:12px;color:var(--muted)"></span>
-  <input type="number" id="budget" placeholder="Token budget (0=∞)" min="0" step="500"
-    style="background:var(--panel);color:var(--text);border:1px solid var(--border);
-           border-radius:8px;padding:10px 12px;width:160px;font-family:inherit;font-size:13px">
-  <select id="template" title="Curated council"
-    style="background:var(--panel);color:var(--text);border:1px solid var(--border);
-           border-radius:8px;padding:10px 12px;font-family:inherit;font-size:13px">
-    <option value="">🏛️ Council: auto-routed</option>
+  <button id="imgBtn" class="alt">Add image</button>
+  <span id="imgStatus" class="footnote" style="margin:0"></span>
+  <input type="number" id="budget" placeholder="Token budget (0 = ∞)" min="0" step="500" style="width:168px">
+  <select id="template" title="Curated council">
+    <option value="">Council: auto-routed</option>
   </select>
-  <label id="bgLabel" style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;cursor:pointer"
-         title="Queue the deliberation and close the tab. Useful when the council takes minutes.">
-    <input type="checkbox" id="bgRun"> ⏱️ Background
+  <label id="bgLabel" class="check" title="Queue the deliberation and close the tab. Useful when the council takes minutes.">
+    <input type="checkbox" id="bgRun"> Background
   </label>
-  <button id="go">📜 Convene</button>
-  <button id="forceAll" class="alt">📣 Force All</button>
-  <button id="skipR2" class="alt">⏭️ Skip R2</button>
-  <button id="skipVote" class="alt">🗳️ Skip Vote</button>
-  <a href="/sessions" target="_blank"><button class="alt">📚 Sessions</button></a>
-  <a href="/stats" target="_blank"><button class="alt">📊 Stats</button></a>
+  <span class="toolbar-sep"></span>
+  <button id="go">Convene</button>
+  <button id="forceAll" class="alt">Force all</button>
+  <button id="skipR2" class="alt">Skip round 2</button>
+  <button id="skipVote" class="alt">Skip vote</button>
+  <span class="link-group">
+    <a href="/sessions" target="_blank"><button class="alt">Sessions</button></a>
+    <a href="/stats" target="_blank"><button class="alt">Stats</button></a>
+  </span>
 </div>
 
-<div id="template-desc" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
+<div id="template-desc" class="footnote"></div>
 
-<div class="classify-panel" id="classify">
+<div class="panel" id="classify">
   <div class="kv"><span class="k">Intent</span><span class="v" id="kv-intent">—</span></div>
-  <div><span class="k">Route</span><span id="kv-route"></span></div>
-  <div id="kv-image" style="display:none;margin-top:8px"><img id="imgPreview" style="max-width:200px;max-height:120px;border-radius:6px;border:1px solid var(--border)"></div>
+  <div class="kv"><span class="k">Route</span><span class="v" id="kv-route"></span></div>
+  <div id="kv-image" style="display:none"><img id="imgPreview" style="max-width:200px;max-height:120px;border-radius:var(--r1);border:1px solid var(--line)"></div>
 </div>
 
-<div id="voting-panel" style="display:none;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-top:20px">
-  <h3 style="margin:0 0 8px">🗳️ Council Voting</h3>
-  <div id="vote-tally" style="font-size:13px"></div>
-  <div id="vote-detail" style="margin-top:12px;font-size:13px"></div>
-  <div id="human-vote" style="margin-top:16px;padding-top:12px;border-top:1px solid var(--border)">
-    <strong>Cast your vote:</strong>
-    <div id="vote-buttons" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px"></div>
-    <input type="text" id="vote-reason" placeholder="Why? (optional)" style="margin-top:8px;width:100%;padding:6px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:6px">
-    <div id="vote-status" style="margin-top:6px;font-size:12px;color:var(--muted)"></div>
+<div class="panel" id="voting-panel" style="display:none">
+  <div class="panel-head"><h3>Council vote</h3></div>
+  <div id="vote-tally"></div>
+  <div id="vote-detail" style="margin-top:14px"></div>
+  <div id="human-vote" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
+    <div class="k">Cast your vote</div>
+    <div id="vote-buttons" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"></div>
+    <input type="text" id="vote-reason" placeholder="Why? (optional)" style="margin-top:8px;width:100%">
+    <div id="vote-status" class="footnote" style="margin:0"></div>
   </div>
 </div>
 
-<div id="consensus-panel" style="display:none;background:var(--panel);border:1px solid var(--border);border-radius:12px;padding:16px;margin-top:20px">
-  <h3 style="margin:0 0 12px">📈 Convergence</h3>
-  <div id="consensus-body" style="font-size:13px"></div>
+<div class="panel" id="consensus-panel" style="display:none">
+  <div class="panel-head"><h3>Convergence</h3></div>
+  <div id="consensus-body"></div>
 </div>
 
 <div class="grid" id="grid"></div>
 
 <div class="footer" id="footer" style="display:none">
-  <a id="export-link" target="_blank">📥 Export Markdown</a>
-  <a id="session-link" target="_blank">🔗 Session JSON</a>
-  <span id="footprint" style="font-size:12px;color:var(--muted)"></span>
+  <a id="export-link" target="_blank">Export markdown</a>
+  <a id="session-link" target="_blank">Session JSON</a>
+  <span id="footprint" class="footnote" style="margin:0"></span>
   <span class="session-id" id="session-id"></span>
 </div>
 
@@ -632,6 +730,10 @@ DOMPurify.addHook('afterSanitizeAttributes', function(node) {
     node.setAttribute('rel', 'noopener noreferrer');
   }
 });
+// The mark is a monogram, not an emoji. Emoji-as-iconography is the first thing
+// that makes an interface read as machine-generated.
+const mark = n => (n || "?").replace(/^The\\s+/i, "").trim().charAt(0).toUpperCase();
+
 const council = [
   {id:"herald",    emoji:"⚡", name:"The Herald",   role:"Classifies"},
   {id:"scholar",   emoji:"🔍", name:"The Scholar",  role:"Long context"},
@@ -646,10 +748,12 @@ const cards = {};
 council.forEach(m => {
   const div = document.createElement("div");
   div.className = "card";
+  if (m.id === "herald") div.classList.add("router");
+  if (m.id === "arbiter") div.classList.add("verdict");
   div.id = "card-" + m.id;
   div.innerHTML = `
     <div class="head">
-      <span class="emoji">${m.emoji}</span>
+      <span class="mark">${mark(m.name)}</span>
       <span class="name">${m.name}</span>
       <span class="role">${m.role}</span>
       <span class="status" id="status-${m.id}" role="status" aria-live="polite">idle</span>
@@ -686,10 +790,24 @@ const STARTED_AT = {};   // member id -> performance.now() when its turn began
 const TTFT = {};         // member id -> ms until its first token
 let PHASE = "idle";
 
+const RAIL = ["step-route", "r1-pill", "step-vote", "r2-pill", "step-verdict"];
 function setPhase(label) {
   PHASE = label;
   const el = document.getElementById("phase");
   if (el) el.textContent = label;
+  const key = /classif|queu|load/.test(label) ? 0
+            : /round 1/.test(label) ? 1
+            : /voting|vote/.test(label) ? 2
+            : /round 2/.test(label) ? 3
+            : /verdict|synthesis|complete/.test(label) ? 4
+            : -1;
+  RAIL.forEach((id, i) => {
+    const st = document.getElementById(id);
+    if (!st) return;
+    st.classList.toggle("on", i === key);
+    st.classList.toggle("active", i === key);
+    st.classList.toggle("past", key > -1 && i < key);
+  });
 }
 
 setInterval(() => {
@@ -732,6 +850,7 @@ function reset() {
   Object.keys(TTFT).forEach(k => delete TTFT[k]);
   Object.values(cards).forEach(c => { c.card.dataset.finished = "0"; });
   r1Pill.classList.remove("active"); r2Pill.classList.remove("active");
+  RAIL.forEach(id => { const st = document.getElementById(id); if (st) st.classList.remove("on", "active", "past"); });
 }
 
 function setControlsDisabled(state) {
@@ -783,7 +902,7 @@ async function convene(opts) {
       await pollBackground(start.session_id);
     } catch (err) {
       setPhase("background error");
-      document.getElementById("footprint").textContent = "❌ " + err.message;
+      document.getElementById("footprint").textContent = err.message;
     }
     setControlsDisabled(false);
     return;
@@ -860,7 +979,7 @@ fetch("/api/templates").then(r => r.json()).then(data => {
     map[t.id] = t;
     const opt = document.createElement("option");
     opt.value = t.id;
-    opt.textContent = t.emoji + " " + t.name;
+    opt.textContent = t.name;
     templateSelect.appendChild(opt);
   });
   window._templateMap = map;
@@ -875,7 +994,7 @@ function applyCouncilSkin(t) {
       if (el) el.textContent = val;
     };
     set(".name", (ov && ov.name) || base.name);
-    set(".emoji", (ov && ov.emoji) || base.emoji);
+    set(".mark", mark((ov && ov.name) || base.name));
     set(".role", (ov && ov.role) || base.role);
   });
 }
@@ -916,10 +1035,10 @@ document.getElementById("img").onchange = async (e) => {
       document.getElementById("kv-image").style.display = "block";
       document.getElementById("imgStatus").textContent = `${file.name} (${Math.round(data.size_bytes/1024)} KB)`;
     } else {
-      document.getElementById("imgStatus").textContent = "❌ " + (data.error || "upload failed");
+      document.getElementById("imgStatus").textContent = (data.error || "upload failed");
     }
   } catch (err) {
-    document.getElementById("imgStatus").textContent = "❌ " + err.message;
+    document.getElementById("imgStatus").textContent = err.message;
   }
 };
 
@@ -936,7 +1055,7 @@ async function castVote(memberId) {
     });
     const data = await resp.json();
     if (data.ok) {
-      document.getElementById("vote-status").textContent = `✅ Your vote for ${memberId} recorded`;
+      document.getElementById("vote-status").textContent = `Your vote for ${memberId} recorded`;
       // Refresh tally
       const tallyResp = await fetch(`/api/sessions/${window._currentSessionId}/votes`);
       const tallyData = await tallyResp.json();
@@ -945,10 +1064,10 @@ async function castVote(memberId) {
       html += items.map(([id, n]) => `<span style="margin-right:12px">${esc(nameOf(id))}: ${n}</span>`).join("");
       document.getElementById("vote-tally").innerHTML = html;
     } else {
-      document.getElementById("vote-status").textContent = "❌ " + (data.error || "failed");
+      document.getElementById("vote-status").textContent = (data.error || "failed");
     }
   } catch (err) {
-    document.getElementById("vote-status").textContent = "❌ " + err.message;
+    document.getElementById("vote-status").textContent = err.message;
   }
 }
 
@@ -971,7 +1090,7 @@ function pollBackground(sid) {
       }
       if (s.status === "failed") {
         setPhase("background failed");
-        document.getElementById("footprint").textContent = "❌ " + (s.error || "run failed");
+        document.getElementById("footprint").textContent = (s.error || "run failed");
         return resolve();
       }
       await loadFinishedSession(sid);
@@ -1046,7 +1165,7 @@ function handleEvent(evt) {
           if (el) el.textContent = val;
         };
         set(".name", m.name);
-        set(".emoji", m.emoji);
+        set(".mark", mark(m.name));
         set(".role", m.role);
       });
     }
@@ -1056,7 +1175,7 @@ function handleEvent(evt) {
     routeEl.innerHTML = "";
     evt.route.forEach(r => {
       const pill = document.createElement("span");
-      pill.className = "route-pill active";
+      pill.className = "badge on";
       pill.textContent = r;
       routeEl.appendChild(pill);
     });
@@ -1096,27 +1215,24 @@ function handleEvent(evt) {
     const plural = evt.plurality || {};
     let html = "";
     if (evt.leader) {
-      html += `<div style="margin-bottom:12px">🏅 Most endorsed: <strong>${esc(nameOf(evt.leader))}</strong>`
+      html += `<div style="margin-bottom:12px">Most endorsed: <strong>${esc(nameOf(evt.leader))}</strong>`
             + ` — ${plural[evt.leader]} of ${evt.n_voters} first-choice nominations</div>`;
     } else {
       const spread = Object.values(plural).join("–");
-      html += `<div style="margin-bottom:12px;color:var(--warn)">⚖️ <strong>No clear consensus</strong> — first-choice`
+      html += `<div style="margin-bottom:12px;color:var(--warn)"><strong>No clear consensus</strong> — first-choice`
             + ` nominations split ${spread} across ${Object.keys(plural).length} members.`
             + ` The council did not converge on one best answer.</div>`;
     }
-    html += `<table style="width:100%;border-collapse:collapse;font-size:12px">`
-          + `<tr><th style="text-align:left;color:var(--muted);font-weight:600;padding-bottom:4px">Voter</th>`
-          + `<th style="text-align:left;color:var(--muted);font-weight:600">Ranked, best first</th></tr>`;
+    html += `<table><tr><th>Voter</th><th>Ranked, best first</th></tr>`;
     Object.entries(evt.matrix || {}).forEach(([voter, ranked]) => {
-      html += `<tr><td style="padding:3px 10px 3px 0;white-space:nowrap">${esc(nameOf(voter))}</td>`
-            + `<td style="padding:3px 0">`
-            + ranked.map((id, i) => `<span class="route-pill${i === 0 ? " active" : ""}">${i + 1}. ${esc(nameOf(id))}</span>`).join(" ")
+      html += `<tr><td style="white-space:nowrap">${esc(nameOf(voter))}</td><td>`
+            + ranked.map((id, i) => `<span class="badge${i === 0 ? " on" : ""}">${i + 1}. ${esc(nameOf(id))}</span>`).join(" ")
             + `</td></tr>`;
     });
     html += `</table>`;
     const borda = Object.entries(evt.borda || {}).sort((a, b) => b[1] - a[1]);
     if (borda.length) {
-      html += `<div style="margin-top:10px;color:var(--muted);font-size:11px">Rank-aggregate points: `
+      html += `<div class="caveat">Rank-aggregate points: `
             + borda.map(([id, p]) => `${esc(nameOf(id))} ${p}`).join(" · ")
             + ` — self-nominations excluded</div>`;
     }
@@ -1129,7 +1245,7 @@ function handleEvent(evt) {
       btn.className = "alt";
       btn.style.padding = "4px 10px";
       btn.style.fontSize = "12px";
-      btn.textContent = `${m.emoji} ${m.name}`;
+      btn.textContent = m.name;
       btn.onclick = () => castVote(m.id);
       btnContainer.appendChild(btn);
     });
@@ -1137,32 +1253,33 @@ function handleEvent(evt) {
   }
   if (evt.type === "skip" && evt.phase === "vote") {
     const detail = document.getElementById("vote-detail");
-    detail.innerHTML += `<div style="color:var(--warn)">⏭️ ${evt.member} skipped (budget)</div>`;
+    detail.innerHTML += `<div style="color:var(--warn)">${evt.member} skipped (budget)</div>`;
     return;
   }
   if (evt.type === "consensus") {
     const panel = document.getElementById("consensus-panel");
     panel.style.display = "block";
     const b = evt.agreement_before, a = evt.agreement_after, d = a - b;
-    const colour = d > 0 ? "var(--ok)" : (d < 0 ? "var(--warn)" : "var(--muted)");
     const arrow = d > 0 ? "↑" : (d < 0 ? "↓" : "→");
-    // The absolute 0-100 scale is a single judge's estimate and is NOT
-    // calibrated across judges; the direction of movement is the defensible part.
+    // The absolute 0-100 scale is a single judge's estimate and is NOT calibrated
+    // across judges; the direction of travel is the defensible part.
+    const dirCls = d > 0 ? "dir-up" : (d < 0 ? "dir-down" : "dir-flat");
     const verdict = d >= 10 ? "converged" : (d <= -10 ? "diverged" : "little movement");
     document.getElementById("consensus-body").innerHTML =
-      `<div style="display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap">`
-      + `<div><span class="k">Round 1 agreement</span><div style="font-size:28px;font-weight:700">${b}<span style="font-size:13px;color:var(--muted)">/100</span></div></div>`
-      + `<div style="font-size:20px;color:${colour};padding-bottom:6px">${arrow} ${d > 0 ? "+" : ""}${d}</div>`
-      + `<div><span class="k">Round 2 agreement</span><div style="font-size:28px;font-weight:700;color:${colour}">${a}<span style="font-size:13px;color:var(--muted)">/100</span></div></div>`
+      `<div style="display:flex;align-items:center;flex-wrap:wrap">`
+      + `<span class="verdict-num">${b}</span>`
+      + `<span class="verdict-arrow">${arrow}</span>`
+      + `<span class="verdict-num ${dirCls}">${a}</span>`
+      + `<span class="badge ${dirCls}" style="margin-left:14px">${verdict}</span>`
+      + `<span class="num" style="margin-left:12px">${d > 0 ? "+" : ""}${d} points</span>`
       + `</div>`
-      + `<div style="margin-top:6px;color:${colour};font-weight:600">${verdict}</div>`
-      + `<div style="margin-top:14px"><span class="k">Main fault line</span><div class="v">${esc(evt.fault_line)}</div></div>`
-      + `<div style="margin-top:10px;color:var(--muted);font-size:11px">Scored by a neutral judge (the router model, which never answers) reading both rounds. The DIRECTION of movement is the signal; the absolute 0-100 scale is one judge's estimate and is not calibrated across models.</div>`;
+      + `<div style="margin-top:14px"><span class="k">Main fault line</span><div style="margin-top:4px">${esc(evt.fault_line)}</div></div>`
+      + `<div class="caveat">Scored by a neutral judge (the router model, which never answers) reading both rounds. The DIRECTION of movement is the signal; the absolute 0-100 scale is one judge's estimate and is not calibrated across models.</div>`;
     return;
   }
   if (evt.type === "budget_exceeded") {
     const detail = document.getElementById("vote-detail") || document.getElementById("voting-panel");
-    detail.innerHTML += `<div style="color:var(--warn);margin-top:8px">⚠️ Budget exceeded: ${evt.tokens_used}/${evt.limit} tokens</div>`;
+    detail.innerHTML += `<div style="color:var(--warn);margin-top:8px">Budget exceeded: ${evt.tokens_used}/${evt.limit} tokens</div>`;
     return;
   }
   if (evt.type === "session") {
@@ -1228,7 +1345,7 @@ function handleEvent(evt) {
     c.meta.textContent = `R${evt.round} · ${evt.elapsed.toFixed(1)}s · ${evt.tokens} tokens${ttft}`;
     c.card.classList.remove("active");
   } else if (evt.type === "error") {
-    c.body.textContent = "❌ " + evt.error;
+    c.body.textContent = evt.error;
     c.status.textContent = "error";
   }
 }
@@ -1242,20 +1359,52 @@ function handleEvent(evt) {
 SESSIONS_HTML = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Agora — Sessions</title>
 <style>
-  body { background:#0f1115; color:#e7e9ee; font-family:system-ui; padding:24px; }
-  h1 { margin:0 0 16px; }
-  a { color:#7c9cff; }
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:10px; border-bottom:1px solid #2a2f3a; font-size:13px; }
-  th { color:#8a91a3; text-transform:uppercase; font-size:11px; letter-spacing:.5px; }
-  td.q { max-width:500px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  td.num { font-family:monospace; color:#8a91a3; }
+:root {
+  --void:#08090a; --s1:#0f1011; --s2:#161718; --s3:#1c1d20;
+  --line:#23252a; --line-2:#303338;
+  --text:#f7f8f8; --text-body:#d4d7dc; --text-2:#8a8f98; --text-3:#5c6169;
+  --accent:#6470e8; --accent-2:#8f97f2; --accent-bg:rgba(100,112,232,.12);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 1180px; padding: 40px 32px 64px;
+  background: var(--void); color: var(--text-body);
+  font-family: var(--sans); font-size: 14px; line-height: 1.55;
+  font-feature-settings: "cv01", "ss03"; -webkit-font-smoothing: antialiased;
+}
+h1 { font-size: 19px; font-weight: 560; letter-spacing: -0.021em; color: var(--text); margin: 0; }
+h3 { font-size: 13px; font-weight: 560; color: var(--text); margin: 28px 0 10px; letter-spacing: -0.006em; }
+.eyebrow { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-3); }
+a { color: var(--accent-2); text-decoration: none; } a:hover { color: var(--text); }
+.masthead { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; padding: 0 12px 8px 0; border-bottom: 1px solid var(--line);
+  font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-3); }
+td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text-body); }
+tr:last-child td { border-bottom: 0; }
+td.num, .num { font-family: var(--mono); font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+td.q { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* KPI row: hairline dividers from a 1px grid gap, no nested cards. */
+.kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px;
+  background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.kpi .box { background: var(--s1); padding: 15px 16px; }
+.kpi .n { font-family: var(--mono); font-size: 26px; font-weight: 500; letter-spacing: -0.02em;
+  color: var(--text); font-variant-numeric: tabular-nums; }
+.kpi .l { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--text-3); margin-top: 5px; }
+.note { font-size: 12px; color: var(--text-3); margin-top: 16px; max-width: 72ch; line-height: 1.6; }
 </style></head>
 <body>
-<h1>📚 Agora — Past Sessions</h1>
-<p><a href="/">← back to council</a></p>
+<div class="masthead">
+  <div><div class="eyebrow">Archive</div><h1>Past sessions</h1></div>
+  <a href="/">Back to council</a>
+</div>
 <table>
-  <tr><th>ID</th><th>Question</th><th>Intent</th><th>Total Tokens</th><th>Elapsed</th><th>Created</th></tr>
+  <tr><th>Session</th><th>Question</th><th>Intent</th><th>Tokens</th><th>Elapsed</th><th>Created</th></tr>
   {rows}
 </table>
 </body></html>"""
@@ -1263,30 +1412,59 @@ SESSIONS_HTML = """<!DOCTYPE html>
 STATS_HTML = """<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>Agora — Stats</title>
 <style>
-  body { background:#0f1115; color:#e7e9ee; font-family:system-ui; padding:24px; }
-  h1 { margin:0 0 16px; }
-  .kpi { display:flex; gap:16px; margin-bottom:24px; }
-  .kpi .box { background:#181b22; border:1px solid #2a2f3a; border-radius:12px; padding:16px 24px; }
-  .kpi .n { font-size:32px; font-weight:700; color:#7c9cff; }
-  .kpi .l { font-size:11px; color:#8a91a3; text-transform:uppercase; letter-spacing:.5px; }
-  table { width:100%; border-collapse:collapse; }
-  th, td { text-align:left; padding:10px; border-bottom:1px solid #2a2f3a; font-size:13px; }
-  th { color:#8a91a3; text-transform:uppercase; font-size:11px; letter-spacing:.5px; }
-  td.num { font-family:monospace; color:#8a91a3; }
-  a { color:#7c9cff; }
+:root {
+  --void:#08090a; --s1:#0f1011; --s2:#161718; --s3:#1c1d20;
+  --line:#23252a; --line-2:#303338;
+  --text:#f7f8f8; --text-body:#d4d7dc; --text-2:#8a8f98; --text-3:#5c6169;
+  --accent:#6470e8; --accent-2:#8f97f2; --accent-bg:rgba(100,112,232,.12);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 1180px; padding: 40px 32px 64px;
+  background: var(--void); color: var(--text-body);
+  font-family: var(--sans); font-size: 14px; line-height: 1.55;
+  font-feature-settings: "cv01", "ss03"; -webkit-font-smoothing: antialiased;
+}
+h1 { font-size: 19px; font-weight: 560; letter-spacing: -0.021em; color: var(--text); margin: 0; }
+h3 { font-size: 13px; font-weight: 560; color: var(--text); margin: 28px 0 10px; letter-spacing: -0.006em; }
+.eyebrow { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-3); }
+a { color: var(--accent-2); text-decoration: none; } a:hover { color: var(--text); }
+.masthead { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; padding: 0 12px 8px 0; border-bottom: 1px solid var(--line);
+  font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-3); }
+td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text-body); }
+tr:last-child td { border-bottom: 0; }
+td.num, .num { font-family: var(--mono); font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+td.q { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* KPI row: hairline dividers from a 1px grid gap, no nested cards. */
+.kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px;
+  background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.kpi .box { background: var(--s1); padding: 15px 16px; }
+.kpi .n { font-family: var(--mono); font-size: 26px; font-weight: 500; letter-spacing: -0.02em;
+  color: var(--text); font-variant-numeric: tabular-nums; }
+.kpi .l { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--text-3); margin-top: 5px; }
+.note { font-size: 12px; color: var(--text-3); margin-top: 16px; max-width: 72ch; line-height: 1.6; }
 </style></head>
 <body>
-<h1>📊 Agora — Council Statistics</h1>
-<p><a href="/">← back to council</a></p>
-<div class="kpi">
-  <div class="box"><div class="n">{total_sessions}</div><div class="l">Total Sessions</div></div>
-  <div class="box"><div class="n">{total_responses}</div><div class="l">Member Responses</div></div>
-  <div class="box"><div class="n">{unique_members}</div><div class="l">Active Members</div></div>
-  <div class="box"><div class="n">{estimated_responses}</div><div class="l">Pre-fix Token Rows</div></div>
+<div class="masthead">
+  <div><div class="eyebrow">Ledger</div><h1>Council statistics</h1></div>
+  <a href="/">Back to council</a>
 </div>
-<h3>By Member</h3>
+<div class="kpi">
+  <div class="box"><div class="n">{total_sessions}</div><div class="l">Sessions</div></div>
+  <div class="box"><div class="n">{total_responses}</div><div class="l">Member responses</div></div>
+  <div class="box"><div class="n">{unique_members}</div><div class="l">Active members</div></div>
+  <div class="box"><div class="n">{estimated_responses}</div><div class="l">Pre-fix token rows</div></div>
+</div>
+<h3>By member</h3>
 <table>
-  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning Tokens</th><th>Avg Latency</th></tr>
+  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning tokens</th><th>Avg latency</th></tr>
   {member_rows}
 </table>
 <h3>Today — per model</h3>
@@ -1294,10 +1472,8 @@ STATS_HTML = """<!DOCTYPE html>
   <tr><th>Model</th><th>Calls</th><th>Tokens</th></tr>
   {today_rows}
 </table>
-<p style="color:#8a91a3;font-size:12px;margin-top:8px">
-  Provider-reported usage. Free tier allows one concurrent request and resets every 5h / 7d;
-  a single deliberation is 8+ calls.
-</p>
+<p class="note">Provider-reported usage. The free tier allows one concurrent request and resets
+every 5h / 7d; a single deliberation is 8+ calls.</p>
 </body></html>"""
 
 
@@ -1399,7 +1575,7 @@ async def export_session(session_id: str):
     # Convergence (only measured when round 2 actually ran)
     if data.get("agreement_before") is not None:
         delta = (data["agreement_after"] or 0) - (data["agreement_before"] or 0)
-        md.append("\n## 📈 Convergence\n")
+        md.append("\n## Convergence\n")
         md.append(f"- Agreement after round 1: **{data['agreement_before']}/100**")
         md.append(f"- Agreement after round 2: **{data['agreement_after']}/100**")
         md.append(f"- Movement: **{'+' if delta > 0 else ''}{delta}**")
@@ -1413,7 +1589,7 @@ async def export_session(session_id: str):
         member_votes = [v for v in votes if v["voter_id"] != "human"]
         human_votes = [v for v in votes if v["voter_id"] == "human"]
         if member_votes:
-            md.append("\n## 🗳️ Peer Endorsements\n")
+            md.append("\n## Peer Endorsements\n")
             md.append("\n### Rankings (best first)\n")
             plurality = {}
             for v in member_votes:
@@ -1431,9 +1607,9 @@ async def export_session(session_id: str):
                     md.append(f"- **{mid}**: {count}")
                 leaders = [m for m, c in plurality.items() if c == max(plurality.values())]
                 if len(leaders) == 1:
-                    md.append(f"\n🏅 **Most endorsed:** {leaders[0]}\n")
+                    md.append(f"\n**Most endorsed:** {leaders[0]}\n")
                 else:
-                    md.append(f"\n⚖️ **No clear consensus** — {len(leaders)}-way split\n")
+                    md.append(f"\n**No clear consensus** — {len(leaders)}-way split\n")
         if human_votes:
             md.append("\n### Your vote\n")
             for v in human_votes:
@@ -1895,7 +2071,7 @@ async def call_member(
             if getattr(delta, "reasoning", None):
                 reasoning_chunks.append(delta.reasoning)
                 yield {"type": "thinking", "member": member["id"],
-                       "text": "💭 " + delta.reasoning}
+                       "text": "" + delta.reasoning}
     except Exception as e:
         yield {"type": "error", "member": member["id"], "error": str(e)}
 

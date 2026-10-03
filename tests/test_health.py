@@ -35,8 +35,12 @@ def test_sessions_and_stats_pages_render(fake_client):
 
     assert sessions.status_code == 200
     assert stats.status_code == 200
-    assert "Past Sessions" in sessions.text
-    assert "Council Statistics" in stats.text
+    # Sentence case is the house style; assert the copy that is actually shipped.
+    assert "Past sessions" in sessions.text
+    assert "Council statistics" in stats.text
+    # Both pages must carry the shared design tokens, not their own one-off palette.
+    assert "--void:#08090a" in sessions.text
+    assert "--void:#08090a" in stats.text
 
 
 def test_unknown_session_is_404(fake_client):
