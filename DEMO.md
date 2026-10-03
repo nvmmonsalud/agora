@@ -1,0 +1,265 @@
+# DEMO — Agora, for a mentor walkthrough
+
+Everything below is verified behaviour, not aspiration. Numbers are from real
+runs; where something is a limitation, it says so.
+
+**Total runtime:** ~4 minutes if you follow the fast path. ~9 minutes if you also
+show the full-council variant.
+
+---
+
+## 0. The 30-second pitch (say this first)
+
+> "Agora puts a **council of independent models** on one question. They answer
+> separately, rank each other's answers, argue one specific point of disagreement
+> in a second round, and a final member writes the verdict.
+>
+> The interesting part isn't the answers — it's that the council **measures its
+> own agreement**. It reports how much the members disagreed after round 1 and
+> how much they agreed after round 2. A single model answering alone cannot
+> produce that number.
+>
+> And it's honest about it: the *direction* is the signal. The absolute score is
+> one judge's estimate and isn't calibrated across models or across councils."
+
+That last sentence is deliberate. Deliver it before they ask.
+
+---
+
+## 1. Pre-flight (do this 15 minutes before)
+
+```bash
+cd ~/Projects/lab/agora
+kill $(lsof -ntP -iTCP:8765 -sTCP:LISTEN) 2>/dev/null   # clear any stale server
+./.venv/bin/python app.py                                # → http://127.0.0.1:8765
+```
+
+Then, in a second terminal:
+
+```bash
+# 1. Is the quota healthy? (free tier resets every 5h / 7d)
+curl -s http://127.0.0.1:8765/api/quota
+#    expect: {"total_calls": N, ...}   — you need ~15 calls of headroom
+
+# 2. WARM-UP RUN. The arbiter cold-starts in 65-130s the first time it is used.
+#    Do one throwaway run so the demo isn't spent staring at a cold start.
+curl -s -N --max-time 300 -X POST http://127.0.0.1:8765/api/council \
+  -H "Content-Type: application/json" \
+  -d '{"question":"warm up","skip_round2":true,"skip_vote":true}' | tail -3
+```
+
+**Open two tabs:** the council UI, and `http://127.0.0.1:8765/stats`.
+
+**The demo question — paste this into the box:**
+`Should a three-person startup use microservices or a monolith?`
+
+Leave the dropdown on **🏛️ Council: auto-routed** for step 2, then switch it.
+
+---
+
+## 2. The walkthrough
+
+### Step 1 — Introduce the council (30s)
+
+Point at the six cards. Say:
+
+> "Five of these are voices. The sixth — the Herald, ⚡ — never answers. It only
+> reads your question and decides who's relevant, because on a free tier every
+> call costs quota. If you ask about attention diagrams it routes to the vision
+> model; if you ask about transformer internals it routes to the reasoning model.
+> So a simple question doesn't spin up six models."
+
+**Point at:** the cards, and the idle **phase pill** in the header.
+
+### Step 2 — Pick a curated council, not just personas (30s)
+
+Change the dropdown to **📝 Essay Grading**. The cards re-skin:
+
+- 🔍 The Scholar → **✍️ The Rhetorician**
+- 🧠 The Sage → **🔍 The Fact-Checker**
+- 🎭 The Moderator → **😈 The Devil's Advocate**
+
+Say:
+
+> "These are five pre-built councils — code review, essay grading, trip planning,
+> decision help, research. Same six models underneath, different roles and system
+> prompts on top. The cards tell you who's in the room."
+
+**Point at:** the card names, emoji and roles changing, and the one-line
+description under the dropdown.
+
+### Step 3 — Convene, and narrate the phases (60–90s)
+
+Click **📜 Convene**. Do **not** stay silent — this is where the run earns or
+loses the room. Talk through the header pill as it moves:
+
+| You see | Say |
+|---|---|
+| `classifying` | "The Herald is routing. One cheap call decides who's worth spending on." |
+| `round 1` + cards lighting up | "Each member answers independently — they can't see each other yet. That's the point: independent prior opinions." |
+| a card showing `working… 42s` | "That's a cold start. The model hasn't been used recently, so it's loading. The timer is there because a silent 90-second wait looks broken." |
+| `NNNms TTFT` in the card footer | "Time to first token — how long the model thought before it started talking." |
+| `voting` | "Now they rank each other. This is the part I'd draw your attention to." |
+
+**The members stream live.** Let the room read a sentence or two of actual
+output — the personas genuinely differ.
+
+### Step 4 — The vote panel: peer ranking (45s)
+
+When the tally lands you get a **matrix** — who endorsed whom, best first — plus
+first-choice nominations and rank-aggregate points.
+
+Say:
+
+> "Every member ranks the *others*. They cannot rank themselves — that's enforced
+> server-side, not just asked for in the prompt. Because the first version of this
+> let them self-nominate, and **six of seven votes were members voting for
+> themselves**. It looked like a result and carried no information.
+>
+> And when first choices tie, it refuses to crown a winner. It says 'no clear
+> consensus — three-way split'. A council that split 1-1-1 did not agree."
+
+**Point at:** the ranking matrix, and the line that says self-nominations are
+excluded.
+
+### Step 5 — The convergence panel: the money shot (30s)
+
+A new panel appears: **📈 Convergence**, with two numbers, the movement, a verdict
+(`converged` / `diverged` / `little movement`) and the **main fault line**.
+
+For this question the verified result is:
+
+```
+Round 1 agreement   0/100
+Movement            ↑ +80
+Round 2 agreement   80/100
+Verdict             converged
+Main fault line     "Monolith is always best."
+```
+
+Say:
+
+> "Round 1 they were in open disagreement. The Moderator isolated the single
+> sharpest fault line, asked one follow-up question, and by round 2 they'd
+> genuinely converged. That number is produced by a neutral judge — the Herald,
+> the one member that never contributed an answer, so it isn't scoring its own
+> work.
+>
+> The direction is the signal. The absolute 0–100 is one judge's estimate and
+> isn't calibrated: I measured the same input and one model said 20→10 while
+> another said 20→50."
+
+### Step 6 — Prove the metric discriminates (30s)
+
+**This is the step that closes a sceptic.** Switch the question to:
+`Should AI-generated code ship to production without human review?`
+
+Verified result: **`100 → 100`, fault line "No disagreement".**
+
+Say:
+
+> "Same product, a question where the council already agrees. It reports *no*
+> movement. So 'converged' is a finding, not a default. If it said 'converged' to
+> everything, it would be useless — here's the control that shows it doesn't."
+
+*(If you're short on time, skip the live run and just state this — the number is
+measured.)*
+
+### Step 7 — The artifact and the economics (30s)
+
+Click **📥 Export Markdown** — the whole deliberation with attribution.
+Switch to the **stats tab** and scroll to **Today — per model**.
+
+```
+gpt-oss:120b-cloud    13 calls   13,423 tokens
+gemma4:31b            12 calls   11,343 tokens
+nemotron-3-super      12 calls   16,164 tokens
+gpt-oss:20b-cloud      7 calls    7,470 tokens
+nemotron-3-ultra       4 calls    5,976 tokens
+nemotron-3-nano        3 calls    3,499 tokens
+                     ─────────────────────────
+                      51 calls   57,875 tokens
+```
+
+Say:
+
+> "Every call is metered. A full deliberation is **8 to 12 calls, roughly 10–12
+> thousand tokens**. That's the unit-economics number.
+>
+> Here's the honest constraint: the free tier allows **one concurrent request**,
+> which is why the council is serial and a full two-round run takes a couple of
+> minutes. That's the single thing we'd pay to remove — routing some members to
+> local models would break the ceiling and take this from ~3 minutes to ~90
+> seconds at zero marginal cost."
+
+### Step 8 (optional) — "You don't have to wait" (30s)
+
+Tick **⏱️ Background** and convene. It returns a session id immediately.
+
+Say:
+
+> "Tick background and you don't watch it at all. It queues, keeps running after
+> you close the tab, and the results are there when you come back."
+
+---
+
+## 3. The three questions they will ask
+
+**"How is this different from just asking one strong model?"**
+> Independent prior opinions plus a measured disagreement/reconciliation step.
+> The convergence number is the evidence, and the control run proves it
+> discriminates. One model cannot tell you how much independent voices differed.
+
+**"What does it cost?"**
+> Today: free tier, metered at ~10–12k tokens per deliberation. The real answer is
+> the concurrency limit — one request at a time. Paid tier removes it; local
+> models remove it for free.
+
+**"Why would anyone wait four minutes?"**
+> For a decision worth deliberating, async is the honest answer: fire it, get
+> pinged. I'd also say plainly that this is a prototype and the latency is a
+> deliberate consequence of not paying for concurrency yet.
+
+---
+
+## 4. If something goes wrong
+
+| Symptom | What's happening | Say this |
+|---|---|---|
+| A card says `rate-limited · retry 4s` | Free-tier concurrency, handled automatically | "It hit the one-request limit and is backing off. It'll retry itself." |
+| A card sits at `working… 90s` | Cold start | "Cold start — the model's loading. That's what the timer is for." |
+| The convergence panel doesn't appear | The judge failed and was swallowed (**by design** — a broken measurement must never break a deliberation) | "It couldn't score this one, so it didn't guess. The rest of the run is intact." |
+| A member's card is empty | A reasoning model spent its budget on chain-of-thought | "That model thinks invisibly and ran out of room to speak. Known issue." |
+| Numbers look small (e.g. 10 → 15) | Question too easy or too settled | "This one didn't move much — the interesting case is a question that genuinely fractures." Switch to the hotdog question for a `0 → 100`. |
+
+---
+
+## 5. What's deliberately NOT built (say it before they find it)
+
+- **No auth, localhost only.** Deploying needs auth first — we haven't.
+- **Cloud models only.** No offline mode; the council is serial because of the
+  free tier's single concurrency slot.
+- **The convergence scale is uncalibrated** across models *and* across councils.
+- **Image input only reaches one member** (the vision model).
+- **One dropped-vote case:** if a member ranks only itself, its vote is discarded
+  entirely rather than re-prompted. Correct but lossy.
+
+---
+
+## 6. Verified numbers reference
+
+| Council | Question | Agreement R1 → R2 | Verdict |
+|---|---|---|---|
+| `essay-grade` (3) | three-person startup: microservices or monolith? | **0 → 80** | converged |
+| `essay-grade` (3) | is a hotdog a sandwich? | **0 → 100** | converged |
+| `essay-grade` (3) | AI code shipping without human review? | **100 → 100** | little movement *(control)* |
+| full council (6) | three-person startup: microservices or monolith? | **90 → 100** | converged |
+
+All four runs: **zero errors, zero self-votes** in the ranking matrix.
+
+> ⚠️ Note the last two rows: the *same question* scored 0 → 80 on a three-member
+> council and 90 → 100 on the full council. **Pick a question–council pair**, and
+> verify the arc in the exact configuration you'll present.
+
+**Timings measured:** single-round 2-member question ~30s; three-member two-round
+deliberation ~70s; full five-member two-round + arbiter: 3–4 minutes.

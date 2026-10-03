@@ -107,6 +107,11 @@ This is the honest answer to "why would I wait four minutes": you don't.
 
 ## Demo script (measured, not illustrative)
 
+> 📋 **Presenting this? See [`DEMO.md`](DEMO.md)** — a step-by-step walkthrough with
+> pre-flight checks, the narration for each phase, what to point at, the three
+> questions you'll be asked with answers, and a fallback table for when something
+> misbehaves on stage.
+
 Three questions were run end-to-end to characterise the convergence metric:
 
 | Council | Question | Agreement R1 → R2 | Panel showed |
