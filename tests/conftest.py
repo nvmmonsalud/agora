@@ -214,7 +214,7 @@ def _clean_db():
     app.db_init()
     conn = app.get_conn()
     try:
-        for table in ("votes", "responses", "sessions"):
+        for table in ("votes", "responses", "sessions", "usage"):
             conn.execute(f"DELETE FROM {table}")
         conn.commit()
     finally:

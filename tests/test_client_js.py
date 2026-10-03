@@ -119,6 +119,16 @@ def test_convergence_panel_is_honest_about_the_scale():
     assert "not calibrated" in js
 
 
+def test_client_shows_a_session_footprint():
+    """What the deliberation cost, in the units the free tier meters."""
+    import app
+
+    assert 'id="footprint"' in app.HTML
+    js = _inline_script()
+    assert "/api/quota" in js
+    assert "_sessTokens" in js and "_sessCalls" in js
+
+
 def test_client_has_a_convergence_panel():
     import app
 

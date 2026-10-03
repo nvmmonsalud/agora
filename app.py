@@ -166,6 +166,19 @@ def db_init():
     conn.execute("CREATE INDEX IF NOT EXISTS idx_responses_session ON responses(session_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_responses_round ON responses(session_id, round)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_votes_session ON votes(session_id)")
+    # One row per LLM call. The free tier resets every 5h/7d and a deliberation is
+    # 8+ calls, so knowing per-model spend is the difference between "quota is
+    # fine" and "silently 429ing on the next question".
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS usage (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            model TEXT NOT NULL,
+            day TEXT NOT NULL,
+            tokens INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL
+        )
+    """)
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day, model)")
     conn.commit()
     conn.close()
 
@@ -292,6 +305,40 @@ def db_get_votes(session_id: str) -> list:
     finally:
         conn.close()
     return [dict(r) for r in rows]
+
+def db_record_usage(model: str, tokens: int) -> None:
+    """Append one LLM call to today's ledger."""
+    conn = get_conn()
+    try:
+        conn.execute(
+            "INSERT INTO usage (model, day, tokens, created_at) VALUES (?, ?, ?, ?)",
+            (model, time.strftime("%Y-%m-%d"), int(tokens or 0), time.time()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_quota_today() -> dict:
+    """Per-model call/token totals for today."""
+    conn = get_conn()
+    today = time.strftime("%Y-%m-%d")
+    try:
+        rows = conn.execute(
+            "SELECT model, COUNT(*) AS calls, COALESCE(SUM(tokens), 0) AS tokens "
+            "FROM usage WHERE day = ? GROUP BY model ORDER BY calls DESC",
+            (today,),
+        ).fetchall()
+    finally:
+        conn.close()
+    by_model = [dict(r) for r in rows]
+    return {
+        "day": today,
+        "by_model": by_model,
+        "total_calls": sum(r["calls"] for r in by_model),
+        "total_tokens": sum(r["tokens"] for r in by_model),
+    }
+
 
 def db_list_sessions(limit: int = 50) -> list:
     conn = get_conn()
@@ -559,6 +606,7 @@ HTML = """<!DOCTYPE html>
 <div class="footer" id="footer" style="display:none">
   <a id="export-link" target="_blank">📥 Export Markdown</a>
   <a id="session-link" target="_blank">🔗 Session JSON</a>
+  <span id="footprint" style="font-size:12px;color:var(--muted)"></span>
   <span class="session-id" id="session-id"></span>
 </div>
 
@@ -670,6 +718,10 @@ function reset() {
   document.getElementById("vote-detail").innerHTML = "";
   document.getElementById("vote-buttons").innerHTML = "";
   setPhase("idle");
+  window._sessTokens = 0;
+  window._sessCalls = 0;
+  const fp = document.getElementById("footprint");
+  if (fp) fp.textContent = "";
   Object.keys(STARTED_AT).forEach(k => delete STARTED_AT[k]);
   Object.keys(TTFT).forEach(k => delete TTFT[k]);
   Object.values(cards).forEach(c => { c.card.dataset.finished = "0"; });
@@ -730,6 +782,15 @@ async function convene(opts) {
   document.getElementById("skipVote").disabled = false;
   document.getElementById("imgBtn").disabled = false;
   setPhase("complete");
+
+  // What the deliberation cost, in the units the free tier actually meters.
+  let fpText = `this session: ${window._sessCalls || 0} calls · `
+             + `${(window._sessTokens || 0).toLocaleString()} tokens`;
+  try {
+    const q = await (await fetch("/api/quota")).json();
+    fpText += `   |   today: ${q.total_calls} calls · ${q.total_tokens.toLocaleString()} tokens`;
+  } catch (e) { /* the session figure alone is still useful */ }
+  document.getElementById("footprint").textContent = fpText;
 }
 
 // Keyboard shortcuts (Phase 8)
@@ -1034,6 +1095,8 @@ function handleEvent(evt) {
     c.status.textContent = "done";
     c.status.className = "status done";
     c.card.dataset.finished = "1";
+    window._sessTokens = (window._sessTokens || 0) + (evt.tokens || 0);
+    window._sessCalls = (window._sessCalls || 0) + 1;
     const ttft = TTFT[evt.member] != null ? ` · ${TTFT[evt.member]}ms TTFT` : "";
     c.meta.textContent = `R${evt.round} · ${evt.elapsed.toFixed(1)}s · ${evt.tokens} tokens${ttft}`;
     c.card.classList.remove("active");
@@ -1099,6 +1162,15 @@ STATS_HTML = """<!DOCTYPE html>
   <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning Tokens</th><th>Avg Latency</th></tr>
   {member_rows}
 </table>
+<h3>Today — per model</h3>
+<table>
+  <tr><th>Model</th><th>Calls</th><th>Tokens</th></tr>
+  {today_rows}
+</table>
+<p style="color:#8a91a3;font-size:12px;margin-top:8px">
+  Provider-reported usage. Free tier allows one concurrent request and resets every 5h / 7d;
+  a single deliberation is 8+ calls.
+</p>
 </body></html>"""
 
 
@@ -1123,11 +1195,18 @@ async def stats_page():
         for m in stats["by_member"]
     )
     member_rows_html = member_rows or "<tr><td colspan='5'>no sessions yet</td></tr>"
+    quota = db_quota_today()
+    today_rows = "\n".join(
+        f"<tr><td>{html.escape(r['model'])}</td><td class='num'>{r['calls']}</td>"
+        f"<td class='num'>{r['tokens']:,}</td></tr>"
+        for r in quota["by_model"]
+    ) or "<tr><td colspan='3'>no calls recorded today</td></tr>"
     return (STATS_HTML
             .replace("{total_sessions}", str(stats["total_sessions"]))
             .replace("{total_responses}", str(stats["total_responses"]))
             .replace("{unique_members}", str(len(stats["by_member"])))
             .replace("{estimated_responses}", str(stats["estimated_responses"]))
+            .replace("{today_rows}", today_rows)
             .replace("{member_rows}", member_rows_html))
 
 
@@ -1239,6 +1318,14 @@ async def export_session(session_id: str):
 @app.get("/api/stats")
 async def stats_json():
     return db_stats()
+
+
+@app.get("/api/quota")
+async def api_quota():
+    """Per-model LLM usage for today. Tokens are real (see item 1), so this is a
+    measured figure — the free tier allows 1 concurrent request and resets
+    every 5h/7d, and a single deliberation is 8+ calls."""
+    return db_quota_today()
 
 
 # --- Phase 6: Council templates marketplace ---
@@ -1461,6 +1548,8 @@ async def classify(question: str) -> dict:
             if text.startswith("json"):
                 text = text[4:]
             text = text.strip()
+        _usage = getattr(getattr(resp, "usage", None), "total_tokens", 0) or 0
+        db_record_usage("gpt-oss:20b-cloud", _usage)
         data = json.loads(text)
         raw_route = data.get("route") or data.get("members") or []
         valid = {m["id"] for m in COUNCIL}
@@ -1469,9 +1558,10 @@ async def classify(question: str) -> dict:
             route.append("arbiter")
         if not route or route == ["arbiter"]:
             route = ["sage", "arbiter"]
-        return {"intent": data.get("intent", ""), "route": route}
+        return {"intent": data.get("intent", ""), "route": route, "tokens": _usage}
     except Exception as e:
-        return {"intent": f"(classifier fallback: {e})", "route": ["sage", "arbiter"]}
+        return {"intent": f"(classifier fallback: {e})", "route": ["sage", "arbiter"],
+                "tokens": 0}
 
 
 # The judge runs on the Herald (gpt-oss:20b-cloud) because it is the only
@@ -1561,6 +1651,8 @@ async def judge_convergence(question: str, round1: dict, round2: dict) -> Option
             temperature=0.0,
         )
         msg = resp.choices[0].message
+        judge_tokens = getattr(getattr(resp, "usage", None), "total_tokens", 0) or 0
+        db_record_usage(JUDGE_MODEL, judge_tokens)
         text = (msg.content or "").strip()
         if not text:
             # Reasoning models can spend the whole budget on CoT and return no
@@ -1579,7 +1671,7 @@ async def judge_convergence(question: str, round1: dict, round2: dict) -> Option
             "agreement_before": clamp(before),
             "agreement_after": clamp(after),
             "fault_line": str(data.get("fault_line", ""))[:300],
-            "tokens": getattr(getattr(resp, "usage", None), "total_tokens", 0) or 0,
+            "tokens": judge_tokens,
         }
     except Exception as e:
         print(f"[judge-error] {e}", file=sys.stderr)
@@ -1682,6 +1774,7 @@ async def call_member(
         # Surface the reasoning rather than persisting an empty answer.
         full_text = reasoning_text
     tokens = usage_tokens if usage_tokens is not None else estimate_tokens(full_text)
+    db_record_usage(member["model"], tokens)
     yield {
         "type": "done", "member": member["id"],
         "elapsed": elapsed, "tokens": tokens,
@@ -1836,6 +1929,12 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     round1_members = [COUNCIL_BY_ID[r] for r in route if r not in ("herald", "arbiter")]
     round1_voices = {}
     total_tokens = 0
+    # The router call is part of this session's spend; count it so the session
+    # total and the usage ledger tell the same story. (Both counters must exist
+    # before this runs — they are initialised just above.)
+    _router_tokens = classification.get("tokens", 0)
+    tokens_used += _router_tokens
+    total_tokens += _router_tokens
     for member in round1_members:
         # Apply template override (Phase 6: templates marketplace)
         ov = overrides.get(member["id"])
@@ -1993,6 +2092,7 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 _used = _real if _real is not None else estimate_tokens(vote_text)
                 tokens_used += _used
                 total_tokens += _used
+                db_record_usage(voter["model"], _used)
             except Exception as e:
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_error','voter':voter['id'],'error':str(e)[:200]})}\n\n"
