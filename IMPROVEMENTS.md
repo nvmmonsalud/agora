@@ -2,6 +2,14 @@
 
 > Research-backed improvement proposals for the Agora multi-model deliberation platform.
 > All findings sourced from official documentation and first-party APIs.
+>
+> **STATUS — read this first.** This document is the *research* behind the UI/SSE
+> choices, not a to-do list of unbuilt work. Shipped since it was written:
+> **§1** (SSE `id:` fields, `retry:`, heartbeat comments), **§3** (markdown via
+> marked + DOMPurify + highlight.js), **§5** (SQLite WAL mode). Partially
+> shipped: §2 and §7 (phase/status model, per-card aria-live, keyboard
+> shortcuts). See `README.md` for what actually ships — several items below are
+> marked "Recommended Next Step" and are already done.
 
 ---
 

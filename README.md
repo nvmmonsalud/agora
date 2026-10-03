@@ -89,9 +89,50 @@ cannot judge its own work) reads both rounds and returns an agreement score plus
 the main fault line. The two rounds are compared and the movement is reported.
 
 > **Honest framing:** the direction of movement is the signal. The absolute 0–100
-> number is a single judge's estimate and is **not calibrated across models** —
-> measured on identical input, `gemma4:31b` returned 20→10 while
-> `nemotron-3-super` returned 20→50. Read the arrow, not the decimal.
+> number is a single judge's estimate and is **not calibrated across models**
+> (measured on identical input, `gemma4:31b` returned 20→10 while
+> `nemotron-3-super` returned 20→50) **nor across councils** (the same question
+> scored 0→80 with three members and 90→100 with six). Read the arrow, not the
+> decimal.
+
+### Background runs
+
+Tick **⏱️ Background** to queue a deliberation instead of holding the page open.
+The request returns a session id immediately, the UI polls every 4 seconds, and
+when it finishes the whole deliberation is reconstructed from storage — cards,
+voting panel and convergence panel. `notify.py` sends a Telegram ping on
+completion when those credentials are present.
+
+This is the honest answer to "why would I wait four minutes": you don't.
+
+## Demo script (measured, not illustrative)
+
+Three questions were run end-to-end to characterise the convergence metric:
+
+| Council | Question | Agreement R1 → R2 | Panel showed |
+|---|---|---|---|
+| `essay-grade` (3) | Should a three-person startup use microservices or a monolith? | **0 → 80** | converged · "Monolith is always best." |
+| `essay-grade` (3) | Is a hotdog a sandwich? | **0 → 100** | converged · "Whether a bun counts as separate bread pieces…" |
+| `essay-grade` (3) | Should AI-generated code ship to production without human review? | **100 → 100** | little movement · "No disagreement" |
+| full council (6) | Should a three-person startup use microservices or a monolith? | **90 → 100** | converged · "Seer's ambiguous stance on microservices" |
+
+All four runs completed with **zero errors** and **zero self-votes** in the
+ranking matrix.
+
+> ⚠️ **Pick a question–council PAIR, not just a question.** The same
+> microservices question moved **0 → 80** with the three-member council and
+> **90 → 100** with the full council. The arc depends on who is in the room, so
+> verify it in the exact configuration you intend to demo.
+
+The third row is the one that matters: it is the **control**. It shows the metric
+reports *no* movement when the council already agrees, so "converged" is a
+finding rather than a default. Without it, a sceptic is right to ask whether the
+number means anything at all.
+
+Suggested demo: the **microservices/monolith** question on `essay-grade` — a real
+business decision with a dramatic arc — with the hotdog question as a memorable
+follow-up. Quote the control run when someone asks how you know the measurement
+discriminates.
 
 ## Endpoints
 
@@ -105,7 +146,7 @@ the main fault line. The two rounds are compared and the movement is reported.
 | GET | `/api/templates` | The curated council catalogue |
 | POST | `/api/upload` | Accept an image, return a data URL for the Seer |
 | POST | `/api/sessions/{id}/vote` | Cast a human vote |
-| GET | `/api/sessions/{id}/votes` | Votes + tally |
+| GET | `/api/sessions/{id}/votes` | Votes + the consensus aggregate (same numbers as the live stream) |
 | GET | `/api/sessions/{id}` | Session JSON |
 | GET | `/api/sessions/{id}/export.md` | Markdown export with attribution |
 | GET | `/sessions` | Session browser (HTML) |
@@ -159,7 +200,7 @@ mid-deliberation leaves a valid session rather than orphaned responses.
 ## Tests
 
 ```bash
-./.venv/bin/python -m pytest        # 82 tests, ~1.5s
+./.venv/bin/python -m pytest        # 91 tests, ~1.6s
 ```
 
 The suite makes **zero network calls** and **never opens the live database**: it
@@ -192,4 +233,5 @@ template literal there breaks the app while every Python test stays green.
   serial. This is the main reason a full deliberation takes minutes.
 - **The convergence scale is uncalibrated** (see above).
 - **Image input only reaches the Seer** (`gemma4:31b`); the other members see text.
-- `/api/council/async` works but has no UI control yet — it is curl-only.
+- **Every council member is a cloud model.** There is no offline mode, and the
+  free tier's single concurrent request is what forces the council to be serial.
