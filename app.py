@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import AsyncGenerator, Optional
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from openai import AsyncOpenAI
 
@@ -31,6 +31,8 @@ from templates import TEMPLATES, resolve_members
 
 # Phase 6: async background deliberation + Telegram DM
 from notify import send as _telegram_send
+from agora.security import (COOKIE_NAME, CouncilRequest, UploadRequest, VoteRequest,
+                            configure_local_security, parse_request)
 
 load_dotenv(Path.home() / ".hermes" / ".env")
 API_KEY = os.getenv("OLLAMA_API_KEY")
@@ -456,7 +458,18 @@ async def _run_async_council(session_id: str, question: str, **kwargs):
             pass
 
 
-app = FastAPI(title="Agora — Ollama Cloud Council")
+LOCAL_PORT = int(os.getenv("AGORA_PORT", "8765"))
+app = FastAPI(title="Agora — Ollama Cloud Council", docs_url=None,
+              redoc_url=None, openapi_url=None)
+configure_local_security(app, LOCAL_PORT)
+
+
+@app.exception_handler(HTTPException)
+async def request_error_response(request: Request, exc: HTTPException):
+    # Preserve structured unknown-template errors while keeping schema errors
+    # under "detail". Never reflect validation inputs or runtime capabilities.
+    payload = exc.detail if isinstance(exc.detail, dict) else {"detail": exc.detail}
+    return JSONResponse(payload, status_code=exc.status_code, headers=exc.headers)
 
 # --- HTML UI (Phase 4) ---
 HTML = """<!DOCTYPE html>
@@ -653,9 +666,9 @@ tr:last-child td { border-bottom: 0; }
   <div class="rail-status" id="phase">idle</div>
 </div>
 
-<textarea id="q">Should AGI be regulated by a global body, and if so, how?</textarea>
+<textarea id="q" maxlength="10000">Should AGI be regulated by a global body, and if so, how?</textarea>
 <div class="controls">
-  <input type="file" id="img" accept="image/*" style="display:none">
+  <input type="file" id="img" accept="image/png,image/jpeg,image/webp" style="display:none">
   <button id="imgBtn" class="alt">Add image</button>
   <span id="imgStatus" class="footnote" style="margin:0"></span>
   <input type="number" id="budget" placeholder="Token budget (0 = ∞)" min="0" step="500" style="width:168px">
@@ -691,7 +704,7 @@ tr:last-child td { border-bottom: 0; }
   <div id="human-vote" style="margin-top:16px;padding-top:14px;border-top:1px solid var(--line)">
     <div class="k">Cast your vote</div>
     <div id="vote-buttons" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px"></div>
-    <input type="text" id="vote-reason" placeholder="Why? (optional)" style="margin-top:8px;width:100%">
+    <input type="text" id="vote-reason" maxlength="2000" placeholder="Why? (optional)" style="margin-top:8px;width:100%">
     <div id="vote-status" class="footnote" style="margin:0"></div>
   </div>
 </div>
@@ -711,6 +724,47 @@ tr:last-child td { border-bottom: 0; }
 </div>
 
 <script>
+// This adapter is embedded in the served UI. Never persist a launch capability.
+const agoraFetch = (() => {
+  let capabilityPromise = null;
+  const bootstrap = () => {
+    if (!capabilityPromise) {
+      capabilityPromise = fetch('/api/local-capability', {
+        headers: {'X-Agora-Bootstrap': '1'},
+        credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+      }).then(async response => {
+        if (!response.ok) throw new Error('Local authorization failed. Open Agora at its loopback address.');
+        const body = await response.json();
+        if (typeof body.token !== 'string' || !body.token) throw new Error('Missing local capability.');
+        return body.token;
+      }).catch(error => { capabilityPromise = null; throw error; });
+    }
+    return capabilityPromise;
+  };
+  return async (resource, options = {}) => {
+    const url = new URL(resource, location.origin);
+    if (url.origin !== location.origin) throw new Error('Agora requests must stay same-origin.');
+    const send = async () => {
+      const headers = new Headers(options.headers || {});
+      headers.set('X-Agora-Capability', await bootstrap());
+      return fetch(url.pathname + url.search, {
+        ...options, headers, credentials: 'same-origin', redirect: 'error', cache: 'no-store',
+      });
+    };
+    let response = await send();
+    if (response.status === 403) {
+      const error = await response.clone().json().catch(() => ({}));
+      // A boundary refusal happens BEFORE side effects, so one retry after a
+      // process restart is safe. Don't retry Origin or application refusals.
+      if (typeof error.error === 'string' && error.error.startsWith('local capability required;')) {
+        capabilityPromise = null;
+        response = await send();
+      }
+    }
+    return response;
+  };
+})();
+
 marked.setOptions({
   breaks: true,
   gfm: true,
@@ -887,7 +941,7 @@ async function convene(opts) {
   if (document.getElementById("bgRun").checked) {
     setPhase("queuing");
     try {
-      const start = await (await fetch(endpoint, {
+      const start = await (await agoraFetch(endpoint, {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(body),
@@ -905,11 +959,25 @@ async function convene(opts) {
     return;
   }
 
-  const resp = await fetch(endpoint, {
-    method: "POST",
-    headers: {"Content-Type": "application/json"},
-    body: JSON.stringify(body),
-  });
+  let resp;
+  try {
+    resp = await agoraFetch(endpoint, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(body),
+    });
+    if (!resp.ok) {
+      const rejected = await resp.json().catch(() => ({}));
+      const detail = Array.isArray(rejected.detail)
+        ? rejected.detail.map(item => item.msg).join("; ") : rejected.detail;
+      throw new Error(rejected.error || detail || `Request rejected (${resp.status})`);
+    }
+  } catch (err) {
+    setPhase("request rejected");
+    document.getElementById("footprint").textContent = err.message;
+    setControlsDisabled(false);
+    return;
+  }
   const reader = resp.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
@@ -931,7 +999,7 @@ async function convene(opts) {
   let fpText = `this session: ${window._sessCalls || 0} calls · `
              + `${(window._sessTokens || 0).toLocaleString()} tokens`;
   try {
-    const q = await (await fetch("/api/quota")).json();
+    const q = await (await agoraFetch("/api/quota")).json();
     fpText += `   |   today: ${q.total_calls} calls · ${q.total_tokens.toLocaleString()} tokens`;
   } catch (e) { /* the session figure alone is still useful */ }
   document.getElementById("footprint").textContent = fpText;
@@ -970,7 +1038,7 @@ document.addEventListener('keydown', (e) => {
 // --- Curated council templates (P3) ---
 const templateSelect = document.getElementById("template");
 window._templateMap = {};
-fetch("/api/templates").then(r => r.json()).then(data => {
+agoraFetch("/api/templates").then(r => r.json()).then(data => {
   const map = {};
   (data.templates || []).forEach(t => {
     map[t.id] = t;
@@ -1020,7 +1088,7 @@ document.getElementById("img").onchange = async (e) => {
     reader.readAsDataURL(file);
   });
   try {
-    const resp = await fetch("/api/upload", {
+    const resp = await agoraFetch("/api/upload", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({filename: file.name, data_base64: b64, mime: file.type}),
@@ -1045,7 +1113,7 @@ async function castVote(memberId) {
   const reason = document.getElementById("vote-reason").value.trim();
   document.getElementById("vote-status").textContent = "submitting...";
   try {
-    const resp = await fetch(`/api/sessions/${window._currentSessionId}/vote`, {
+    const resp = await agoraFetch(`/api/sessions/${window._currentSessionId}/vote`, {
       method: "POST",
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify({voted_for_id: memberId, reason: reason}),
@@ -1054,7 +1122,7 @@ async function castVote(memberId) {
     if (data.ok) {
       document.getElementById("vote-status").textContent = `Your vote for ${memberId} recorded`;
       // Refresh tally
-      const tallyResp = await fetch(`/api/sessions/${window._currentSessionId}/votes`);
+      const tallyResp = await agoraFetch(`/api/sessions/${window._currentSessionId}/votes`);
       const tallyData = await tallyResp.json();
       const items = Object.entries(tallyData.tally || {}).sort((a,b)=>b[1]-a[1]);
       let html = "<strong>Peer endorsements (incl. your vote):</strong> ";
@@ -1077,7 +1145,7 @@ function pollBackground(sid) {
   return new Promise(resolve => {
     const tick = async () => {
       let s;
-      try { s = await (await fetch("/api/council/async/" + sid)).json(); }
+      try { s = await (await agoraFetch("/api/council/async/" + sid)).json(); }
       catch (e) { setTimeout(tick, 4000); return; }
       if (s.status === "queued" || s.status === "running") {
         const secs = s.started_at ? Math.max(0, Math.round(Date.now() / 1000 - s.started_at)) : 0;
@@ -1099,10 +1167,10 @@ function pollBackground(sid) {
 
 async function loadFinishedSession(sid) {
   setPhase("loading results");
-  const session = await (await fetch("/api/sessions/" + sid)).json();
+  const session = await (await agoraFetch("/api/sessions/" + sid)).json();
   if (session.error) { setPhase("session not found"); return; }
   let votes = null;
-  try { votes = await (await fetch("/api/sessions/" + sid + "/votes")).json(); } catch (e) { /* optional */ }
+  try { votes = await (await agoraFetch("/api/sessions/" + sid + "/votes")).json(); } catch (e) { /* optional */ }
   renderSession(session, votes);
   setPhase("complete (background)");
 }
@@ -1442,9 +1510,18 @@ async def root():
     return HTML
 
 
+@app.get("/api/local-capability")
+async def local_capability(request: Request):
+    # The ASGI boundary requires a non-simple, same-origin bootstrap request.
+    response = JSONResponse({"token": request.app.state.local_capability})
+    response.set_cookie(COOKIE_NAME, request.app.state.local_capability,
+                        httponly=True, samesite="strict", path="/")
+    return response
+
+
 @app.get("/health")
 async def health():
-    return {"status": "ok", "council_size": len(COUNCIL), "db_path": str(DB_PATH)}
+    return {"status": "ok", "council_size": len(COUNCIL)}
 
 
 @app.get("/stats", response_class=HTMLResponse)
@@ -1620,14 +1697,11 @@ async def list_templates():
 @app.post("/api/council/from-template")
 async def council_from_template(request: Request):
     """Run a deliberation using a pre-built template (Phase 6 marketplace)."""
-    body = await request.json()
-    template_id = body.get("template") or body.get("template_id") or ""
-    question = body.get("question", "").strip()
-    force_all = bool(body.get("force_all", False))
-    skip_round2 = bool(body.get("skip_round2", False))
-    skip_vote = bool(body.get("skip_vote", False))
-    image_data_url = body.get("image_data_url") or None
-    max_session_tokens = int(body.get("max_session_tokens", 0) or 0)
+    body = await parse_request(request, CouncilRequest)
+    template_id = body.template_key
+    question = body.question
+    force_all, skip_round2, skip_vote = body.force_all, body.skip_round2, body.skip_vote
+    image_data_url, max_session_tokens = body.image_data_url, body.max_session_tokens
 
     # Error payloads used to be returned with a 200 status, so a client could
     # not tell a failed request from a successful one without parsing the body.
@@ -1669,14 +1743,11 @@ async def council_from_template(request: Request):
 @app.post("/api/council/async")
 async def council_async(request: Request):
     """Queue a background deliberation. Returns immediately with session_id (Phase 6)."""
-    body = await request.json()
-    question = body.get("question", "").strip()
-    force_all = bool(body.get("force_all", False))
-    skip_round2 = bool(body.get("skip_round2", False))
-    skip_vote = bool(body.get("skip_vote", False))
-    image_data_url = body.get("image_data_url") or None
-    max_session_tokens = int(body.get("max_session_tokens", 0) or 0)
-    template_id = (body.get("template") or body.get("template_id") or "").strip()
+    body = await parse_request(request, CouncilRequest)
+    template_id = body.template_key
+    question = body.question
+    force_all, skip_round2, skip_vote = body.force_all, body.skip_round2, body.skip_vote
+    image_data_url, max_session_tokens = body.image_data_url, body.max_session_tokens
 
     if not question:
         return JSONResponse({"error": "question is required"}, status_code=400)
@@ -2530,33 +2601,21 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
 @app.post("/api/upload")
 async def upload_image(request: Request):
     """Accept an image upload, return a data URL the UI can pass back to /api/council."""
-    import base64
-    body = await request.json()
-    filename = body.get("filename", "image")
-    b64 = body.get("data_base64", "")
-    mime = body.get("mime", "image/png")
-    if not b64:
-        return JSONResponse({"error": "data_base64 required"}, status_code=400)
-    # Strip data URL prefix if present
-    if "," in b64:
-        b64 = b64.split(",", 1)[1]
-    # Size cap: ~5MB decoded (~7MB base64) — keep free-tier friendly
-    if len(b64) > 7_000_000:
-        return JSONResponse({"error": "image too large (max ~5MB)"}, status_code=413)
-    data_url = f"data:{mime};base64,{b64}"
-    return {"data_url": data_url, "filename": filename, "size_bytes": len(b64) * 3 // 4}
+    body = await parse_request(request, UploadRequest)
+    try:
+        data_url, size_bytes = body.validated_image()
+    except ValueError:
+        return JSONResponse({"error": "invalid or corrupt image"}, status_code=422)
+    return {"data_url": data_url, "filename": body.filename, "size_bytes": size_bytes}
 
 
 @app.post("/api/council")
 async def council(request: Request):
-    body = await request.json()
+    body = await parse_request(request, CouncilRequest)
     last_event_id = request.headers.get('last-event-id', '')
-    question = body.get("question", "").strip()
-    force_all = bool(body.get("force_all", False))
-    skip_round2 = bool(body.get("skip_round2", False))
-    skip_vote = bool(body.get("skip_vote", False))
-    image_data_url = body.get("image_data_url") or None
-    max_session_tokens = int(body.get("max_session_tokens", 0) or 0)
+    question = body.question
+    force_all, skip_round2, skip_vote = body.force_all, body.skip_round2, body.skip_vote
+    image_data_url, max_session_tokens = body.image_data_url, body.max_session_tokens
     if not question:
         return JSONResponse({"error": "question is required"}, status_code=400)
     return StreamingResponse(
@@ -2572,9 +2631,8 @@ async def council(request: Request):
 @app.post("/api/sessions/{session_id}/vote")
 async def submit_vote(session_id: str, request: Request):
     """Human votes on which council member gave the best response."""
-    body = await request.json()
-    voted_for = body.get("voted_for_id", "").strip()
-    reason = body.get("reason", "").strip()
+    body = await parse_request(request, VoteRequest)
+    voted_for, reason = body.voted_for_id, body.reason
     if not voted_for:
         return JSONResponse({"error": "voted_for_id required"}, status_code=400)
     valid = {m["id"] for m in COUNCIL}
@@ -2632,4 +2690,4 @@ async def get_votes(session_id: str):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="127.0.0.1", port=8765)
+    uvicorn.run(app, host="127.0.0.1", port=LOCAL_PORT)

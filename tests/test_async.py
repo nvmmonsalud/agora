@@ -8,11 +8,11 @@ import time
 
 
 def test_async_queue_returns_a_pollable_session_id(fake_client):
-    from fastapi.testclient import TestClient
+    from tests.conftest import authorized_client
 
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.post("/api/council/async",
                         json={"question": "q", "skip_round2": True, "skip_vote": True})
 
@@ -24,11 +24,11 @@ def test_async_queue_returns_a_pollable_session_id(fake_client):
 
 
 def test_async_run_completes_and_persists(fake_client):
-    from fastapi.testclient import TestClient
+    from tests.conftest import authorized_client
 
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         sid = client.post("/api/council/async", json={
             "question": "q", "skip_round2": True, "skip_vote": True,
         }).json()["session_id"]
@@ -49,11 +49,11 @@ def test_async_run_completes_and_persists(fake_client):
 
 
 def test_async_accepts_a_curated_council(fake_client):
-    from fastapi.testclient import TestClient
+    from tests.conftest import authorized_client
 
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.post("/api/council/async", json={
             "template": "research", "question": "q",
             "skip_round2": True, "skip_vote": True,
@@ -74,11 +74,11 @@ def test_async_accepts_a_curated_council(fake_client):
 
 
 def test_async_unknown_session_is_404(fake_client):
-    from fastapi.testclient import TestClient
+    from tests.conftest import authorized_client
 
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.get("/api/council/async/definitely-not-a-session")
 
     assert r.status_code == 404

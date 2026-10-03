@@ -48,6 +48,52 @@ The API key is read from `~/.hermes/.env` (`OLLAMA_API_KEY`), base URL
 **The venv has no pip** — it was created with `uv`. Install anything with
 `uv pip install --python .venv/bin/python <package>`.
 
+## Local security boundary (M1.1)
+
+Install the pinned runtime requirements before launching:
+`uv pip install --python .venv/bin/python -r requirements.txt` (includes Pillow).
+Open `http://127.0.0.1:8765/` first: the browser bootstraps a random per-process
+capability using a same-origin, non-simple request. Nothing is stored in URLs,
+localStorage or source files. An HttpOnly, SameSite=Strict session cookie permits
+read-only history/stats/export navigation; **writes require the capability header**.
+Cookies are not port-scoped: do not assume another local process is untrusted or
+that this cookie isolates users. Browsers omitting Fetch Metadata still face
+Origin/header checks and the same-origin policy. Use canonical API paths without
+trailing slashes; the UI deliberately refuses redirects rather than forwarding a
+capability to a redirected target.
+
+- Only exact `127.0.0.1`, `localhost` or `[::1]` Hosts at the configured port are
+  accepted. Browser Origin must match the request's loopback origin exactly;
+  foreign/null Origins and cross-origin Fetch Metadata are rejected. No CORS.
+- `AGORA_PORT` changes the loopback port and its allowlist together (default 8765).
+  For `uvicorn app:app --port N`, also set `AGORA_PORT=N`; a mismatch fails closed.
+  `python app.py` still binds **127.0.0.1**, not a public interface. Do not place
+  this behind a proxy/tunnel or expose it to a LAN. **This is not multi-user auth.**
+- CLI/local processes are trusted. Bootstrap with `GET /api/local-capability`
+  and `X-Agora-Bootstrap: 1`; retain the returned `token` only in memory and send
+  it as `X-Agora-Capability` on subsequent requests. Don't print or persist it.
+- Restart revokes previous launch capabilities. The UI retries a boundary-denied
+  request once after rebootstrap; unrelated 403s are not retried.
+- JSON objects only: booleans/integers/strings are strict; unknown fields and
+  conflicting `template`/`template_id` aliases are rejected. Missing/blank
+  questions now return **422**, not the older 400. Unknown template IDs remain 400.
+- Raw write bodies: **7,100,000 bytes**, including chunked requests. Question:
+  **10,000 characters**; vote reason: **2,000**; budget: integer **0–1,000,000**
+  (0 still means unlimited; phase-wide budget correctness is not fixed by M1.1).
+- Images: single-frame **PNG/JPEG/WebP** only; **5 MiB** before and after
+  normalization, **16 million pixels**, and **8,192 px** per dimension. Strict
+  base64, MIME/format verification and full pixel decoding apply both to upload
+  and to direct images on all three council routes. Re-encoding strips metadata
+  and appended content; JPEG/WebP can be recompressed. `size_bytes` is the exact
+  length of the decoded **returned normalized image**. SVG/GIF/animation are refused.
+- Errors: malformed JSON/duplicate keys **400**; Host **400**; Origin/capability
+  **403**; body/image size **413**; media type **415**; payload/image shape **422**.
+  Public `/health` no longer discloses the DB path. API docs UI is disabled.
+
+The CDN asset/CSP hardening, notifications, workload scheduling, lifecycle,
+voting and usage-accounting corrections remain subsequent M1 work packages.
+Background **UI dispatch is still defective** until M1.2; the async API itself works.
+
 ## How a deliberation runs
 
 ```

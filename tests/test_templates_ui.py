@@ -24,11 +24,11 @@ def _js() -> str:
 
 
 def test_template_catalogue_endpoint_lists_the_curated_councils(fake_client):
-    from fastapi.testclient import TestClient
+    from tests.conftest import authorized_client
 
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.get("/api/templates")
 
     assert r.status_code == 200
@@ -42,11 +42,11 @@ def test_template_catalogue_endpoint_lists_the_curated_councils(fake_client):
 def test_catalogue_ships_persona_details_for_the_picker(fake_client):
     """The picker re-skins cards on selection, so it needs names/emoji/roles —
     sending only ids would force a second round-trip or a silent no-op."""
-    from fastapi.testclient import TestClient
+    from tests.conftest import authorized_client
 
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         templates = client.get("/api/templates").json()["templates"]
 
     for t in templates:
