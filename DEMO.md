@@ -3,8 +3,8 @@
 Everything below is verified behaviour, not aspiration. Numbers are from real
 runs; where something is a limitation, it says so.
 
-**Total runtime:** ~4 minutes if you follow the fast path. ~9 minutes if you also
-show the full-council variant.
+**Total runtime:** ~4 minutes on the fast path (`essay-grade`). ~9 minutes if you
+also show the full-council variant — measured 195s + 233s for its two runs.
 
 ---
 
@@ -201,6 +201,37 @@ Say:
 > "Tick background and you don't watch it at all. It queues, keeps running after
 > you close the tab, and the results are there when you come back."
 
+### Step 9 (variant) — the full six-member council
+
+If you'd rather present the full council — it includes the Arbiter 👑, whose final
+synthesis is the single most impressive output in the product — use a **different
+pair**. The arms below do not transfer between councils.
+
+| | |
+|---|---|
+| Ask | `Should a three-person startup use microservices or a monolith?` |
+| Control | `Should AI-generated code ship to production without human review?` |
+| Do **not** ask | the hotdog question — it scores `0 → 0` here (see the table below) |
+
+Verified: **`90 → 100`** for the question, **`100 → 100`** for the control.
+
+> ⚠️ **Click 📣 Force All, not 📜 Convene.** With auto-routing the Herald will
+> choose a subset (often just the Sage + Arbiter) and the full-council arc will
+> not reproduce. Force All is what puts all five voices plus the Arbiter in the
+> room — and it's the only way the `90 → 100` number above is meaningful.
+
+**Budget 3.5–4 minutes** — measured at **195s** and **233s** wall. Say so up
+front rather than letting it be a surprise:
+
+> "This one takes about four minutes, because the free tier allows one request at
+> a time. I'll narrate what's happening — you're watching the council work, not
+> waiting on a spinner."
+
+**A bonus talking point from that run:** the peer ranking tied — one first-choice
+nomination each for the Moderator and the Sage — and the panel printed
+**"No clear consensus — 2-way split"** instead of a trophy. That's the
+refuse-to-fake-a-winner behaviour, caught on live data rather than in a test.
+
 ---
 
 ## 3. The three questions they will ask
@@ -254,8 +285,15 @@ Say:
 | `essay-grade` (3) | is a hotdog a sandwich? | **0 → 100** | converged |
 | `essay-grade` (3) | AI code shipping without human review? | **100 → 100** | little movement *(control)* |
 | full council (6) | three-person startup: microservices or monolith? | **90 → 100** | converged |
+| full council (6) | AI code shipping without human review? | **100 → 100** | little movement *(control)* |
+| full council (6) | is a hotdog a sandwich? | **0 → 0** | little movement |
 
-All four runs: **zero errors, zero self-votes** in the ranking matrix.
+**All six runs: zero errors**, and zero self-votes in every ranking matrix.
+
+> ⚠️ **The hotdog question does not transfer between councils.** `0 → 100` on the
+> three-member council, `0 → 0` on the full council. That is the
+> question–council pairing rule confirmed twice, independently. Do not use it in
+> the full-council script.
 
 > ⚠️ Note the last two rows: the *same question* scored 0 → 80 on a three-member
 > council and 90 → 100 on the full council. **Pick a question–council pair**, and

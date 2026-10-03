@@ -120,9 +120,12 @@ Three questions were run end-to-end to characterise the convergence metric:
 | `essay-grade` (3) | Is a hotdog a sandwich? | **0 → 100** | converged · "Whether a bun counts as separate bread pieces…" |
 | `essay-grade` (3) | Should AI-generated code ship to production without human review? | **100 → 100** | little movement · "No disagreement" |
 | full council (6) | Should a three-person startup use microservices or a monolith? | **90 → 100** | converged · "Seer's ambiguous stance on microservices" |
+| full council (6) | Should AI-generated code ship to production without human review? | **100 → 100** | little movement · "none" |
+| full council (6) | Is a hotdog a sandwich? | **0 → 0** | little movement · "Definition of sandwich vs cultural classification" |
 
-All four runs completed with **zero errors** and **zero self-votes** in the
-ranking matrix.
+All six runs completed with **zero errors** and **zero self-votes** in the
+ranking matrix. The hotdog question is `0 → 100` on the small council and
+`0 → 0` on the full one — the pairing rule is real, and confirmed twice.
 
 > ⚠️ **Pick a question–council PAIR, not just a question.** The same
 > microservices question moved **0 → 80** with the three-member council and
