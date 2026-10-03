@@ -986,6 +986,10 @@ function reset() {
   Object.keys(STARTED_AT).forEach(k => delete STARTED_AT[k]);
   Object.keys(TTFT).forEach(k => delete TTFT[k]);
   Object.values(cards).forEach(c => { c.card.dataset.finished = "0"; });
+  // Terminal-outcome bookkeeping must not survive into the next run.
+  window._sessionEndSeen = false;
+  window._metricStatus = null;
+  window._pollErrorCode = null;
   r1Pill.classList.remove("active"); r2Pill.classList.remove("active");
   RAIL.forEach(id => { const st = document.getElementById(id); if (st) st.classList.remove("on", "active", "past"); });
 }
@@ -1014,34 +1018,41 @@ async function convene(opts) {
   };
   if (window._imageDataUrl) body.image_data_url = window._imageDataUrl;
 
-  // A curated council replaces auto-routing, so it goes to its own endpoint.
-  // Budget, skip flags and any image travel unchanged.
+  // A curated council replaces auto-routing, so foreground runs go to their
+  // own endpoint. Budget, skip flags and any image travel unchanged.
+  const curated = templateSelect.value;
   let endpoint = "/api/council";
-  if (templateSelect.value) {
+  if (curated) {
     endpoint = "/api/council/from-template";
-    body.template_id = templateSelect.value;
+    body.template_id = curated;
   }
 
-  // Background mode: nothing to stream, so the request returns immediately and
-  // we poll. This is the answer to "why would I sit here for four minutes?".
+  // Background mode: queue via /api/council/async for BOTH auto-routed and
+  // curated councils; a curated council travels as body.template_id. Nothing
+  // streams, so the request returns immediately and we poll. This is the
+  // answer to "why would I sit here for four minutes?".
   if (document.getElementById("bgRun").checked) {
     setPhase("queuing");
     try {
-      const start = await (await agoraFetch(endpoint, {
+      const resp = await agoraFetch("/api/council/async", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
         body: JSON.stringify(body),
-      })).json();
-      if (!start.session_id) throw new Error(start.error || "could not queue the run");
-      window._currentSessionId = start.session_id;
+      });
+      const start = await resp.json().catch(() => ({}));
+      if (!resp.ok || !start.session_id) {
+        throw new Error(start.error || `Request rejected (${resp.status})`);
+      }
+      rememberSession(start.session_id);
       document.getElementById("footprint").textContent =
         "queued as " + start.session_id + " — you can close this tab; it keeps running.";
       await pollBackground(start.session_id);
     } catch (err) {
       setPhase("background error");
       document.getElementById("footprint").textContent = err.message;
+    } finally {
+      setControlsDisabled(false);
     }
-    setControlsDisabled(false);
     return;
   }
 
@@ -1064,31 +1075,43 @@ async function convene(opts) {
     setControlsDisabled(false);
     return;
   }
-  const reader = resp.body.getReader();
-  const decoder = new TextDecoder();
-  let buf = "";
-  while (true) {
-    const {value, done} = await reader.read();
-    if (done) break;
-    buf += decoder.decode(value, {stream:true});
-    const lines = buf.split("\\n");
-    buf = lines.pop();
-    for (const line of lines) {
-      if (!line.startsWith("data: ")) continue;
-      handleEvent(JSON.parse(line.slice(6)));
-    }
-  }
-  setControlsDisabled(false);
-  setPhase("complete");
-
-  // What the deliberation cost, in the units the free tier actually meters.
-  let fpText = `this session: ${window._sessCalls || 0} calls · `
-             + `${(window._sessTokens || 0).toLocaleString()} tokens`;
   try {
-    const q = await (await agoraFetch("/api/quota")).json();
-    fpText += `   |   today: ${q.total_calls} calls · ${q.total_tokens.toLocaleString()} tokens`;
-  } catch (e) { /* the session figure alone is still useful */ }
-  document.getElementById("footprint").textContent = fpText;
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+    while (true) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, {stream:true});
+      const lines = buf.split("\\n");
+      buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        handleEvent(JSON.parse(line.slice(6)));
+      }
+    }
+  } catch (err) {
+    setPhase("stream interrupted");
+    document.getElementById("footprint").textContent = err.message || "stream interrupted";
+  } finally {
+    setControlsDisabled(false);
+  }
+  // EOF is NOT a terminal outcome. Only a session_end event can say the run
+  // finished — and it says WHICH outcome. Without one, never claim "complete".
+  let fpText = document.getElementById("footprint").textContent;
+  if (window._sessionEndSeen) {
+    // The terminal event already wrote an honest status line; extend it with
+    // what the deliberation cost, in the units the free tier actually meters.
+    try {
+      const q = await (await agoraFetch("/api/quota")).json();
+      fpText += `   |   today: ${q.total_calls} calls · ${q.total_tokens.toLocaleString()} tokens`;
+    } catch (e) { /* the session figure alone is still useful */ }
+    document.getElementById("footprint").textContent = fpText;
+    return;
+  }
+  setPhase("stream ended — no terminal status");
+  document.getElementById("footprint").textContent =
+    (fpText ? fpText + " · " : "") + "stream ended without a terminal session status";
 }
 
 // Keyboard shortcuts (Phase 8)
@@ -1227,67 +1250,140 @@ async function castVote(memberId) {
 // back as one JSON snapshot, so they are replayed through the SAME handlers the
 // live stream uses (dispatched as synthetic events) rather than re-rendered by
 // a second code path that would drift.
+const POLL_INTERVAL_MS = 4000;
+const POLL_MAX_HTTP_FAILURES = 3;
+const TERMINAL_STATUSES = ["completed", "partial", "failed", "cancelled",
+                           "interrupted", "legacy_unverified"];
+
+// The session id is not a capability: put ONLY the id in the URL so a
+// background run can be reopened later, and keep the link visible even when
+// the run fails — the stored session is still inspectable.
+function rememberSession(sid) {
+  window._currentSessionId = sid;
+  try { history.replaceState(null, "", "?session=" + encodeURIComponent(sid)); }
+  catch (e) { /* file:// or old browsers: polling still works */ }
+  document.getElementById("footer").style.display = "flex";
+  document.getElementById("session-id").textContent = "session: " + sid;
+  document.getElementById("export-link").href = "/api/sessions/" + sid + "/export.md";
+  document.getElementById("session-link").href = "/api/sessions/" + sid;
+}
+
 function pollBackground(sid) {
   return new Promise(resolve => {
+    let httpFailures = 0;
     const tick = async () => {
-      let s;
-      try { s = await (await agoraFetch("/api/council/async/" + sid)).json(); }
-      catch (e) { setTimeout(tick, 4000); return; }
-      if (s.status === "queued" || s.status === "running") {
-        const secs = s.started_at ? Math.max(0, Math.round(Date.now() / 1000 - s.started_at)) : 0;
-        setPhase("background · " + s.status + (secs ? " " + secs + "s" : ""));
-        setTimeout(tick, 4000);
+      let resp = null;
+      let s = null;
+      try {
+        resp = await agoraFetch("/api/council/async/" + sid);
+        s = await resp.json().catch(() => ({}));
+      } catch (e) { s = null; }
+      // Status-aware HTTP handling: a network/HTTP failure is retried a
+      // bounded number of times, then we stop — never poll forever.
+      if (!resp || !resp.ok || !s || !s.status) {
+        httpFailures += 1;
+        if (httpFailures >= POLL_MAX_HTTP_FAILURES) {
+          setPhase("background poll failed");
+          document.getElementById("footprint").textContent =
+            (s && (s.error || s.detail)) ||
+            "polling failed (HTTP " + (resp ? resp.status : "network error") + ")";
+          return resolve();
+        }
+        setPhase("background poll retrying (" + httpFailures + "/" + POLL_MAX_HTTP_FAILURES + ")");
+        setTimeout(tick, POLL_INTERVAL_MS);
         return;
       }
-      if (s.status === "failed") {
-        setPhase("background failed");
-        document.getElementById("footprint").textContent = (s.error || "run failed");
+      httpFailures = 0;
+      const status = s.status;
+      if (status === "queued" || status === "running") {
+        const secs = s.started_at ? Math.max(0, Math.round(Date.now() / 1000 - s.started_at)) : 0;
+        setPhase("background · " + status + (secs ? " " + secs + "s" : ""));
+        setTimeout(tick, POLL_INTERVAL_MS);
+        return;
+      }
+      if (TERMINAL_STATUSES.indexOf(status) === -1) {
+        // Unknown status: surface it and STOP rather than poll forever.
+        setPhase("unknown background status: " + status);
+        document.getElementById("footprint").textContent =
+          "poll returned unrecognized status '" + status + "'; stopped polling.";
         return resolve();
       }
-      await loadFinishedSession(sid);
-      resolve();
+      // Terminal outcome from the authoritative poll endpoint. Render stored
+      // results honestly for every terminal status — partial results still
+      // export and replay; failure keeps the session link.
+      if (status !== "completed" && s.error_code) window._pollErrorCode = s.error_code;
+      try {
+        await loadFinishedSession(sid, status);
+      } catch (e) {
+        setPhase(status + " (background)");
+        document.getElementById("footprint").textContent =
+          status + (s.error_code ? " · " + s.error_code : "") +
+          " · results unavailable: " + ((e && e.message) || e);
+      }
+      return resolve();
     };
     tick();
   });
 }
 
-async function loadFinishedSession(sid) {
+async function loadFinishedSession(sid, pollStatus) {
   setPhase("loading results");
-  const session = await (await agoraFetch("/api/sessions/" + sid)).json();
-  if (session.error) { setPhase("session not found"); return; }
+  let session = null;
+  try {
+    const resp = await agoraFetch("/api/sessions/" + sid);
+    const data = await resp.json().catch(() => ({}));
+    if (resp.ok && data && !data.error) session = data;
+  } catch (e) { session = null; }
+  if (!session) {
+    setPhase((pollStatus || "session") + " — results unavailable");
+    return;
+  }
   let votes = null;
   try { votes = await (await agoraFetch("/api/sessions/" + sid + "/votes")).json(); } catch (e) { /* optional */ }
-  renderSession(session, votes);
-  setPhase("complete (background)");
+  renderSession(session, votes, pollStatus);
 }
 
-function renderSession(session, votes) {
+function renderSession(session, votes, pollStatus) {
+  // Read poll bookkeeping BEFORE reset() clears it.
+  const pollError = window._pollErrorCode || null;
+  window._pollErrorCode = null;
   reset();
+  // Only an explicit "completed" status reads as a complete run. Legacy rows
+  // carry no status; trust the poll outcome that led us here, and label
+  // anything else honestly.
+  const status = session.status || pollStatus || "legacy_unverified";
   const names = {};
   (session.responses || []).forEach(r => { names[r.member_id] = r.member_name; });
   window._councilNames = Object.assign({}, window._councilNames, names);
 
   (session.responses || []).forEach(r => {
+    if (r.tokens != null) window._sessTokens += r.tokens;
     window._sessCalls += 1;
-    window._sessTokens += (r.tokens || 0);
     const c = cards[r.member_id];
     if (!c) return;
-    c.status.textContent = "done";
-    c.status.className = "status done";
+    const rStatus = r.status || "completed";
+    const honest = rStatus !== "completed";
+    c.status.textContent = honest ? rStatus : "done";
+    c.status.className = honest ? "status skip" : "status done";
     c.card.dataset.finished = "1";
     c.card.classList.add("done");
     if (r.round === 2) c.card.classList.add("round2");
     c.body.className = "body";
-    try { c.body.innerHTML = DOMPurify.sanitize(marked.parse(r.text || "")); }
-    catch (e) { c.body.textContent = r.text || ""; }
-    c.meta.textContent = "R" + r.round + " · " + (r.elapsed || 0).toFixed(1) + "s · " + r.tokens + " tokens";
+    if (r.answer_kind === "no_visible_answer" || (!r.text && honest)) {
+      c.body.textContent = "(no visible answer" +
+        (r.error_code ? " · " + r.error_code : "") + ")";
+    } else {
+      try { c.body.innerHTML = DOMPurify.sanitize(marked.parse(r.text || "")); }
+      catch (e) { c.body.textContent = r.text || ""; }
+    }
+    // tokens/elapsed may be null on failed/cancelled/inflight rows: label the
+    // absence instead of presenting a fabricated zero as observed usage.
+    const elapsedTxt = r.elapsed != null ? r.elapsed.toFixed(1) + "s" : "elapsed unknown";
+    const tokensTxt = r.tokens != null ? r.tokens + " tokens" : "tokens unknown";
+    c.meta.textContent = "R" + r.round + " · " + elapsedTxt + " · " + tokensTxt;
   });
 
-  document.getElementById("footer").style.display = "flex";
-  document.getElementById("session-id").textContent = "session: " + session.id;
-  document.getElementById("export-link").href = "/api/sessions/" + session.id + "/export.md";
-  document.getElementById("session-link").href = "/api/sessions/" + session.id;
-  window._currentSessionId = session.id;
+  rememberSession(session.id);
 
   if (votes && votes.n_voters) {
     document.getElementById("voting-panel").style.display = "block";
@@ -1299,10 +1395,22 @@ function renderSession(session, votes) {
                  agreement_after: session.agreement_after,
                  fault_line: session.fault_line});
   }
-  document.getElementById("footprint").textContent =
-    "background run · " + window._sessCalls + " calls · " +
-    window._sessTokens.toLocaleString() + " tokens · " +
-    (session.elapsed_total || 0).toFixed(0) + "s";
+  const complete = status === "completed";
+  setPhase(complete ? "complete (background)" : status + " (background)");
+  // Never present a missing total/elapsed as an observed zero.
+  let tokensLabel = "tokens unknown";
+  if (session.total_tokens != null) tokensLabel = session.total_tokens.toLocaleString() + " tokens";
+  else if (window._sessTokens > 0) tokensLabel = window._sessTokens.toLocaleString() + " tokens (response sum)";
+  const elapsedLabel = session.elapsed_total != null ? " · " + session.elapsed_total.toFixed(0) + "s" : " · elapsed unknown";
+  let fp = "background run · " + window._sessCalls + " calls · " + tokensLabel + elapsedLabel;
+  if (!complete) fp += " · " + status;
+  const errorCode = session.error_code || pollError;
+  if (errorCode) fp += " · " + errorCode;
+  const metric = session.metric_status || window._metricStatus;
+  if (metric && metric !== "available" && metric !== "pending") {
+    fp += " · convergence metric " + metric;
+  }
+  document.getElementById("footprint").textContent = fp;
 }
 
 function handleEvent(evt) {
@@ -1434,11 +1542,61 @@ function handleEvent(evt) {
     return;
   }
   if (evt.type === "session") {
-    document.getElementById("footer").style.display = "flex";
-    document.getElementById("session-id").textContent = "session: " + evt.session_id;
-    document.getElementById("export-link").href = "/api/sessions/" + evt.session_id + "/export.md";
-    document.getElementById("session-link").href = "/api/sessions/" + evt.session_id;
-    window._currentSessionId = evt.session_id;
+    rememberSession(evt.session_id);
+    return;
+  }
+  if (evt.type === "session_end") {
+    // The ONE authoritative terminal event for a foreground stream: only this
+    // (never EOF) may set a terminal status, and it says WHICH outcome.
+    window._sessionEndSeen = true;
+    if (evt.session_id) rememberSession(evt.session_id);
+    if (evt.metric_status) window._metricStatus = evt.metric_status;
+    const st = evt.status || "unknown";
+    setPhase(st === "completed" ? "complete" : st);
+    let fp = "session " + st;
+    if (evt.total_tokens != null) fp += " · " + evt.total_tokens.toLocaleString() + " tokens";
+    else fp += " · tokens unknown";
+    if (evt.elapsed != null) fp += " · " + evt.elapsed.toFixed(1) + "s";
+    else fp += " · elapsed unknown";
+    if (evt.error_code) fp += " · " + evt.error_code;
+    if (evt.metric_status && evt.metric_status !== "available") {
+      fp += " · convergence metric " + evt.metric_status;
+    }
+    document.getElementById("footprint").textContent = fp;
+    return;
+  }
+  if (evt.type === "metric_unavailable") {
+    // Label the absence of the convergence metric; never imply it was measured.
+    window._metricStatus = evt.metric_status || "unavailable";
+    const panel = document.getElementById("consensus-body");
+    if (panel && panel.parentElement && panel.parentElement.style.display !== "none") {
+      panel.innerHTML += `<div class="caveat">Convergence metric ${esc(window._metricStatus)} for this session.</div>`;
+    }
+    return;
+  }
+  if (evt.type === "member_end") {
+    // Non-success member end: render the honest outcome, never a bare "done".
+    const cme = cards[evt.member];
+    if (!cme) return;
+    const mst = evt.status || "failed";
+    cme.status.textContent = mst;
+    cme.status.className = "status skip";
+    cme.card.dataset.finished = "1";
+    cme.card.classList.remove("active");
+    cme.body.className = "body";
+    const mtext = evt.text || "";
+    if (evt.answer_kind === "no_visible_answer" || !mtext) {
+      cme.body.textContent = "(no visible answer" +
+        (evt.error_code ? " · " + evt.error_code : "") + ")";
+    } else {
+      try { cme.body.innerHTML = DOMPurify.sanitize(marked.parse(mtext)); }
+      catch (e) { cme.body.textContent = mtext; }
+    }
+    const mElapsed = evt.elapsed != null ? evt.elapsed.toFixed(1) + "s" : "elapsed unknown";
+    const mTokens = evt.tokens != null ? evt.tokens + " tokens" : "tokens unknown";
+    cme.meta.textContent = "R" + (evt.round || 1) + " · " + mst + " · " +
+      mElapsed + " · " + mTokens + (evt.error_code ? " · " + evt.error_code : "");
+    if (evt.tokens != null) window._sessTokens = (window._sessTokens || 0) + evt.tokens;
     return;
   }
   if (evt.type === "waiting") {
@@ -1486,20 +1644,35 @@ function handleEvent(evt) {
     c.think.style.display = "block";
     c.think.textContent += evt.text;
   } else if (evt.type === "done") {
-    c.status.textContent = "done";
-    c.status.className = "status done";
+    const dStatus = evt.status && evt.status !== "completed" ? evt.status : "done";
+    c.status.textContent = dStatus;
+    c.status.className = evt.status && evt.status !== "completed" ? "status skip" : "status done";
     c.card.dataset.finished = "1";
     c.card.classList.add("done");
-    window._sessTokens = (window._sessTokens || 0) + (evt.tokens || 0);
+    if (evt.tokens != null) window._sessTokens = (window._sessTokens || 0) + evt.tokens;
     window._sessCalls = (window._sessCalls || 0) + 1;
     const ttft = TTFT[evt.member] != null ? ` · ${TTFT[evt.member]}ms TTFT` : "";
-    c.meta.textContent = `R${evt.round} · ${evt.elapsed.toFixed(1)}s · ${evt.tokens} tokens${ttft}`;
+    // tokens/elapsed may be null: label the absence, never fabricate zeros.
+    const dElapsed = evt.elapsed != null ? evt.elapsed.toFixed(1) + "s" : "elapsed unknown";
+    const dTokens = evt.tokens != null ? evt.tokens + " tokens" : "tokens unknown";
+    c.meta.textContent = `R${evt.round} · ${dElapsed} · ${dTokens}${ttft}`;
     c.card.classList.remove("active");
   } else if (evt.type === "error") {
     c.body.textContent = evt.error;
     c.status.textContent = "error";
   }
 }
+
+// A background run can be reopened from ?session=<id> alone: the id is not a
+// capability, so it is safe to keep in the URL and reload. Poll, never re-queue.
+(function reopenBackgroundFromUrl() {
+  const sid = new URLSearchParams(location.search).get("session");
+  if (!sid) return;
+  rememberSession(sid);
+  setControlsDisabled(true);
+  setPhase("loading session " + sid);
+  window._reopenPromise = pollBackground(sid).finally(() => setControlsDisabled(false));
+})();
 </script>
 </body>
 </html>

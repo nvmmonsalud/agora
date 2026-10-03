@@ -1,0 +1,756 @@
+#!/usr/bin/env node
+// M1.2 behavioral harness: EXECUTES the real shipped inline UI script inside
+// Node's vm with a stubbed DOM, virtual timers and a scripted fake API.
+// Source assertions cannot prove dispatch behavior; this runs the actual JS.
+//
+// Usage: node ui_behavior.js <path-to-extracted-script.js> [scenario-name]
+// Prints one JSON line: {"scenarios":[{name,passed,failures,evidence}]}
+"use strict";
+
+const fs = require("fs");
+const vm = require("vm");
+
+const scriptPath = process.argv[2];
+if (!scriptPath) {
+  console.error("usage: node ui_behavior.js <script.js> [scenario]");
+  process.exit(2);
+}
+const only = process.argv[3] || null;
+const js = fs.readFileSync(scriptPath, "utf8");
+
+// ---------------------------------------------------------------- fake world
+const CAP = "test-capability-token-123";
+const SID = "bg123abc";
+const DEFAULT_Q = "Should AGI be regulated by a global body, and if so, how?";
+
+const TEMPLATES = [{
+  id: "research", name: "Research", emoji: "R",
+  description: "Deep research council",
+  members: [{ id: "scholar", name: "Scholar", emoji: "S", role: "Long context" }],
+}];
+
+const COMPLETED = {
+  id: SID, question: DEFAULT_Q, intent: "(template: research)",
+  route: ["scholar", "arbiter"], created_at: 1728000000,
+  elapsed_total: 12.5, total_tokens: 340,
+  agreement_before: 40, agreement_after: 75, fault_line: "global vs national",
+  status: "completed",
+  responses: [
+    { member_id: "scholar", member_name: "Scholar", round: 1,
+      text: "Regulate through a global body with real enforcement.",
+      elapsed: 3.2, tokens: 120, reasoning_tokens: 10,
+      status: "completed", answer_kind: "visible" },
+    { member_id: "arbiter", member_name: "Arbiter", round: 1,
+      text: "Synthesis: global regulation is viable with safeguards.",
+      elapsed: 4.0, tokens: 140, reasoning_tokens: 12,
+      status: "completed", answer_kind: "visible" },
+  ],
+};
+
+const PARTIAL = Object.assign({}, COMPLETED, {
+  status: "partial", total_tokens: 120, elapsed_total: 3.2,
+  responses: [
+    COMPLETED.responses[0],
+    { member_id: "arbiter", member_name: "Arbiter", round: 1, text: "",
+      elapsed: 0, tokens: 0, reasoning_tokens: 0,
+      status: "failed", answer_kind: "no_visible_answer",
+      error_code: "provider_unreachable" },
+  ],
+});
+
+const FAILED = {
+  id: SID, question: DEFAULT_Q, intent: null, route: [],
+  created_at: 1728000000, elapsed_total: null, total_tokens: null,
+  agreement_before: null, agreement_after: null, fault_line: null,
+  status: "failed", error_code: "provider_unreachable", responses: [],
+};
+
+function headerGet(h, name) {
+  if (!h) return null;
+  if (typeof h.get === "function") return h.get(name);
+  for (const k of Object.keys(h)) {
+    if (k.toLowerCase() === name.toLowerCase()) return h[k];
+  }
+  return null;
+}
+
+function makeResponse(status, jsonBody, sseText) {
+  const res = {
+    status,
+    ok: status >= 200 && status < 300,
+    json: async () => {
+      if (jsonBody === undefined) throw new Error("no json body");
+      return jsonBody;
+    },
+    clone() { return res; },
+  };
+  if (sseText != null) {
+    const bytes = new TextEncoder().encode(sseText);
+    res.body = {
+      getReader() {
+        let sent = false;
+        return {
+          read: async () => {
+            if (sent) return { done: true, value: undefined };
+            sent = true;
+            return { done: false, value: bytes };
+          },
+        };
+      },
+    };
+  }
+  return res;
+}
+
+function apiRouter(cfg) {
+  return function route(p, method, requests) {
+    if (p === "/api/local-capability") return makeResponse(200, { token: CAP });
+    if (p === "/api/templates") return makeResponse(200, { templates: TEMPLATES });
+    if (p === "/api/quota") return makeResponse(200, { total_calls: 3, total_tokens: 42 });
+    if (p === "/api/council/async" && method === "POST") {
+      return makeResponse(cfg.queueStatus || 200,
+        cfg.queueBody || { session_id: SID, status: "queued", poll_url: "/api/council/async/" + SID });
+    }
+    if (p.startsWith("/api/council/async/")) {
+      if (cfg.pollStatus) return makeResponse(cfg.pollStatus, cfg.pollBody || { error: "poll boom" });
+      const seq = cfg.pollSeq || [{ status: "completed", total_tokens: 340, elapsed: 12.5 }];
+      const hits = requests.filter(r => r.path.startsWith("/api/council/async/")).length - 1;
+      const item = seq[Math.min(hits, seq.length - 1)];
+      return makeResponse(200, Object.assign(
+        { session_id: p.split("/").pop() },
+        typeof item === "function" ? item() : item));
+    }
+    if (p.startsWith("/api/sessions/") && p.endsWith("/votes")) {
+      return makeResponse(200, { n_voters: 0 });
+    }
+    if (p.startsWith("/api/sessions/")) {
+      const sid = p.split("/")[3];
+      const s = typeof cfg.session === "function" ? cfg.session() : (cfg.session || COMPLETED);
+      return makeResponse(200, Object.assign({}, s, { id: s.id || sid }));
+    }
+    if (p === "/api/council" || p === "/api/council/from-template") {
+      if (cfg.fgStatus) return makeResponse(cfg.fgStatus, cfg.fgBody || { error: "boom" });
+      return makeResponse(200, null, cfg.fgSse || "");
+    }
+    return makeResponse(404, { error: "unmocked " + method + " " + p });
+  };
+}
+
+function sse(events) {
+  return events.map(e => "data: " + JSON.stringify(e) + "\n\n").join("");
+}
+
+function fgBase(sid) {
+  return [
+    { type: "session", session_id: sid },
+    { type: "classify", intent: "test intent", route: ["scholar", "arbiter"],
+      members: {
+        scholar: { name: "Scholar", role: "Long context" },
+        arbiter: { name: "Arbiter", role: "Final word" },
+      } },
+    { type: "start", member: "scholar", round: 1 },
+    { type: "delta", member: "scholar", text: "Regulate globally." },
+    { type: "done", member: "scholar", round: 1, elapsed: 1.5, tokens: 40 },
+  ];
+}
+
+function makeElement(tag) {
+  const el = {
+    tagName: String(tag || "div").toUpperCase(),
+    children: [],
+    _handlers: {},
+    className: "",
+    id: "",
+    value: "",
+    checked: false,
+    disabled: false,
+    _text: "",
+    _innerHTML: "",
+    href: "",
+    src: "",
+    dataset: {},
+    style: {},
+    classList: {
+      _s: new Set(),
+      add() { for (const x of arguments) this._s.add(x); },
+      remove() { for (const x of arguments) this._s.delete(x); },
+      toggle(x, force) {
+        const on = force !== undefined ? !!force : !this._s.has(x);
+        if (on) this._s.add(x); else this._s.delete(x);
+        return on;
+      },
+      contains(x) { return this._s.has(x); },
+    },
+    setAttribute(k, v) { this["attr:" + k] = v; },
+    getAttribute(k) { return this["attr:" + k]; },
+    appendChild(c) { this.children.push(c); return c; },
+    addEventListener(type, fn) {
+      (this._handlers[type] = this._handlers[type] || []).push(fn);
+    },
+    removeEventListener() {},
+    querySelector() { return makeElement("div"); },
+    querySelectorAll() { return []; },
+    scrollIntoView() {},
+    focus() {},
+    click() { if (typeof this.onclick === "function") return this.onclick(); },
+  };
+  Object.defineProperty(el, "textContent", {
+    get() { return this._text; },
+    set(v) {
+      const s = v == null ? "" : String(v);
+      this._text = s;
+      // A real browser reflects textContent into innerHTML (escaped).
+      this._innerHTML = s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    },
+  });
+  Object.defineProperty(el, "innerHTML", {
+    get() { return this._innerHTML; },
+    set(v) {
+      const s = String(v);
+      this._innerHTML = s;
+      this._text = s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    },
+  });
+  return el;
+}
+
+function makeFetch(state, routeFn) {
+  return async function fetch(path, opts) {
+    opts = opts || {};
+    const method = String(opts.method || "GET").toUpperCase();
+    let body = null;
+    if (opts.body != null) {
+      try { body = JSON.parse(opts.body); } catch (e) { body = opts.body; }
+    }
+    const rec = {
+      path: String(path), method, body,
+      capability: headerGet(opts.headers, "X-Agora-Capability"),
+      bootstrap: headerGet(opts.headers, "X-Agora-Bootstrap"),
+    };
+    state.requests.push(rec);
+    return routeFn(rec.path, method, state.requests);
+  };
+}
+
+function makeSandbox(cfg) {
+  cfg = cfg || {};
+  const timers = [];
+  let timerSeq = 0;
+  const state = { requests: [] };
+  const calls = { markedParse: [], sanitize: [], history: [] };
+  const byId = new Map();
+  const document = {
+    getElementById(id) {
+      if (!byId.has(id)) byId.set(id, makeElement("div"));
+      return byId.get(id);
+    },
+    createElement(tag) { return makeElement(tag); },
+    querySelector() { return makeElement("div"); },
+    querySelectorAll() { return []; },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  document.getElementById("q").value = cfg.question || DEFAULT_Q;
+  document.getElementById("budget").value = "0";
+  document.getElementById("bgRun").checked = !!cfg.background;
+  if (cfg.template) document.getElementById("template").value = cfg.template;
+
+  const location = { origin: "http://127.0.0.1:8765", search: cfg.search || "" };
+  const sandbox = {
+    console: { log() {}, warn() {}, error() {} },
+    URL, URLSearchParams, Headers, TextDecoder, TextEncoder,
+    performance: { now: () => Date.now() },
+    location,
+    history: {
+      replaceState(_s, _t, url) { calls.history.push(url); location.search = url; },
+    },
+    document,
+    setTimeout(fn, ms) { const id = ++timerSeq; timers.push({ id, fn, ms: ms || 0 }); return id; },
+    clearTimeout(id) {
+      const i = timers.findIndex(t => t.id === id);
+      if (i >= 0) timers.splice(i, 1);
+    },
+    setInterval() { return 0; },
+    clearInterval() {},
+    fetch: makeFetch(state, cfg.route || apiRouter({})),
+    marked: {
+      setOptions() {},
+      parse(md) { const s = String(md); calls.markedParse.push(s); return s; },
+    },
+    DOMPurify: {
+      addHook() {},
+      sanitize(s) { const str = String(s); calls.sanitize.push(str); return str; },
+    },
+    hljs: {
+      getLanguage() { return null; },
+      highlightAuto() { return { value: "" }; },
+      highlight() { return { value: "" }; },
+    },
+  };
+  sandbox.window = sandbox;
+  const context = vm.createContext(sandbox);
+  return { context, sandbox, document, state, calls, timers, location };
+}
+
+// ------------------------------------------------------------ drive helpers
+async function drive(ctx, promise) {
+  const timers = ctx.timers;
+  const state = { settled: false, value: undefined, error: null };
+  promise.then(
+    v => { state.settled = true; state.value = v; },
+    e => { state.settled = true; state.error = e; });
+  let rounds = 0;
+  while (!state.settled && rounds < 200) {
+    await new Promise(r => setImmediate(r));
+    rounds += 1;
+    if (!state.settled && timers.length) {
+      const t = timers.shift();
+      try { t.fn(); } catch (e) { state.settled = true; state.error = e; }
+    }
+  }
+  if (!state.settled) throw new Error("journey did not settle (infinite polling?)");
+  if (state.error) throw state.error;
+  return state.value;
+}
+
+async function assertNoLingeringPolling(ctx, fail, maxExtraTicks) {
+  maxExtraTicks = maxExtraTicks || 6;
+  const countPoll = () =>
+    ctx.state.requests.filter(r => r.path.startsWith("/api/council/async/")).length;
+  const before = countPoll();
+  for (let i = 0; i < maxExtraTicks; i++) {
+    await new Promise(r => setImmediate(r));
+    if (ctx.timers.length) {
+      const t = ctx.timers.shift();
+      try { t.fn(); } catch (e) { /* late timer churn is itself the failure */ }
+    }
+    await new Promise(r => setImmediate(r));
+  }
+  const after = countPoll();
+  fail.unless(after === before,
+    "polling continued after a terminal state: " + before + " -> " + after);
+}
+
+function evidenceOf(ctx) {
+  const g = id => ctx.document.getElementById(id);
+  return {
+    phase: g("phase").textContent,
+    phaseLog: (ctx.sandbox._phaseLog || []).slice(),
+    locationSearch: ctx.location.search,
+    historyCalls: ctx.calls.history.slice(),
+    footprint: g("footprint").textContent,
+    goDisabled: g("go").disabled,
+    footerDisplay: g("footer").style.display,
+    sessionLink: g("session-link").href,
+    exportLink: g("export-link").href,
+    pollCount: ctx.state.requests.filter(r => r.path.startsWith("/api/council/async/")).length,
+    posts: ctx.state.requests.filter(r => r.method === "POST").map(r => ({
+      path: r.path, body: r.body, capability: r.capability })),
+    scholarStatus: g("status-scholar").textContent,
+    scholarBody: g("body-scholar").innerHTML,
+    arbiterStatus: g("status-arbiter").textContent,
+    arbiterBody: g("body-arbiter").innerHTML,
+    markedParse: ctx.calls.markedParse.slice(),
+  };
+}
+
+// ----------------------------------------------------------------- scenarios
+const SCENARIOS = [
+  {
+    name: "bg_default_dispatch",
+    cfg: () => ({
+      background: true, question: "Q-default",
+      route: apiRouter({ pollSeq: [{ status: "completed", total_tokens: 340, elapsed: 12.5 }], session: COMPLETED }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const posts = ctx.state.requests.filter(r => r.method === "POST");
+      fail.unless(posts.length === 1,
+        "expected exactly one POST, got " + JSON.stringify(posts.map(r => r.path)));
+      const post = posts[0] || { path: "", body: {} };
+      fail.unless(post.path === "/api/council/async",
+        "background dispatch went to " + post.path);
+      fail.unless(!ctx.state.requests.some(r => r.path === "/api/council" || r.path === "/api/council/from-template"),
+        "foreground endpoints must not be called in background mode");
+      const b = post.body || {};
+      fail.unless(b.question === "Q-default", "question missing: " + JSON.stringify(b));
+      fail.unless(b.force_all === false && b.skip_round2 === false && b.skip_vote === false,
+        "flags wrong: " + JSON.stringify(b));
+      fail.unless(b.max_session_tokens === 0, "max_session_tokens wrong: " + JSON.stringify(b));
+      fail.unless(!("template_id" in b),
+        "template_id must be absent for auto-routed background runs");
+      fail.unless(post.capability === CAP,
+        "agoraFetch capability header not attached to dispatch: " + post.capability);
+      fail.unless(ctx.document.getElementById("phase").textContent === "complete (background)",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls not restored");
+      fail.unless(ctx.location.search === "?session=" + SID,
+        "URL should hold only the session id: " + ctx.location.search);
+      fail.unless(ctx.calls.history.length >= 1 &&
+        ctx.calls.history.every(u => u === "?session=" + SID),
+        "history.replaceState must write ONLY the session id, got: " +
+        JSON.stringify(ctx.calls.history));
+      fail.unless(!ctx.location.search.includes(CAP), "capability leaked into the URL");
+      fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/" + SID,
+        "session link missing");
+      fail.unless(ctx.document.getElementById("footer").style.display === "flex", "footer hidden");
+      fail.unless(String(ctx.document.getElementById("footprint").textContent).includes("background run"),
+        "footprint=" + ctx.document.getElementById("footprint").textContent);
+      fail.unless(String(ctx.document.getElementById("body-scholar").innerHTML)
+        .includes("Regulate through a global body"),
+        "stored response not rendered: " + ctx.document.getElementById("body-scholar").innerHTML);
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+  {
+    name: "bg_template_dispatch",
+    cfg: () => ({
+      background: true, template: "research", question: "Q-template",
+      route: apiRouter({ pollSeq: [{ status: "completed", total_tokens: 340, elapsed: 12.5 }], session: COMPLETED }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const posts = ctx.state.requests.filter(r => r.method === "POST");
+      fail.unless(posts.length === 1,
+        "expected exactly one POST, got " + JSON.stringify(posts.map(r => r.path)));
+      const post = posts[0] || { path: "", body: {} };
+      fail.unless(post.path === "/api/council/async",
+        "template background dispatch went to " + post.path);
+      fail.unless(!ctx.state.requests.some(r => r.path === "/api/council/from-template"),
+        "template background must not hit the foreground template endpoint");
+      const b = post.body || {};
+      fail.unless(b.template_id === "research",
+        "body.template_id must carry the curated council: " + JSON.stringify(b));
+      fail.unless(b.question === "Q-template", "question missing: " + JSON.stringify(b));
+      fail.unless(ctx.document.getElementById("phase").textContent === "complete (background)",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+      fail.unless(ctx.location.search === "?session=" + SID,
+        "URL should hold only the session id: " + ctx.location.search);
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+  {
+    name: "bg_queued_running_completed",
+    cfg: () => ({
+      background: true,
+      route: apiRouter({
+        pollSeq: [
+          { status: "queued" },
+          { status: "running", started_at: Math.floor(Date.now() / 1000) - 2 },
+          { status: "completed", total_tokens: 340, elapsed: 12.5 },
+        ],
+        session: COMPLETED,
+      }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const log = ctx.sandbox._phaseLog || [];
+      fail.unless(log.some(l => l.indexOf("background · queued") === 0),
+        "queued state never shown: " + JSON.stringify(log));
+      fail.unless(log.some(l => l.indexOf("background · running") === 0),
+        "running state never shown: " + JSON.stringify(log));
+      fail.unless(ctx.document.getElementById("phase").textContent === "complete (background)",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+      fail.unless(ctx.state.requests.filter(r => r.path.startsWith("/api/council/async/")).length === 3,
+        "expected 3 poll requests for queued/running/completed");
+      fail.unless(String(ctx.document.getElementById("body-scholar").innerHTML)
+        .includes("Regulate through a global body"),
+        "completed results not rendered");
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+  {
+    name: "bg_partial_honest",
+    cfg: () => ({
+      background: true,
+      route: apiRouter({ pollSeq: [{ status: "partial", total_tokens: 120, elapsed: 3.2 }], session: PARTIAL }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const phase = ctx.document.getElementById("phase").textContent;
+      fail.unless(phase === "partial (background)", "phase=" + phase);
+      fail.unless(phase.indexOf("complete") === -1,
+        "partial run must not read as complete: " + phase);
+      fail.unless(String(ctx.document.getElementById("footprint").textContent).includes("partial"),
+        "footprint hides the partial status: " + ctx.document.getElementById("footprint").textContent);
+      fail.unless(String(ctx.document.getElementById("body-scholar").innerHTML)
+        .includes("Regulate through a global body"),
+        "usable partial answers must still render");
+      fail.unless(ctx.calls.markedParse.some(s => s.includes("Regulate through a global body")),
+        "stored text must go through the sanitizer pipeline (marked.parse)");
+      fail.unless(ctx.calls.sanitize.length >= 1, "DOMPurify.sanitize never called for stored text");
+      fail.unless(ctx.document.getElementById("status-arbiter").textContent === "failed",
+        "failed member must not read done: " + ctx.document.getElementById("status-arbiter").textContent);
+      const arb = String(ctx.document.getElementById("body-arbiter").innerHTML);
+      fail.unless(arb.includes("no visible answer") && arb.includes("provider_unreachable"),
+        "failed member body not honest: " + arb);
+      fail.unless(ctx.document.getElementById("export-link").href === "/api/sessions/" + SID + "/export.md",
+        "partial runs must keep the export link: " + ctx.document.getElementById("export-link").href);
+      fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/" + SID,
+        "partial runs must keep the session link");
+      fail.unless(ctx.document.getElementById("footer").style.display === "flex", "footer hidden");
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls not restored");
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+  {
+    name: "bg_failed_honest",
+    cfg: () => ({
+      background: true,
+      route: apiRouter({ pollSeq: [{ status: "failed", error_code: "provider_unreachable" }], session: FAILED }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("phase").textContent === "failed (background)",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+      fail.unless(String(ctx.document.getElementById("footprint").textContent)
+        .includes("provider_unreachable"),
+        "error_code not surfaced: " + ctx.document.getElementById("footprint").textContent);
+      const ffp = String(ctx.document.getElementById("footprint").textContent);
+      fail.unless(ffp.includes("tokens unknown") && ffp.includes("elapsed unknown"),
+        "null totals must be labeled, not shown as zero: " + ffp);
+      fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/" + SID,
+        "session link must survive a failed run: " + ctx.document.getElementById("session-link").href);
+      fail.unless(ctx.document.getElementById("footer").style.display === "flex",
+        "footer hidden after failure — session link lost");
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls not restored");
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+  {
+    name: "bg_queue_http_error",
+    cfg: () => ({
+      background: true,
+      route: apiRouter({ queueStatus: 500, queueBody: { error: "queue down" } }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("phase").textContent === "background error",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+      fail.unless(String(ctx.document.getElementById("footprint").textContent).includes("queue down"),
+        "queue failure message lost: " + ctx.document.getElementById("footprint").textContent);
+      fail.unless(ctx.document.getElementById("go").disabled === false,
+        "controls not restored after a failed background queue");
+      fail.unless(ctx.location.search === "", "no session exists — URL must stay clean: " + ctx.location.search);
+      fail.unless(ctx.state.requests.filter(r => r.path.startsWith("/api/council/async/")).length === 0,
+        "must not poll a run that never queued");
+    },
+  },
+  {
+    name: "bg_poll_http_failure_bounded",
+    cfg: () => ({
+      background: true,
+      route: apiRouter({ pollStatus: 500, pollBody: { error: "poll boom" } }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("phase").textContent === "background poll failed",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+      const polls = ctx.state.requests.filter(r => r.path.startsWith("/api/council/async/")).length;
+      fail.unless(polls === 3,
+        "poll HTTP failures must be bounded at 3, saw " + polls);
+      fail.unless(String(ctx.document.getElementById("footprint").textContent).includes("poll boom"),
+        "poll failure message lost: " + ctx.document.getElementById("footprint").textContent);
+      fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/" + SID,
+        "session link must survive poll failures");
+      fail.unless(ctx.document.getElementById("go").disabled === false,
+        "controls not restored after poll failure");
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+  {
+    name: "bg_unknown_status_stops",
+    cfg: () => ({
+      background: true,
+      route: apiRouter({ pollSeq: [{ status: "mystery", total_tokens: 1 }] }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(String(ctx.document.getElementById("phase").textContent).includes("mystery"),
+        "unknown status must be surfaced: " + ctx.document.getElementById("phase").textContent);
+      const polls = ctx.state.requests.filter(r => r.path.startsWith("/api/council/async/")).length;
+      fail.unless(polls === 1, "polling must stop on unknown status, saw " + polls + " polls");
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls not restored");
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+  {
+    name: "fg_eof_not_complete",
+    cfg: () => ({
+      background: false,
+      route: apiRouter({ fgSse: sse(fgBase(SID)) }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const phase = ctx.document.getElementById("phase").textContent;
+      fail.unless(phase === "stream ended — no terminal status",
+        "phase=" + phase);
+      fail.unless(phase.indexOf("complete") === -1,
+        "foreground EOF without session_end must not read complete: " + phase);
+      fail.unless(!vm.runInContext("Boolean(window._sessionEndSeen)", ctx.context),
+        "client believed a terminal event arrived when none did");
+      fail.unless(ctx.document.getElementById("go").disabled === false,
+        "controls not restored after foreground EOF");
+      fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/" + SID,
+        "session link must be retained on EOF");
+      fail.unless(String(ctx.document.getElementById("body-scholar").innerHTML)
+        .includes("Regulate globally."),
+        "streamed text lost on EOF");
+    },
+  },
+  {
+    name: "fg_session_end_terminal",
+    cfg: () => ({
+      background: false,
+      route: apiRouter({
+        fgSse: sse(fgBase(SID).concat([{
+          type: "session_end", session_id: SID, status: "partial",
+          error_code: null, total_tokens: 260, elapsed: 7.2,
+          metric_status: "unavailable",
+        }])),
+      }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("phase").textContent === "partial",
+        "session_end must set the terminal phase: " + ctx.document.getElementById("phase").textContent);
+      fail.unless(ctx.location.search === "?session=" + SID,
+        "URL should hold only the session id: " + ctx.location.search);
+      fail.unless(!ctx.location.search.includes(CAP), "capability leaked into the URL");
+      const fp = String(ctx.document.getElementById("footprint").textContent);
+      fail.unless(fp.includes("partial"), "footprint hides terminal status: " + fp);
+      fail.unless(fp.includes("convergence metric unavailable"),
+        "metric_status absence not labeled: " + fp);
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls not restored");
+      fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/" + SID,
+        "session link missing after session_end");
+    },
+  },
+  {
+    name: "fg_metric_unavailable_labeled",
+    cfg: () => ({
+      background: false,
+      route: apiRouter({
+        fgSse: sse(fgBase(SID).concat([
+          { type: "metric_unavailable", metric_status: "unavailable" },
+          { type: "session_end", session_id: SID, status: "completed",
+            error_code: null, total_tokens: 40, elapsed: 1.5,
+            metric_status: "unavailable" },
+        ])),
+      }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("phase").textContent === "complete",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+      const fp = String(ctx.document.getElementById("footprint").textContent);
+      fail.unless(fp.includes("convergence metric unavailable"),
+        "metric_unavailable not labeled: " + fp);
+    },
+  },
+  {
+    name: "member_end_honest",
+    cfg: () => ({
+      background: false,
+      route: apiRouter({
+        fgSse: sse([
+          { type: "session", session_id: SID },
+          { type: "classify", intent: "test intent", route: ["scholar", "arbiter"],
+            members: { scholar: { name: "Scholar", role: "Long context" } } },
+          { type: "start", member: "scholar", round: 1 },
+          { type: "member_end", member: "scholar", status: "failed",
+            text: "", answer_kind: "no_visible_answer",
+            error_code: "provider_unreachable", round: 1, tokens: 0 },
+          { type: "session_end", session_id: SID, status: "partial",
+            error_code: null, total_tokens: 0, elapsed: 1.0,
+            metric_status: "not_requested" },
+        ]),
+      }),
+    }),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("status-scholar").textContent === "failed",
+        "member_end failure must not read done: " +
+        ctx.document.getElementById("status-scholar").textContent);
+      const body = String(ctx.document.getElementById("body-scholar").innerHTML);
+      fail.unless(body.includes("no visible answer") && body.includes("provider_unreachable"),
+        "member_end body not honest: " + body);
+      fail.unless(ctx.document.getElementById("phase").textContent === "partial",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+    },
+  },
+  {
+    name: "reopen_from_url",
+    cfg: () => ({
+      search: "?session=reopen42",
+      route: apiRouter({
+        pollSeq: [{ status: "completed", total_tokens: 99, elapsed: 5 }],
+        session: Object.assign({}, COMPLETED, { id: "reopen42" }),
+      }),
+    }),
+    async run(ctx, fail) {
+      fail.unless(Boolean(ctx.sandbox._reopenPromise),
+        "page never started reopening the session from ?session=");
+      await drive(ctx, ctx.sandbox._reopenPromise);
+      fail.unless(!ctx.state.requests.some(r => r.method === "POST"),
+        "reopen must poll, never re-queue: " +
+        JSON.stringify(ctx.state.requests.filter(r => r.method === "POST").map(r => r.path)));
+      fail.unless(ctx.state.requests.some(r => r.path === "/api/council/async/reopen42"),
+        "reopen must poll /api/council/async/reopen42");
+      fail.unless(ctx.document.getElementById("phase").textContent === "complete (background)",
+        "phase=" + ctx.document.getElementById("phase").textContent);
+      fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/reopen42",
+        "session link missing on reopen");
+      fail.unless(ctx.location.search === "?session=reopen42",
+        "reopen must keep the session id in the URL: " + ctx.location.search);
+      fail.unless(!ctx.location.search.includes(CAP), "capability leaked into the URL");
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls not restored");
+      await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+];
+
+// --------------------------------------------------------------------- main
+async function runScenario(def) {
+  const failures = [];
+  const fail = msg => failures.push(String(msg));
+  fail.unless = (cond, msg) => { if (!cond) failures.push(String(msg)); };
+  const ctx = makeSandbox(def.cfg());
+  try {
+    vm.runInContext(js, ctx.context, { filename: "agora-inline-ui.js" });
+  } catch (e) {
+    return { name: def.name, passed: false,
+      failures: ["script load threw: " + ((e && e.stack) || e)], evidence: {} };
+  }
+  try {
+    vm.runInContext(
+      "window._phaseLog = []; (function(){ const orig = setPhase;"
+      + " setPhase = function(l){ window._phaseLog.push(String(l)); return orig(l); }; })()",
+      ctx.context);
+  } catch (e) {
+    failures.push("setPhase spy failed: " + e);
+  }
+  try {
+    await def.run(ctx, fail);
+  } catch (e) {
+    failures.push("scenario threw: " + ((e && e.stack) || e));
+  }
+  let evidence = {};
+  try { evidence = evidenceOf(ctx); } catch (e) { /* evidence is best-effort */ }
+  return { name: def.name, passed: failures.length === 0, failures, evidence };
+}
+
+(async () => {
+  const defs = SCENARIOS.filter(d => !only || d.name === only);
+  if (!defs.length) {
+    console.error("unknown scenario: " + only);
+    process.exit(2);
+  }
+  const out = [];
+  for (const d of defs) out.push(await runScenario(d));
+  console.log(JSON.stringify({ scenarios: out }));
+  process.exit(out.every(s => s.passed) ? 0 : 1);
+})().catch(e => {
+  console.error("harness crashed:", e);
+  process.exit(1);
+});
