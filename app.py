@@ -723,6 +723,7 @@ function reset() {
   document.getElementById("vote-detail").innerHTML = "";
   document.getElementById("vote-buttons").innerHTML = "";
   setPhase("idle");
+  applyCouncilSkin(null);
   window._sessTokens = 0;
   window._sessCalls = 0;
   const fp = document.getElementById("footprint");
@@ -864,10 +865,25 @@ fetch("/api/templates").then(r => r.json()).then(data => {
   });
   window._templateMap = map;
 }).catch(() => {});
+// Re-skin the cards immediately when a council is chosen, so the switch is
+// visible before anything runs. Base council is restored for "auto-routed".
+function applyCouncilSkin(t) {
+  council.forEach(base => {
+    const ov = t ? (t.members || []).find(m => m.id === base.id) : null;
+    const set = (sel, val) => {
+      const el = document.querySelector("#card-" + base.id + " " + sel);
+      if (el) el.textContent = val;
+    };
+    set(".name", (ov && ov.name) || base.name);
+    set(".emoji", (ov && ov.emoji) || base.emoji);
+    set(".role", (ov && ov.role) || base.role);
+  });
+}
 templateSelect.addEventListener("change", () => {
   const t = window._templateMap[templateSelect.value];
   document.getElementById("template-desc").textContent =
     t ? t.description + " — " + t.members.length + " members" : "";
+  applyCouncilSkin(t || null);
 });
 
 document.getElementById("go").onclick = () => convene({force_all: false, skip_round2: false, skip_vote: false});
@@ -1451,7 +1467,14 @@ async def list_templates():
                 "name": t["name"],
                 "emoji": t["emoji"],
                 "description": t["description"],
-                "members": [m["id"] for m in t["members"]],
+                # Full persona info, not just ids: the picker re-skins the cards
+                # the moment you choose a council, so the choice is visible
+                # before you run anything.
+                "members": [
+                    {"id": m["id"], "name": m.get("name"), "emoji": m.get("emoji"),
+                     "role": m.get("role")}
+                    for m in t["members"]
+                ],
             }
             for t in TEMPLATES
         ]

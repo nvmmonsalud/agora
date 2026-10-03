@@ -39,6 +39,34 @@ def test_template_catalogue_endpoint_lists_the_curated_councils(fake_client):
         assert t["members"], f"{t['id']} has no members"
 
 
+def test_catalogue_ships_persona_details_for_the_picker(fake_client):
+    """The picker re-skins cards on selection, so it needs names/emoji/roles —
+    sending only ids would force a second round-trip or a silent no-op."""
+    from fastapi.testclient import TestClient
+
+    from app import app as api
+
+    with TestClient(api) as client:
+        templates = client.get("/api/templates").json()["templates"]
+
+    for t in templates:
+        for m in t["members"]:
+            assert set(m) >= {"id", "name", "emoji", "role"}, (t["id"], m)
+            assert all(m.values()), (t["id"], m)
+
+
+def test_picker_re_skins_cards_on_selection():
+    import re
+
+    import app
+
+    js = max(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", app.HTML, re.S),
+             key=len)
+    assert "function applyCouncilSkin(" in js
+    assert "applyCouncilSkin(t" in js, "change handler must apply the skin"
+    assert "applyCouncilSkin(null)" in js, "reset must restore the base council"
+
+
 def test_template_picker_is_in_the_served_ui():
     import app
 
