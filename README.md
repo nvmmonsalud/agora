@@ -1,171 +1,195 @@
-# Agora — Ollama Cloud Council 🏛️
+# 🏛️ Agora — a council of independent models
 
-A deliberation platform powered by **6 free Ollama Cloud models**. Each council member has a distinct personality and specialty; they argue, synthesize, and produce a final answer — all without leaving your laptop.
+Agora is a local deliberation platform. You ask a question; a **council of six
+independent models** answers it, a moderator isolates the sharpest point of
+disagreement, the council debates that point in a second round, and an arbiter
+writes the verdict.
 
-## The Council
+Every deliberation is measured: members **rank each other's answers**, and a
+neutral judge scores **how much the council agreed before and after the second
+round**. That measurement is the thing a single model answering alone cannot
+produce.
 
-| Emoji | Name | Model | Role |
+Served with FastAPI + Server-Sent Events, persisted to SQLite, streamed into a
+single-page UI.
+
+---
+
+## The council
+
+| | Member | Model | Role |
 |---|---|---|---|
-| ⚡ | **The Herald** | `gpt-oss:20b-cloud` | Classifies queries, routes to relevant members |
-| 🔍 | **The Scholar** | `nemotron-3-nano:30b-cloud` | Long-context (1M tokens), research synthesis |
-| 👁️ | **The Seer** | `gemma4:31b` | Vision, code, creative & visual thinking |
-| 🧠 | **The Sage** | `gpt-oss:120b-cloud` | Deep logical reasoning, math, careful analysis |
-| 🎭 | **The Moderator** | `nemotron-3-super` | Multi-agent orchestration, follow-ups |
-| 👑 | **The Arbiter** | `nemotron-3-ultra` | Final synthesis (550B / 55B active) |
+| ⚡ | **The Herald** | `gpt-oss:20b-cloud` | Classifies the question and routes it. **Never answers** — so it also judges convergence. |
+| 🔍 | **The Scholar** | `nemotron-3-nano:30b-cloud` | Long-context research and synthesis |
+| 👁️ | **The Seer** | `gemma4:31b` | Vision, code, creative and visual thinking |
+| 🧠 | **The Sage** | `gpt-oss:120b-cloud` | Deep reasoning, math, careful analysis |
+| 🎭 | **The Moderator** | `nemotron-3-super` | Finds the fault line, asks the follow-up |
+| 👑 | **The Arbiter** | `nemotron-3-ultra` | Final synthesis, citing who said what |
 
-## Setup
+Six members, but five voices — the Herald only routes. The Arbiter is always
+routed regardless of classification.
+
+**Curated councils.** Five ready-made councils swap the personas for a domain:
+`code-review`, `essay-grade`, `trip-plan`, `decision-help`, `research`. They reuse
+the same six model tags and override names, emoji, roles and system prompts. Pick
+one from the dropdown; the cards re-skin accordingly.
+
+## Quick start
 
 ```bash
 cd ~/Projects/lab/agora
-# Key already saved to ~/.hermes/.env
 ./.venv/bin/python app.py
 # → http://127.0.0.1:8765
 ```
 
-The Ollama Cloud API key is loaded from `~/.hermes/.env` automatically.
+The API key is read from `~/.hermes/.env` (`OLLAMA_API_KEY`), base URL
+`https://ollama.com/v1`.
+
+**The venv has no pip** — it was created with `uv`. Install anything with
+`uv pip install --python .venv/bin/python <package>`.
+
+## How a deliberation runs
+
+```
+POST /api/council   →   Server-Sent Events
+  │
+  ├─ Herald      classify → {intent, route}. Free tier is small, so irrelevant members are skipped.
+  ├─ Round 1     each routed member answers independently, streamed live
+  ├─ Arbiter R1  synthesises round 1, citing members
+  ├─ Voting      each member RANKS the others best-first — never itself
+  ├─ Moderator   reads all voices → 2-3 sentence synthesis + ONE follow-up question
+  ├─ Round 2     members answer the follow-up, now seeing each other's answers
+  ├─ Arbiter R2  final decisive synthesis over both rounds
+  └─ Judge       scores agreement after round 1 vs round 2 + names the fault line
+```
+
+Roughly 30s for a two-call question, 45–75s for a three-member council, and 3–4
+minutes for a full five-member two-round debate. The Arbiter cold-starts in
+65–130s; the UI shows a live timer so that reads as work rather than as a hang.
+
+### Voting is peer ranking, not a popularity contest
+
+Each member returns an ordered ranking of the *other* members, best first. The
+server drops any self-entry and any member who produced no round-1 text, so the
+guarantee does not depend on the model obeying the prompt. The panel shows:
+
+- **first-choice nominations** (plurality) and rank-aggregate (Borda) points
+- the full **who-endorsed-whom matrix**
+- and when first choices tie, **"No clear consensus — N-way split"** rather than a
+  trophy. A council that split 1-1-1 did not agree, and saying so is more useful
+  than picking a winner.
+
+Self-nominations are excluded because they measure nothing: in the pre-fix data,
+**6 of 7 votes were members voting for themselves.**
+
+### Convergence — the measurement
+
+After round 2, the Herald (the one member that never contributes an answer, so it
+cannot judge its own work) reads both rounds and returns an agreement score plus
+the main fault line. The two rounds are compared and the movement is reported.
+
+> **Honest framing:** the direction of movement is the signal. The absolute 0–100
+> number is a single judge's estimate and is **not calibrated across models** —
+> measured on identical input, `gemma4:31b` returned 20→10 while
+> `nemotron-3-super` returned 20→50. Read the arrow, not the decimal.
 
 ## Endpoints
 
-| Route | Description |
-|---|---|
-| `GET /` | Main council UI (live streaming panels) |
-| `POST /api/council` | SSE stream of the deliberation |
-| `GET /health` | Sanity check |
-| `GET /stats` | Per-member call/token/latency dashboard |
-| `GET /sessions` | List all past sessions (HTML) |
-| `GET /api/sessions/{id}` | Session JSON |
-| `GET /api/sessions/{id}/export.md` | Markdown export with attribution |
-| `GET /api/stats` | JSON stats for scripts |
+| Method | Route | Description |
+|---|---|---|
+| GET | `/` | Council UI (live streaming panels) |
+| POST | `/api/council` | SSE stream of a deliberation |
+| POST | `/api/council/from-template` | SSE stream using a curated council |
+| POST | `/api/council/async` | Queue a background deliberation, returns a session id |
+| GET | `/api/council/async/{id}` | Poll a background deliberation |
+| GET | `/api/templates` | The curated council catalogue |
+| POST | `/api/upload` | Accept an image, return a data URL for the Seer |
+| POST | `/api/sessions/{id}/vote` | Cast a human vote |
+| GET | `/api/sessions/{id}/votes` | Votes + tally |
+| GET | `/api/sessions/{id}` | Session JSON |
+| GET | `/api/sessions/{id}/export.md` | Markdown export with attribution |
+| GET | `/sessions` | Session browser (HTML) |
+| GET | `/stats` | Per-member and per-model dashboards (HTML) |
+| GET | `/api/stats` | Per-member stats (JSON) |
+| GET | `/api/quota` | Per-model call/token totals for today |
+| GET | `/health` | Liveness check |
 
-## Request Shape
+## Request shape
 
 ```json
 {
-  "question": "Your query here",
-  "force_all": false,    // skip routing, call everyone
-  "skip_round2": false   // single-round mode
+  "question": "Should AGI be regulated by a global body?",
+  "force_all": false,          // skip routing, call every member
+  "skip_round2": false,        // single-round mode
+  "skip_vote": false,          // disable peer ranking
+  "max_session_tokens": 0,     // 0 = unlimited; soft cap, checked before each call
+  "image_data_url": null,      // data URL; forces the Seer into the route
+  "template_id": null          // curated council id (from-template endpoint)
 }
 ```
 
-## How It Works
-
-### Phase 1 — Sequential deliberation
-All 6 members respond in turn. ~80 seconds for "What makes a good council?".
-
-### Phase 2 — Smart orchestration
-**Herald** (gpt-oss-20b) classifies the query and routes only relevant members. Skipped members aren't called → saves free-tier quota. Tested routing:
-- `compare MoE vs dense transformers` → `sage, arbiter`
-- `show me a diagram of attention` → `seer, arbiter`
-- `summarize the history of Rome` → `scholar, arbiter`
-
-### Phase 3 — Multi-round debate
-- **Round 1:** Members respond independently
-- **Arbiter R1** synthesizes round 1
-- **Round 2:** Moderator reads all voices, picks the sharpest point of disagreement, asks ONE follow-up question
-- Members answer the follow-up, seeing each other's voices
-- **Arbiter R2** writes the final, decisive synthesis citing all members
-
-### Phase 4 — Production polish
-- SQLite session persistence (`agora.db`)
-- Markdown export with attribution
-- HTML stats dashboard
-- HTML sessions browser
-- Per-member metrics (calls, tokens, reasoning tokens, avg latency)
-- Reasoning-channel surfacing (CoT shown as "💭" inline in UI)
-
-## Data Model
+## Data model
 
 ```sql
-CREATE TABLE sessions (
-    id TEXT PRIMARY KEY,
-    question TEXT NOT NULL,
-    intent TEXT,
-    route TEXT,
-    created_at REAL NOT NULL,
-    elapsed_total REAL,
-    total_tokens INTEGER
-);
-
-CREATE TABLE responses (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    session_id TEXT NOT NULL,
-    member_id TEXT NOT NULL,
-    member_name TEXT NOT NULL,
-    round INTEGER NOT NULL,
-    text TEXT NOT NULL,
-    elapsed REAL,
-    tokens INTEGER,
-    reasoning_tokens INTEGER
-);
+sessions   (id, question, intent, route, created_at, elapsed_total, total_tokens,
+            agreement_before, agreement_after, fault_line)
+responses  (id, session_id, member_id, member_name, round, text, elapsed,
+            tokens, reasoning_tokens, tokens_estimated)
+votes      (id, session_id, voter_id, voted_for_id, reason, created_at, ranking)
+usage      (id, model, day, tokens, created_at)
 ```
 
-## Cost & Limits (Free Tier)
+Foreign keys are **enforced** (`foreign_keys=ON` on every connection), and the
+session row is created the moment a stream opens, so a client that disconnects
+mid-deliberation leaves a valid session rather than orphaned responses.
 
-- **Concurrency:** 1 model at a time → forced sequential, but framed as "deliberation pacing"
-- **Usage resets:** every 5h (session) + every 7d (weekly)
-- **Usage level per model:** gpt-oss:20b is level 1 (light), nemotron-3-ultra is "High Usage"
-- **No card required**, no training on your data
+## What the numbers mean
 
-## Discovered Truths
+- **Tokens are real.** Usage is requested from the provider
+  (`stream_options={"include_usage": true}`) and read from the trailing chunk that
+  carries it. Where the provider reports nothing, counts are estimated at ~4
+  chars/token and flagged.
+- **`tokens_estimated`** marks rows written before that fix; those hold chunk
+  counts, not tokens. `db_stats` **excludes** them from token sums and reports how
+  many there are, instead of averaging two different scales together.
+- **`/api/quota`** is the ledger of every LLM call for the day. A deliberation is
+  8+ calls and the free tier resets every 5h/7d, so this is the number that tells
+  you whether the next question will 429.
 
-- **Tag inconsistency:** `nemotron-3-super` and `nemotron-3-ultra` have **no `-cloud` suffix**. All others do.
-- **Reasoning-heavy models** (nemotron-3-super/ultra) emit CoT via `reasoning` deltas — they need higher `max_tokens` (1200) to leave room for visible content after reasoning.
-- **Cold start on nemotron-3-ultra:** ~60-130s for first call, ~65s for subsequent. Factor into timeout budgets.
-- **Sequential = feature:** the deliberative pacing enhances UX. Each member gets spotlight time.
-- **nemotron-3-nano:30b is FAST** for its size (often <2s).
+## Tests
 
-## Phases
-
-- [x] **Phase 1** — Sequential 6-member deliberation (SSE streaming)
-- [x] **Phase 2** — Herald classifier routes only relevant members
-- [x] **Phase 3** — Two-round debate with follow-up questions
-- [x] **Phase 4** — SQLite persistence + markdown export + stats dashboard
-- [x] **Phase 5** — Image upload (gemma4 vision), token budget enforcement, member voting
-
-## Phase 5 Features
-
-### 🖼️ Image Upload
-- **UI:** Click "🖼️ Add Image" → select file → preview appears in classify panel
-- **API:** `POST /api/upload` accepts `{filename, data_base64, mime}`, returns `{data_url}`
-- **Council endpoint:** Pass `image_data_url` in body. Automatically added to route if missing Seer.
-- **Vision:** Only `gemma4:31b` receives the image (others skip it). Image injected as OpenAI multi-content format.
-
-### 💰 Token Budget
-- **UI:** Set "Token budget" input (0 = unlimited)
-- **API:** Pass `max_session_tokens` in `/api/council` body
-- **Behavior:** Tracks `tokens_used` across all member calls. When limit hit, yields `"type":"skip"` events for remaining members (round 1, R2, voting all respected)
-- **Use case:** Cap session cost when exploring; protect free-tier quota
-
-### 🗳️ Member Voting
-- **Auto-vote:** Each council member (after responding in round 1) gets asked to vote for the BEST response from all members, with a 1-sentence reason
-- **Human vote:** UI shows vote buttons after deliberation. `POST /api/sessions/{id}/vote` with `{voted_for_id, reason}`
-- **Tally:** `GET /api/sessions/{id}/votes` returns all votes + counts
-- **UI:** Live vote panel shows each member's vote + reasoning + tally + winner badge
-- **Skip:** Pass `skip_vote: true` to disable auto-voting
-
-## Files
-
-```
-agora/
-├── .venv/           (38 MB — fastapi, openai, dotenv, sse-starlette, httpx, uvicorn)
-├── app.py           (35 KB — Phase 4 backend)
-├── verify_models.py (3 KB — connectivity probe, 6/6 passed)
-├── notify.py        (1 KB — Telegram ping helper)
-├── agora.db         (SQLite, auto-created on first run)
-└── README.md        (this file)
+```bash
+./.venv/bin/python -m pytest        # 82 tests, ~1.5s
 ```
 
-## Tested Queries
+The suite makes **zero network calls** and **never opens the live database**: it
+pins `AGORA_DB_PATH` to a temp directory before importing the app, and swaps the
+LLM client for a duck-typed fake. It also runs `node --check` over the inline
+client script, because the whole UI lives inside a Python string and a broken
+template literal there breaks the app while every Python test stays green.
 
-1. `Should AGI be regulated by a global body, and if so, how?` — multi-faceted, 2 rounds, ~220s
-2. `Compare MoE vs dense transformers` — reasoning, 1 round, ~85s
-3. `Why is the sky blue?` — simple, 1 round, ~30s
-4. `What makes a good AI agent?` — multi-faceted, 2 rounds, ~222s
+## Development notes
 
-## Next Steps (optional)
+- **Kill the server by PID from the port, not by name.** The process command line
+  is `./.venv/bin/python app.py` — there is no `agora/` in it, so
+  `pkill -f "agora/app.py"` matches nothing and a stale server keeps holding 8765.
+  Use `kill $(lsof -ntP -iTCP:8765 -sTCP:LISTEN)`.
+- **`AGORA_DB_PATH`** overrides the database location (the tests rely on this).
+- `.hermes/plans/2026-09-16_174848-agora-phase7-roadmap.md` is a detailed
+  hardening roadmap, but it is **stale in both directions** — check before redoing
+  its work. `IMPROVEMENTS.md` is the research doc behind the UI/SSE choices; its
+  §1 (SSE keepalives) and §5 (WAL mode) are already implemented.
+- Model tag quirk: `nemotron-3-super` and `nemotron-3-ultra` have **no `-cloud`
+  suffix**. Every other tag does. That is intentional.
+- Reasoning-heavy models can spend an entire token budget on chain-of-thought and
+  return no visible content — give them room in `max_tokens`, and prefer a
+  non-reasoning model where a small, parseable answer is wanted.
 
-- Deploy: Vercel FE + Render BE (matches PanelIQ pattern)
-- Wire image upload for the Seer's vision capability
-- Add WebSocket fallback for clients behind strict proxies
-- Token-budget enforcement per session
-- Member voting (each ranks the others' answers)
+## Known limitations
+
+- **Single user, no auth, binds `127.0.0.1`.** Deploying it needs auth first.
+- **Free tier allows one concurrent request**, so the council is inherently
+  serial. This is the main reason a full deliberation takes minutes.
+- **The convergence scale is uncalibrated** (see above).
+- **Image input only reaches the Seer** (`gemma4:31b`); the other members see text.
+- `/api/council/async` works but has no UI control yet — it is curl-only.
