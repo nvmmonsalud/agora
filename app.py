@@ -503,6 +503,7 @@ HTML = """<!DOCTYPE html>
   .card { background:var(--panel); border:1px solid var(--border); border-radius:12px;
     padding:16px; min-height:160px; opacity:0.4; transition: opacity 0.3s, border-color 0.2s; }
   .card.active { border-color:var(--accent); opacity:1; }
+  .card.done { opacity:1; }   /* finished cards must stay legible, not fade to 0.4 */
   .card.round2 { border-color:var(--r2); }
   .card.skipped { opacity:0.25; }
   .head { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
@@ -568,6 +569,10 @@ HTML = """<!DOCTYPE html>
            border-radius:8px;padding:10px 12px;font-family:inherit;font-size:13px">
     <option value="">🏛️ Council: auto-routed</option>
   </select>
+  <label id="bgLabel" style="font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;cursor:pointer"
+         title="Queue the deliberation and close the tab. Useful when the council takes minutes.">
+    <input type="checkbox" id="bgRun"> ⏱️ Background
+  </label>
   <button id="go">📜 Convene</button>
   <button id="forceAll" class="alt">📣 Force All</button>
   <button id="skipR2" class="alt">⏭️ Skip R2</button>
@@ -709,7 +714,7 @@ function reset() {
     c.meta.textContent = "";
     c.think.style.display = "none";
     c.think.textContent = "";
-    c.card.classList.remove("active","skipped","round2");
+    c.card.classList.remove("active","skipped","round2","done");
     c.buffer = "";
   });
   document.getElementById("classify").classList.remove("show");
@@ -728,14 +733,17 @@ function reset() {
   r1Pill.classList.remove("active"); r2Pill.classList.remove("active");
 }
 
+function setControlsDisabled(state) {
+  ["go", "forceAll", "skipR2", "skipVote", "imgBtn", "bgRun"].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.disabled = state;
+  });
+}
+
 async function convene(opts) {
   const q = document.getElementById("q").value.trim();
   if (!q) return;
-  document.getElementById("go").disabled = true;
-  document.getElementById("forceAll").disabled = true;
-  document.getElementById("skipR2").disabled = true;
-  document.getElementById("skipVote").disabled = true;
-  document.getElementById("imgBtn").disabled = true;
+  setControlsDisabled(true);
   reset();
   setPhase("classifying");
 
@@ -757,6 +765,29 @@ async function convene(opts) {
     body.template_id = templateSelect.value;
   }
 
+  // Background mode: nothing to stream, so the request returns immediately and
+  // we poll. This is the answer to "why would I sit here for four minutes?".
+  if (document.getElementById("bgRun").checked) {
+    setPhase("queuing");
+    try {
+      const start = await (await fetch(endpoint, {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify(body),
+      })).json();
+      if (!start.session_id) throw new Error(start.error || "could not queue the run");
+      window._currentSessionId = start.session_id;
+      document.getElementById("footprint").textContent =
+        "queued as " + start.session_id + " — you can close this tab; it keeps running.";
+      await pollBackground(start.session_id);
+    } catch (err) {
+      setPhase("background error");
+      document.getElementById("footprint").textContent = "❌ " + err.message;
+    }
+    setControlsDisabled(false);
+    return;
+  }
+
   const resp = await fetch(endpoint, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
@@ -776,11 +807,7 @@ async function convene(opts) {
       handleEvent(JSON.parse(line.slice(6)));
     }
   }
-  document.getElementById("go").disabled = false;
-  document.getElementById("forceAll").disabled = false;
-  document.getElementById("skipR2").disabled = false;
-  document.getElementById("skipVote").disabled = false;
-  document.getElementById("imgBtn").disabled = false;
+  setControlsDisabled(false);
   setPhase("complete");
 
   // What the deliberation cost, in the units the free tier actually meters.
@@ -907,6 +934,89 @@ async function castVote(memberId) {
   } catch (err) {
     document.getElementById("vote-status").textContent = "❌ " + err.message;
   }
+}
+
+// --- Background runs: queue, poll, then rebuild the panels from storage ---
+// A background run finishes long after any stream would have; the results come
+// back as one JSON snapshot, so they are replayed through the SAME handlers the
+// live stream uses (dispatched as synthetic events) rather than re-rendered by
+// a second code path that would drift.
+function pollBackground(sid) {
+  return new Promise(resolve => {
+    const tick = async () => {
+      let s;
+      try { s = await (await fetch("/api/council/async/" + sid)).json(); }
+      catch (e) { setTimeout(tick, 4000); return; }
+      if (s.status === "queued" || s.status === "running") {
+        const secs = s.started_at ? Math.max(0, Math.round(Date.now() / 1000 - s.started_at)) : 0;
+        setPhase("background · " + s.status + (secs ? " " + secs + "s" : ""));
+        setTimeout(tick, 4000);
+        return;
+      }
+      if (s.status === "failed") {
+        setPhase("background failed");
+        document.getElementById("footprint").textContent = "❌ " + (s.error || "run failed");
+        return resolve();
+      }
+      await loadFinishedSession(sid);
+      resolve();
+    };
+    tick();
+  });
+}
+
+async function loadFinishedSession(sid) {
+  setPhase("loading results");
+  const session = await (await fetch("/api/sessions/" + sid)).json();
+  if (session.error) { setPhase("session not found"); return; }
+  let votes = null;
+  try { votes = await (await fetch("/api/sessions/" + sid + "/votes")).json(); } catch (e) { /* optional */ }
+  renderSession(session, votes);
+  setPhase("complete (background)");
+}
+
+function renderSession(session, votes) {
+  reset();
+  const names = {};
+  (session.responses || []).forEach(r => { names[r.member_id] = r.member_name; });
+  window._councilNames = Object.assign({}, window._councilNames, names);
+
+  (session.responses || []).forEach(r => {
+    window._sessCalls += 1;
+    window._sessTokens += (r.tokens || 0);
+    const c = cards[r.member_id];
+    if (!c) return;
+    c.status.textContent = "done";
+    c.status.className = "status done";
+    c.card.dataset.finished = "1";
+    c.card.classList.add("done");
+    if (r.round === 2) c.card.classList.add("round2");
+    c.body.className = "body";
+    try { c.body.innerHTML = DOMPurify.sanitize(marked.parse(r.text || "")); }
+    catch (e) { c.body.textContent = r.text || ""; }
+    c.meta.textContent = "R" + r.round + " · " + (r.elapsed || 0).toFixed(1) + "s · " + r.tokens + " tokens";
+  });
+
+  document.getElementById("footer").style.display = "flex";
+  document.getElementById("session-id").textContent = "session: " + session.id;
+  document.getElementById("export-link").href = "/api/sessions/" + session.id + "/export.md";
+  document.getElementById("session-link").href = "/api/sessions/" + session.id;
+  window._currentSessionId = session.id;
+
+  if (votes && votes.n_voters) {
+    document.getElementById("voting-panel").style.display = "block";
+    handleEvent(Object.assign({type: "voting_tally"}, votes));
+  }
+  if (session.agreement_before != null) {
+    handleEvent({type: "consensus",
+                 agreement_before: session.agreement_before,
+                 agreement_after: session.agreement_after,
+                 fault_line: session.fault_line});
+  }
+  document.getElementById("footprint").textContent =
+    "background run · " + window._sessCalls + " calls · " +
+    window._sessTokens.toLocaleString() + " tokens · " +
+    (session.elapsed_total || 0).toFixed(0) + "s";
 }
 
 function handleEvent(evt) {
@@ -1095,6 +1205,7 @@ function handleEvent(evt) {
     c.status.textContent = "done";
     c.status.className = "status done";
     c.card.dataset.finished = "1";
+    c.card.classList.add("done");
     window._sessTokens = (window._sessTokens || 0) + (evt.tokens || 0);
     window._sessCalls = (window._sessCalls || 0) + 1;
     const ttft = TTFT[evt.member] != null ? ` · ${TTFT[evt.member]}ms TTFT` : "";
@@ -2319,13 +2430,45 @@ async def submit_vote(session_id: str, request: Request):
 
 @app.get("/api/sessions/{session_id}/votes")
 async def get_votes(session_id: str):
-    """Tally all votes (member-to-member + human)."""
-    member_votes = db_get_votes(session_id)
-    # Group by voted_for
-    tally = {}
-    for v in member_votes:
-        tally[v["voted_for_id"]] = tally.get(v["voted_for_id"], 0) + 1
-    return {"session_id": session_id, "votes": member_votes, "tally": tally}
+    """Votes plus the same consensus aggregate the live stream emits.
+
+    A finished background run has to be reconstructed from storage, so the
+    aggregation has to live server-side — otherwise the client would have to
+    reimplement Borda and the tie rule, and the two would drift.
+    """
+    rows = db_get_votes(session_id)
+    rankings = {}
+    for v in rows:
+        if v["voter_id"] == "human":
+            continue
+        try:
+            ranked = json.loads(v["ranking"]) if v.get("ranking") else [v["voted_for_id"]]
+        except (ValueError, TypeError):
+            ranked = [v["voted_for_id"]]
+        rankings[v["voter_id"]] = [cid for cid in ranked if isinstance(cid, str)]
+
+    if not rankings:
+        return {"session_id": session_id, "votes": rows, "tally": {},
+                "plurality": {}, "borda": {}, "matrix": {}, "leader": None,
+                "consensus": "none", "n_voters": 0}
+
+    # Candidate set: everyone anyone ranked (already filtered when stored), plus
+    # the voters themselves, so the scale matches what the live path used.
+    valid = sorted({cid for ranked in rankings.values() for cid in ranked} | set(rankings))
+    agg = aggregate_rankings(rankings, valid)
+
+    names = {}
+    conn = get_conn()
+    try:
+        for r in conn.execute(
+                "SELECT DISTINCT member_id, member_name FROM responses WHERE session_id = ?",
+                (session_id,)):
+            names[r["member_id"]] = r["member_name"]
+    finally:
+        conn.close()
+    agg["names"] = names
+    agg["tally"] = agg["plurality"]
+    return {"session_id": session_id, "votes": rows, **agg}
 
 
 if __name__ == "__main__":

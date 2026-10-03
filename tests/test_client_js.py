@@ -119,6 +119,23 @@ def test_convergence_panel_is_honest_about_the_scale():
     assert "not calibrated" in js
 
 
+def test_finished_cards_stay_legible():
+    """`.card` is opacity 0.4 until it goes active; removing `active` on done
+    therefore faded every completed card, so a finished run looked washed out."""
+    import app
+
+    assert ".card.done" in app.HTML
+    js = _inline_script()
+    assert 'classList.add("done")' in js
+
+
+def test_markdown_is_sanitized_when_replaying_a_stored_session():
+    """A background run's text comes back from SQLite and must go through the
+    same sanitizer as the streamed path."""
+    js = _inline_script()
+    assert "DOMPurify.sanitize(marked.parse(r.text" in js
+
+
 def test_client_shows_a_session_footprint():
     """What the deliberation cost, in the units the free tier meters."""
     import app
