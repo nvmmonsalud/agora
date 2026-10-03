@@ -70,6 +70,55 @@ def test_client_escapes_model_output_in_the_vote_panel():
                 )
 
 
+# --------------------------------------------------------------- liveness
+
+def test_client_renders_the_rate_limit_waiting_event():
+    """The backend has always emitted `waiting`; the client silently dropped it,
+    so a 429 retry looked identical to a hang."""
+    js = _inline_script()
+    assert 'evt.type === "waiting"' in js
+    assert "rate-limited" in js
+    assert "retry_in" in js
+
+
+def test_client_shows_a_live_elapsed_timer():
+    """A static 'speaking...' across a 130s arbiter cold start reads as broken."""
+    js = _inline_script()
+    assert "setInterval(" in js
+    assert "working" in js
+    assert "cold start" in js
+
+
+def test_client_records_and_shows_time_to_first_token():
+    js = _inline_script()
+    assert "TTFT" in js
+
+
+def test_client_shows_a_phase_indicator():
+    import app
+
+    assert 'id="phase"' in app.HTML
+    js = _inline_script()
+    assert "function setPhase(" in js
+    for phase in ("classifying", "round 1", "voting", "round 2", "synthesis"):
+        assert phase in js, f"phase label missing: {phase}"
+
+
+def test_timer_state_is_cleared_between_runs():
+    js = _inline_script()
+    assert "delete STARTED_AT" in js or "STARTED_AT = {}" in js
+
+
+def test_convergence_panel_is_honest_about_the_scale():
+    """A single judge's absolute 0-100 score is uncalibrated; only the direction
+    is defensible. The UI must not oversell the number."""
+    js = _inline_script()
+    for label in ("converged", "diverged", "little movement"):
+        assert label in js, f"missing verdict label: {label}"
+    assert "DIRECTION" in js or "direction" in js
+    assert "not calibrated" in js
+
+
 def test_client_has_a_convergence_panel():
     import app
 

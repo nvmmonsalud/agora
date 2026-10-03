@@ -506,7 +506,7 @@ HTML = """<!DOCTYPE html>
 </head>
 <body>
 <h1>🏛️ Agora — Ollama Cloud Council</h1>
-<div class="sub">Phase 4 — Multi-round debate with persistent sessions, markdown export, member stats. Free tier = 1 concurrent. <span id="r1-pill" class="round-pill">Round 1</span> <span id="r2-pill" class="round-pill">Round 2</span></div>
+<div class="sub">Multi-round deliberation by a council of independent models. The free tier allows <strong>one concurrent request</strong>, so members answer in turn — a full round-pair takes 2-4 minutes. <span id="r1-pill" class="round-pill">Round 1</span> <span id="r2-pill" class="round-pill">Round 2</span> <span id="phase" class="round-pill">idle</span></div>
 
 <textarea id="q">Should AGI be regulated by a global body, and if so, how?</textarea>
 <div class="controls">
@@ -516,6 +516,11 @@ HTML = """<!DOCTYPE html>
   <input type="number" id="budget" placeholder="Token budget (0=∞)" min="0" step="500"
     style="background:var(--panel);color:var(--text);border:1px solid var(--border);
            border-radius:8px;padding:10px 12px;width:160px;font-family:inherit;font-size:13px">
+  <select id="template" title="Curated council"
+    style="background:var(--panel);color:var(--text);border:1px solid var(--border);
+           border-radius:8px;padding:10px 12px;font-family:inherit;font-size:13px">
+    <option value="">🏛️ Council: auto-routed</option>
+  </select>
   <button id="go">📜 Convene</button>
   <button id="forceAll" class="alt">📣 Force All</button>
   <button id="skipR2" class="alt">⏭️ Skip R2</button>
@@ -523,6 +528,8 @@ HTML = """<!DOCTYPE html>
   <a href="/sessions" target="_blank"><button class="alt">📚 Sessions</button></a>
   <a href="/stats" target="_blank"><button class="alt">📊 Stats</button></a>
 </div>
+
+<div id="template-desc" style="font-size:12px;color:var(--muted);margin-top:8px"></div>
 
 <div class="classify-panel" id="classify">
   <div class="kv"><span class="k">Intent</span><span class="v" id="kv-intent">—</span></div>
@@ -621,6 +628,30 @@ function esc(s) {
 window._councilNames = {};
 function nameOf(id) { return window._councilNames[id] || id; }
 
+// --- Liveness: a 130s arbiter cold start must not look like a hang ---
+const STARTED_AT = {};   // member id -> performance.now() when its turn began
+const TTFT = {};         // member id -> ms until its first token
+let PHASE = "idle";
+
+function setPhase(label) {
+  PHASE = label;
+  const el = document.getElementById("phase");
+  if (el) el.textContent = label;
+}
+
+setInterval(() => {
+  const now = performance.now();
+  Object.entries(STARTED_AT).forEach(([id, t0]) => {
+    const c = cards[id];
+    if (!c || c.card.dataset.finished === "1") return;
+    const secs = Math.round((now - t0) / 1000);
+    if (secs >= 5) {
+      c.meta.textContent = "working… " + secs + "s" +
+        (secs > 30 ? " (cold start can take ~90s)" : "");
+    }
+  });
+}, 1000);
+
 function reset() {
   Object.values(cards).forEach(c => {
     c.body.className = "body empty";
@@ -638,6 +669,10 @@ function reset() {
   document.getElementById("consensus-panel").style.display = "none";
   document.getElementById("vote-detail").innerHTML = "";
   document.getElementById("vote-buttons").innerHTML = "";
+  setPhase("idle");
+  Object.keys(STARTED_AT).forEach(k => delete STARTED_AT[k]);
+  Object.keys(TTFT).forEach(k => delete TTFT[k]);
+  Object.values(cards).forEach(c => { c.card.dataset.finished = "0"; });
   r1Pill.classList.remove("active"); r2Pill.classList.remove("active");
 }
 
@@ -650,6 +685,7 @@ async function convene(opts) {
   document.getElementById("skipVote").disabled = true;
   document.getElementById("imgBtn").disabled = true;
   reset();
+  setPhase("classifying");
 
   const budget = parseInt(document.getElementById("budget").value || "0", 10) || 0;
   const body = {
@@ -661,7 +697,15 @@ async function convene(opts) {
   };
   if (window._imageDataUrl) body.image_data_url = window._imageDataUrl;
 
-  const resp = await fetch("/api/council", {
+  // A curated council replaces auto-routing, so it goes to its own endpoint.
+  // Budget, skip flags and any image travel unchanged.
+  let endpoint = "/api/council";
+  if (templateSelect.value) {
+    endpoint = "/api/council/from-template";
+    body.template_id = templateSelect.value;
+  }
+
+  const resp = await fetch(endpoint, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
     body: JSON.stringify(body),
@@ -685,6 +729,7 @@ async function convene(opts) {
   document.getElementById("skipR2").disabled = false;
   document.getElementById("skipVote").disabled = false;
   document.getElementById("imgBtn").disabled = false;
+  setPhase("complete");
 }
 
 // Keyboard shortcuts (Phase 8)
@@ -717,6 +762,26 @@ document.addEventListener('keydown', (e) => {
     if (vp) vp.style.display = 'none';
   }
 });
+// --- Curated council templates (P3) ---
+const templateSelect = document.getElementById("template");
+window._templateMap = {};
+fetch("/api/templates").then(r => r.json()).then(data => {
+  const map = {};
+  (data.templates || []).forEach(t => {
+    map[t.id] = t;
+    const opt = document.createElement("option");
+    opt.value = t.id;
+    opt.textContent = t.emoji + " " + t.name;
+    templateSelect.appendChild(opt);
+  });
+  window._templateMap = map;
+}).catch(() => {});
+templateSelect.addEventListener("change", () => {
+  const t = window._templateMap[templateSelect.value];
+  document.getElementById("template-desc").textContent =
+    t ? t.description + " — " + t.members.length + " members" : "";
+});
+
 document.getElementById("go").onclick = () => convene({force_all: false, skip_round2: false, skip_vote: false});
 document.getElementById("forceAll").onclick = () => convene({force_all: true, skip_round2: false, skip_vote: false});
 document.getElementById("skipR2").onclick = () => convene({force_all: false, skip_round2: true, skip_vote: false});
@@ -786,13 +851,19 @@ async function castVote(memberId) {
 function handleEvent(evt) {
   if (evt.type === "classify") {
     document.getElementById("classify").classList.add("show");
-    if (evt.names) {
-      window._councilNames = evt.names;
-      Object.entries(evt.names).forEach(([id, nm]) => {
-        const el = document.querySelector("#card-" + id + " .name");
-        if (el) el.textContent = nm;
+    if (evt.names) window._councilNames = evt.names;
+    if (evt.members) {
+      Object.entries(evt.members).forEach(([id, m]) => {
+        const set = (sel, val) => {
+          const el = document.querySelector("#card-" + id + " " + sel);
+          if (el) el.textContent = val;
+        };
+        set(".name", m.name);
+        set(".emoji", m.emoji);
+        set(".role", m.role);
       });
     }
+    setPhase("round 1");
     document.getElementById("kv-intent").textContent = evt.intent;
     const routeEl = document.getElementById("kv-route");
     routeEl.innerHTML = "";
@@ -816,9 +887,11 @@ function handleEvent(evt) {
   }
   if (evt.type === "round") {
     if (evt.round === 2) r2Pill.classList.add("active");
+    setPhase("round 2 — follow-up");
     return;
   }
   if (evt.type === "voting_start") {
+    setPhase("voting");
     document.getElementById("voting-panel").style.display = "block";
     document.getElementById("vote-tally").textContent = "Members are voting...";
     return;
@@ -886,14 +959,18 @@ function handleEvent(evt) {
     const b = evt.agreement_before, a = evt.agreement_after, d = a - b;
     const colour = d > 0 ? "var(--ok)" : (d < 0 ? "var(--warn)" : "var(--muted)");
     const arrow = d > 0 ? "↑" : (d < 0 ? "↓" : "→");
+    // The absolute 0-100 scale is a single judge's estimate and is NOT
+    // calibrated across judges; the direction of movement is the defensible part.
+    const verdict = d >= 10 ? "converged" : (d <= -10 ? "diverged" : "little movement");
     document.getElementById("consensus-body").innerHTML =
       `<div style="display:flex;gap:28px;align-items:flex-end;flex-wrap:wrap">`
       + `<div><span class="k">Round 1 agreement</span><div style="font-size:28px;font-weight:700">${b}<span style="font-size:13px;color:var(--muted)">/100</span></div></div>`
       + `<div style="font-size:20px;color:${colour};padding-bottom:6px">${arrow} ${d > 0 ? "+" : ""}${d}</div>`
       + `<div><span class="k">Round 2 agreement</span><div style="font-size:28px;font-weight:700;color:${colour}">${a}<span style="font-size:13px;color:var(--muted)">/100</span></div></div>`
       + `</div>`
+      + `<div style="margin-top:6px;color:${colour};font-weight:600">${verdict}</div>`
       + `<div style="margin-top:14px"><span class="k">Main fault line</span><div class="v">${esc(evt.fault_line)}</div></div>`
-      + `<div style="margin-top:10px;color:var(--muted);font-size:11px">Scored by a neutral judge reading both rounds — a measurement a single model answering alone cannot produce.</div>`;
+      + `<div style="margin-top:10px;color:var(--muted);font-size:11px">Scored by a neutral judge (the router model, which never answers) reading both rounds. The DIRECTION of movement is the signal; the absolute 0-100 scale is one judge's estimate and is not calibrated across models.</div>`;
     return;
   }
   if (evt.type === "budget_exceeded") {
@@ -909,6 +986,19 @@ function handleEvent(evt) {
     window._currentSessionId = evt.session_id;
     return;
   }
+  if (evt.type === "waiting") {
+    // The backend has always emitted this; the client silently dropped it, so a
+    // rate-limited retry was indistinguishable from a hang.
+    const cw = cards[evt.member];
+    if (cw) {
+      cw.status.textContent = evt.reason === "rate_limited"
+        ? "rate-limited · retry " + evt.retry_in + "s"
+        : "retrying in " + evt.retry_in + "s";
+      cw.status.className = "status skip";
+    }
+    setPhase(evt.reason === "rate_limited" ? "rate limited — retrying" : "retrying");
+    return;
+  }
   const c = cards[evt.member];
   if (!c) return;
   if (evt.type === "start") {
@@ -919,7 +1009,17 @@ function handleEvent(evt) {
     c.buffer = "";
     c.card.classList.add("active");
     if (evt.round === 2) c.card.classList.add("round2");
+    STARTED_AT[evt.member] = performance.now();
+    c.card.dataset.finished = "0";
+    delete TTFT[evt.member];
+    c.meta.textContent = "waiting for first token…";
+    setPhase(evt.member === "arbiter"
+      ? "synthesis" + (evt.round === 2 ? " · final verdict" : " · round 1")
+      : (evt.round === 2 ? "round 2" : "round 1"));
   } else if (evt.type === "delta") {
+    if (STARTED_AT[evt.member] != null && TTFT[evt.member] == null) {
+      TTFT[evt.member] = Math.round(performance.now() - STARTED_AT[evt.member]);
+    }
     // Accumulate raw markdown and re-render (Phase 6: streaming markdown)
     c.buffer = (c.buffer || "") + evt.text;
     try {
@@ -933,7 +1033,9 @@ function handleEvent(evt) {
   } else if (evt.type === "done") {
     c.status.textContent = "done";
     c.status.className = "status done";
-    c.meta.textContent = `R${evt.round} · ${evt.elapsed.toFixed(1)}s · ${evt.tokens} tokens`;
+    c.card.dataset.finished = "1";
+    const ttft = TTFT[evt.member] != null ? ` · ${TTFT[evt.member]}ms TTFT` : "";
+    c.meta.textContent = `R${evt.round} · ${evt.elapsed.toFixed(1)}s · ${evt.tokens} tokens${ttft}`;
     c.card.classList.remove("active");
   } else if (evt.type === "error") {
     c.body.textContent = "❌ " + evt.error;
@@ -1372,6 +1474,15 @@ async def classify(question: str) -> dict:
         return {"intent": f"(classifier fallback: {e})", "route": ["sage", "arbiter"]}
 
 
+# The judge runs on the Herald (gpt-oss:20b-cloud) because it is the only
+# council model that never contributes an answer of its own — a judge that also
+# played would be scoring its own work.
+JUDGE_MODEL = "gpt-oss:20b-cloud"
+# MEASURED, not guessed: at max_tokens=300 this model spends the entire budget on
+# chain-of-thought and returns content='' with finish_reason='length', so the
+# judge silently produced nothing. 3000 leaves room for reasoning + the answer.
+JUDGE_MAX_TOKENS = 3000
+
 CONVERGENCE_JUDGE_PROMPT = """You are an impartial judge measuring how much a council AGREED.
 
 The council answered:
@@ -1390,7 +1501,34 @@ Score how much the members substantively agree, 0-100:
 Reply in STRICT JSON only, no prose, no markdown fences:
 {{"agreement_before": <0-100 for ROUND 1>, "agreement_after": <0-100 for ROUND 2>, "fault_line": "<the single main point of disagreement, max 20 words>"}}
 
+Be decisive and terse. Do not deliberate at length; output the JSON immediately.
 JSON:"""
+
+
+def extract_json_object(text: str) -> Optional[dict]:
+    """Pull the first balanced {...} object out of model output.
+
+    Model JSON arrives wrapped in prose or fences often enough that requiring the
+    whole string to be valid JSON is a needless failure mode.
+    """
+    start = text.find("{")
+    while start != -1:
+        depth = 0
+        for i in range(start, len(text)):
+            if text[i] == "{":
+                depth += 1
+            elif text[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    try:
+                        obj = json.loads(text[start:i + 1])
+                        if isinstance(obj, dict):
+                            return obj
+                    except json.JSONDecodeError:
+                        pass
+                    break
+        start = text.find("{", start + 1)
+    return None
 
 
 async def judge_convergence(question: str, round1: dict, round2: dict) -> Optional[dict]:
@@ -1414,21 +1552,25 @@ async def judge_convergence(question: str, round1: dict, round2: dict) -> Option
               .replace("{round2}", _block(round2)))
     try:
         resp = await client.chat.completions.create(
-            model="gpt-oss:20b-cloud",
+            model=JUDGE_MODEL,
             messages=[
                 {"role": "system", "content": "You output strict JSON only. No prose."},
                 {"role": "user", "content": prompt},
             ],
-            max_tokens=300,
+            max_tokens=JUDGE_MAX_TOKENS,
             temperature=0.0,
         )
-        text = (resp.choices[0].message.content or "").strip()
-        if text.startswith("```"):
-            text = text.split("```", 2)[1]
-            if text.startswith("json"):
-                text = text[4:]
-            text = text.strip()
-        data = json.loads(text)
+        msg = resp.choices[0].message
+        text = (msg.content or "").strip()
+        if not text:
+            # Reasoning models can spend the whole budget on CoT and return no
+            # visible content; the JSON frequently still appears in the reasoning.
+            text = (getattr(msg, "reasoning", "") or "").strip()
+        data = extract_json_object(text)
+        if data is None:
+            print(f"[judge-error] no JSON object in {len(text)} chars of output",
+                  file=sys.stderr)
+            return None
         before, after = data.get("agreement_before"), data.get("agreement_after")
         if not isinstance(before, (int, float)) or not isinstance(after, (int, float)):
             return None
@@ -1660,8 +1802,17 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     else:
         classification = await classify(question)
     event_id += 1
-    _names = {m["id"]: _display_name(m["id"], overrides) for m in COUNCIL}
-    yield f"id: {event_id}\ndata: {json.dumps({'type':'classify', 'names': _names, **classification})}\n\n"
+    # Full display info, not just names: switching council is the point of a
+    # template, so the cards must visibly change persona, not just label.
+    _members = {}
+    for m in COUNCIL:
+        ov = overrides.get(m["id"]) or {}
+        _members[m["id"]] = {
+            "name": ov.get("name") or m["name"],
+            "emoji": ov.get("emoji") or m["emoji"],
+            "role": ov.get("role") or m["role"],
+        }
+    yield f"id: {event_id}\ndata: {json.dumps({'type':'classify', 'names': {k: v['name'] for k, v in _members.items()}, 'members': _members, **classification})}\n\n"
     route = classification["route"]
 
     # If image is provided, ensure Seer is in route

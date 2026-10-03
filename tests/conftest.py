@@ -113,7 +113,8 @@ class _Completions:
     def __init__(self, route=("sage", "moderator", "arbiter"),
                  stream_tokens=5, fail_times=0, vote_for=None,
                  stream_text="ok done", reasoning_text=None, fail_models=None,
-                 vote_ranking=None, consensus_json=None):
+                 vote_ranking=None, consensus_json=None,
+                 judge_reasoning_only=False):
         self.route = list(route)
         self.stream_tokens = stream_tokens
         self.fail_times = fail_times
@@ -123,6 +124,9 @@ class _Completions:
         self.vote_ranking = vote_ranking
         # Strict-JSON body returned by the convergence judge (the Herald).
         self.consensus_json = consensus_json
+        # Return it in `reasoning` with EMPTY content, reproducing what
+        # gpt-oss:20b-cloud actually does when its token budget is too small.
+        self.judge_reasoning_only = judge_reasoning_only
         self.stream_text = stream_text
         self.reasoning_text = reasoning_text
         # {model_tag: Exception} -> that model always fails (lets a test break
@@ -151,10 +155,13 @@ class _Completions:
         # path all land here. Detect them from a token unique to each PROMPT.
         blob = json.dumps(kwargs.get("messages"))
         if "agreement_before" in blob:
-            return _Resp(self.consensus_json or json.dumps({
+            payload = self.consensus_json or json.dumps({
                 "agreement_before": 40, "agreement_after": 75,
                 "fault_line": "test fault line",
-            }))
+            })
+            if self.judge_reasoning_only:
+                return _Resp("", reasoning=payload)
+            return _Resp(payload)
         if "ranking" in blob.lower():
             ranking = self.vote_ranking if self.vote_ranking is not None else list(self.route)
             return _Resp(json.dumps({"ranking": ranking, "reason": "test reason"}))

@@ -169,6 +169,47 @@ async def test_malformed_judge_output_degrades_gracefully(fake_client, parse_sse
     assert app.db_get_session(sid)["responses"]
 
 
+def test_extract_json_object_handles_prose_and_fences():
+    import app
+
+    assert app.extract_json_object('blah {"a": 1} trailing')["a"] == 1
+    assert app.extract_json_object('```json\n{"b": 2}\n```')["b"] == 2
+    assert app.extract_json_object('{"nested": {"x": 1}}')["nested"]["x"] == 1
+    assert app.extract_json_object("no json at all") is None
+    assert app.extract_json_object("") is None
+
+
+def test_judge_budget_survives_a_reasoning_model():
+    """MEASURED against the live API, not guessed.
+
+    At max_tokens=300 gpt-oss:20b-cloud spends everything on chain-of-thought and
+    returns content='' with finish_reason='length', so judge_convergence() silently
+    produced nothing and the convergence panel never appeared. 3000 works.
+    """
+    import app
+
+    assert app.JUDGE_MAX_TOKENS >= 2000, "too small: the reasoning starves the answer"
+    # The judge must be the one council model that never answers, or it would be
+    # scoring its own contribution.
+    assert app.JUDGE_MODEL == "gpt-oss:20b-cloud"
+
+
+async def test_judge_recovers_an_answer_from_reasoning_only_output(
+        fake_client, parse_sse):
+    """Regression for the exact live failure: empty content, JSON in reasoning."""
+    import app
+
+    fake_client.chat.completions.judge_reasoning_only = True
+    fake_client.chat.completions.consensus_json = json.dumps({
+        "agreement_before": 31, "agreement_after": 66, "fault_line": "ff",
+    })
+    chunks, sid = await _run("c-reason-only")
+
+    events = [e for e in parse_sse(chunks) if e["type"] == "consensus"]
+    assert events, "an empty content field must not lose the measurement"
+    assert events[0]["agreement_after"] == 66
+
+
 async def test_skipped_voting_means_no_vote_panel(fake_client, parse_sse):
     chunks, sid = await _run("c-novote", skip_vote=True)
     types = [e["type"] for e in parse_sse(chunks)]
