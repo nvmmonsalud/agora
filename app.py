@@ -13,20 +13,21 @@ import os
 import sys
 import time
 import json
+import html
 import asyncio
 import sqlite3
-import urllib.request
+import traceback
 import uuid
 from pathlib import Path
 from typing import AsyncGenerator, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, Request
-from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse, FileResponse
+from fastapi.responses import HTMLResponse, StreamingResponse, JSONResponse
 from openai import AsyncOpenAI
 
 # Phase 6: council templates marketplace
-from templates import TEMPLATES, TEMPLATES_BY_ID, resolve_members
+from templates import TEMPLATES, resolve_members
 
 # Phase 6: async background deliberation + Telegram DM
 from notify import send as _telegram_send
@@ -40,6 +41,25 @@ if not API_KEY:
     sys.exit(1)
 
 client = AsyncOpenAI(api_key=API_KEY, base_url=BASE_URL)
+
+# --- Token accounting + retry tunables (probe-verified 2026-10-03) ---
+# Ollama Cloud DOES honour stream_options={"include_usage": true}: it closes the
+# stream with a chunk whose `choices` is empty and whose `usage` carries the real
+# counts, e.g.  ...,"choices":[],"usage":{"prompt_tokens":69,...,"total_tokens":89}
+# That chunk used to hit `if not chunk.choices: continue` and be discarded, so
+# "tokens" was really a count of streaming chunks.
+INCLUDE_USAGE = True
+# Kept at module scope so tests can shrink the backoff instead of sleeping.
+RETRY_BASE_DELAY = 2.0
+RETRY_ATTEMPTS = 4
+RETRYABLE_STATUS = {429, 500, 502, 503, 504}
+# Reasoning-heavy tags burn the visible-content budget on chain-of-thought.
+REASONING_MODELS = {"nemotron-3-super", "nemotron-3-ultra", "nemotron-3-nano:30b-cloud"}
+
+
+def estimate_tokens(text: str) -> int:
+    """Fallback when the provider reports no usage. ~4 chars per token, never 0."""
+    return max(1, len(text) // 4)
 
 # --- Council ---
 COUNCIL = [
@@ -124,6 +144,16 @@ def db_init():
             FOREIGN KEY (session_id) REFERENCES sessions(id)
         )
     """)
+    # Additive migration: rows written before token accounting was fixed hold
+    # CHUNK counts, not token counts. Mark them so they can be excluded/flagged
+    # rather than silently averaged in with real numbers. ALTER TABLE has no
+    # IF NOT EXISTS, so probe first.
+    cols = {r["name"] for r in conn.execute("PRAGMA table_info(responses)")}
+    if "tokens_estimated" not in cols:
+        conn.execute("ALTER TABLE responses ADD COLUMN tokens_estimated INTEGER DEFAULT 1")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_responses_session ON responses(session_id)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_responses_round ON responses(session_id, round)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_votes_session ON votes(session_id)")
     conn.commit()
     conn.close()
 
@@ -173,12 +203,15 @@ def db_save_session(session_id: str, question: str, intent: str, route: list,
 
 def db_save_response(session_id: str, member_id: str, member_name: str,
                      round_num: int, text: str, elapsed: float,
-                     tokens: int, reasoning_tokens: int):
+                     tokens: int, reasoning_tokens: int,
+                     tokens_estimated: int = 1):
+    """tokens_estimated defaults to 1 (pessimistic) so a future call site that
+    forgets to pass the flag is flagged as unreliable rather than trusted."""
     conn = get_conn()
     try:
         conn.execute(
-            "INSERT INTO responses (session_id, member_id, member_name, round, text, elapsed, tokens, reasoning_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (session_id, member_id, member_name, round_num, text, elapsed, tokens, reasoning_tokens)
+            "INSERT INTO responses (session_id, member_id, member_name, round, text, elapsed, tokens, reasoning_tokens, tokens_estimated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (session_id, member_id, member_name, round_num, text, elapsed, tokens, reasoning_tokens, tokens_estimated)
         )
         conn.commit()
     finally:
@@ -249,13 +282,20 @@ def db_stats() -> dict:
         total_sessions = conn.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
         total_responses = conn.execute("SELECT COUNT(*) FROM responses").fetchone()[0]
         by_member = conn.execute(
-            "SELECT member_id, member_name, COUNT(*) as calls, SUM(tokens) as tokens, SUM(reasoning_tokens) as reasoning_tokens, AVG(elapsed) as avg_elapsed FROM responses GROUP BY member_id ORDER BY calls DESC"
+            "SELECT member_id, member_name, COUNT(*) as calls, "
+            "SUM(CASE WHEN COALESCE(tokens_estimated,1)=0 THEN tokens END) as tokens, "
+            "SUM(reasoning_tokens) as reasoning_tokens, AVG(elapsed) as avg_elapsed "
+            "FROM responses GROUP BY member_id ORDER BY calls DESC"
         ).fetchall()
+        estimated_responses = conn.execute(
+            "SELECT COUNT(*) FROM responses WHERE COALESCE(tokens_estimated,1)=1"
+        ).fetchone()[0]
     finally:
         conn.close()
     return {
         "total_sessions": total_sessions,
         "total_responses": total_responses,
+        "estimated_responses": estimated_responses,
         "by_member": [
             {"id": r[0], "name": r[1], "calls": r[2], "tokens": r[3] or 0, "reasoning_tokens": r[4] or 0, "avg_elapsed": round(r[5] or 0, 2)}
             for r in by_member
@@ -264,16 +304,6 @@ def db_stats() -> dict:
 
 # --- Phase 6: async background deliberation state ---
 ASYNC_TASKS: dict = {}  # session_id -> {status, started_at, finished_at, question, total_tokens, error}
-import asyncio as _asyncio
-import traceback as _traceback
-
-
-async def _drain_generator(gen):
-    """Consume an async generator, draining all SSE strings (Phase 6: async)."""
-    if gen is None:
-        return
-    async for _chunk in gen:
-        pass
 
 
 async def _run_async_council(session_id: str, question: str, **kwargs):
@@ -336,16 +366,16 @@ async def _run_async_council(session_id: str, question: str, **kwargs):
             f"Detail: /api/sessions/{session_id}"
         )
         try:
-            await _asyncio.to_thread(_telegram_send, msg)
+            await asyncio.to_thread(_telegram_send, msg)
         except Exception as e:
             print(f"[telegram-error] {e}", file=sys.stderr)
     except Exception as e:
         task["status"] = "failed"
         task["finished_at"] = time.time()
         task["error"] = str(e)
-        task["traceback"] = _traceback.format_exc()
+        task["traceback"] = traceback.format_exc()
         try:
-            await _asyncio.to_thread(_telegram_send, f"⚠️ Agora session `{session_id}` failed: {e}")
+            await asyncio.to_thread(_telegram_send, f"⚠️ Agora session `{session_id}` failed: {e}")
         except Exception:
             pass
 
@@ -866,6 +896,7 @@ STATS_HTML = """<!DOCTYPE html>
   <div class="box"><div class="n">{total_sessions}</div><div class="l">Total Sessions</div></div>
   <div class="box"><div class="n">{total_responses}</div><div class="l">Member Responses</div></div>
   <div class="box"><div class="n">{unique_members}</div><div class="l">Active Members</div></div>
+  <div class="box"><div class="n">{estimated_responses}</div><div class="l">Pre-fix Token Rows</div></div>
 </div>
 <h3>By Member</h3>
 <table>
@@ -889,7 +920,7 @@ async def health():
 async def stats_page():
     stats = db_stats()
     member_rows = "\n".join(
-        f"<tr><td>{m['name']}</td><td class='num'>{m['calls']}</td>"
+        f"<tr><td>{html.escape(m['name'])}</td><td class='num'>{m['calls']}</td>"
         f"<td class='num'>{m['tokens']:,}</td>"
         f"<td class='num'>{m['reasoning_tokens']:,}</td>"
         f"<td class='num'>{m['avg_elapsed']}s</td></tr>"
@@ -900,6 +931,7 @@ async def stats_page():
             .replace("{total_sessions}", str(stats["total_sessions"]))
             .replace("{total_responses}", str(stats["total_responses"]))
             .replace("{unique_members}", str(len(stats["by_member"])))
+            .replace("{estimated_responses}", str(stats["estimated_responses"]))
             .replace("{member_rows}", member_rows_html))
 
 
@@ -910,10 +942,12 @@ async def sessions_page():
     rows = []
     for s in sessions:
         ts = datetime.datetime.fromtimestamp(s["created_at"]).strftime("%Y-%m-%d %H:%M")
+        # question is user input and intent is LLM output: both are untrusted
+        # HTML. Harmless on localhost, stored XSS the moment this is deployed.
         rows.append(
-            f"<tr><td><a href='/api/sessions/{s['id']}'>{s['id'][:8]}</a></td>"
-            f"<td class='q'>{s['question']}</td>"
-            f"<td>{s['intent'] or '—'}</td>"
+            f"<tr><td><a href='/api/sessions/{html.escape(s['id'])}'>{html.escape(s['id'][:8])}</a></td>"
+            f"<td class='q'>{html.escape(s['question'])}</td>"
+            f"<td>{html.escape(s['intent'] or '—')}</td>"
             f"<td class='num'>{s['total_tokens'] or 0:,}</td>"
             f"<td class='num'>{(s['elapsed_total'] or 0):.1f}s</td>"
             f"<td class='num'>{ts}</td></tr>"
@@ -1016,14 +1050,20 @@ async def council_from_template(request: Request):
     image_data_url = body.get("image_data_url") or None
     max_session_tokens = int(body.get("max_session_tokens", 0) or 0)
 
+    # Error payloads used to be returned with a 200 status, so a client could
+    # not tell a failed request from a successful one without parsing the body.
     if not template_id:
-        return {"error": "template is required"}
+        return JSONResponse({"error": "template is required"}, status_code=400)
     if not question:
-        return {"error": "question is required"}
+        return JSONResponse({"error": "question is required"}, status_code=400)
 
     overrides_list = resolve_members(template_id)
     if overrides_list is None:
-        return {"error": f"unknown template '{template_id}'", "available": [t["id"] for t in TEMPLATES]}
+        return JSONResponse(
+            {"error": f"unknown template '{template_id}'",
+             "available": [t["id"] for t in TEMPLATES]},
+            status_code=400,
+        )
 
     # Convert list -> dict keyed by member_id for stream_council
     member_overrides = {ov["id"]: ov for ov in overrides_list if "id" in ov}
@@ -1060,7 +1100,7 @@ async def council_async(request: Request):
     template_id = (body.get("template") or body.get("template_id") or "").strip()
 
     if not question:
-        return {"error": "question is required"}
+        return JSONResponse({"error": "question is required"}, status_code=400)
 
     # Pre-generate a session_id so the caller can poll status immediately
     session_id = str(uuid.uuid4())[:12]
@@ -1070,7 +1110,8 @@ async def council_async(request: Request):
     if template_id:
         overrides_list = resolve_members(template_id)
         if overrides_list is None:
-            return {"error": f"unknown template '{template_id}'"}
+            return JSONResponse(
+                {"error": f"unknown template '{template_id}'"}, status_code=400)
         member_overrides = {ov["id"]: ov for ov in overrides_list if "id" in ov}
 
     ASYNC_TASKS[session_id] = {
@@ -1082,9 +1123,11 @@ async def council_async(request: Request):
         "error": None,
     }
 
-    # Fire-and-forget background task. Use the default loop's create_task.
-    loop = _asyncio.get_event_loop()
-    loop.create_task(_run_async_council(
+    # Fire-and-forget background task. Allocate the task on the RUNNING loop
+    # (get_event_loop() is deprecated inside a coroutine) and keep a strong
+    # reference — asyncio holds only weak refs, so a dropped handle can be
+    # collected mid-run.
+    ASYNC_TASKS[session_id]["task"] = asyncio.create_task(_run_async_council(
         session_id, question,
         force_all=force_all, skip_round2=skip_round2, skip_vote=skip_vote,
         image_data_url=image_data_url, max_session_tokens=max_session_tokens,
@@ -1220,10 +1263,7 @@ async def call_member(
     multi-content array with the image + text (Ollama vision format).
     """
     if max_tokens is None:
-        if member["model"] in ("nemotron-3-super", "nemotron-3-ultra", "nemotron-3-nano:30b-cloud"):
-            max_tokens = 1200
-        else:
-            max_tokens = 500
+        max_tokens = 1200 if member["model"] in REASONING_MODELS else 500
 
     # Inject image into the last user message if provided + model supports vision
     if image_data_url and member["model"] == "gemma4:31b":
@@ -1243,37 +1283,76 @@ async def call_member(
     yield {"type": "start", "member": member["id"]}
     t0 = time.time()
     text_chunks = []
-    token_count = 0
-    reasoning_count = 0
+    reasoning_chunks = []
+    usage_tokens = None
+
+    create_kwargs = dict(
+        model=member["model"],
+        messages=messages,
+        max_tokens=max_tokens,
+        temperature=0.7,
+        stream=True,
+    )
+    if INCLUDE_USAGE:
+        create_kwargs["stream_options"] = {"include_usage": True}
+
+    # --- retry with backoff (free tier allows ONE concurrent request, so a 429
+    # is the expected failure, not an exceptional one) ---
+    stream = None
+    delay = RETRY_BASE_DELAY
+    for attempt in range(1, RETRY_ATTEMPTS + 1):
+        try:
+            stream = await client.chat.completions.create(**create_kwargs)
+            break
+        except Exception as e:  # provider errors are polymorphic; duck-type the code
+            code = getattr(e, "status_code", None)
+            if code not in RETRYABLE_STATUS or attempt == RETRY_ATTEMPTS:
+                yield {
+                    "type": "error", "member": member["id"],
+                    "error": f"{type(e).__name__}: {e}",
+                }
+                return
+            yield {
+                "type": "waiting", "member": member["id"], "attempt": attempt,
+                "retry_in": delay,
+                "reason": "rate_limited" if code == 429 else "transient",
+            }
+            await asyncio.sleep(delay)
+            delay *= 2
+
     try:
-        stream = await client.chat.completions.create(
-            model=member["model"],
-            messages=messages,
-            max_tokens=max_tokens,
-            temperature=0.7,
-            stream=True,
-        )
         async for chunk in stream:
+            # Usage rides a trailing chunk with an EMPTY choices list, so it must
+            # be read before the choices guard below skips it.
+            if getattr(chunk, "usage", None):
+                usage_tokens = chunk.usage.total_tokens
             if not chunk.choices:
                 continue
             delta = chunk.choices[0].delta
             if getattr(delta, "content", None):
-                text = delta.content
-                text_chunks.append(text)
-                token_count += 1
-                yield {"type": "delta", "member": member["id"], "text": text}
+                text_chunks.append(delta.content)
+                yield {"type": "delta", "member": member["id"], "text": delta.content}
             if getattr(delta, "reasoning", None):
-                reasoning_count += 1
-                yield {"type": "thinking", "member": member["id"], "text": "💭 " + delta.reasoning}
+                reasoning_chunks.append(delta.reasoning)
+                yield {"type": "thinking", "member": member["id"],
+                       "text": "💭 " + delta.reasoning}
     except Exception as e:
         yield {"type": "error", "member": member["id"], "error": str(e)}
 
     elapsed = time.time() - t0
     full_text = "".join(text_chunks)
+    reasoning_text = "".join(reasoning_chunks)
+    if not full_text.strip() and reasoning_text.strip():
+        # Reasoning-only models can spend the entire budget on CoT and return no
+        # visible content — the live DB has a row with tokens=0/reasoning=1126.
+        # Surface the reasoning rather than persisting an empty answer.
+        full_text = reasoning_text
+    tokens = usage_tokens if usage_tokens is not None else estimate_tokens(full_text)
     yield {
         "type": "done", "member": member["id"],
-        "elapsed": elapsed, "tokens": token_count,
-        "reasoning_tokens": reasoning_count,
+        "elapsed": elapsed, "tokens": tokens,
+        "tokens_estimated": usage_tokens is None,
+        "reasoning_tokens": len(reasoning_chunks),
         "_full_text": full_text,
         "_member_name": member["name"],
     }
@@ -1291,6 +1370,18 @@ Read all responses. Vote for the SINGLE best response (it can be your own, or an
 
 Valid member IDs: {valid_ids}
 JSON:"""
+
+
+def _display_name(member_id: str, overrides: dict) -> str:
+    """Template-aware display name for a member id.
+
+    A template re-skins the council (sage -> "The Pragmatist", moderator ->
+    "The Chair"). Every voice block handed to the Moderator, the Arbiter and the
+    voters must use the name the user actually sees — three of these blocks used
+    COUNCIL_BY_ID[mid]['name'] and quietly leaked the base persona names.
+    """
+    ov = overrides.get(member_id) or {}
+    return ov.get("name") or COUNCIL_BY_ID[member_id]["name"]
 
 
 async def stream_council(question: str, force_all: bool, skip_round2: bool,
@@ -1375,8 +1466,6 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
         # Pass image only to vision-capable models (gemma4)
         member_image = image_data_url if member["model"] == "gemma4:31b" else None
         full_text = ""
-        for event in []:  # placeholder
-            pass
         async for event in call_member(member, messages, image_data_url=member_image):
             event["round"] = 1
             if event["type"] == "delta":
@@ -1385,7 +1474,8 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 tokens_used += event["tokens"]
                 total_tokens += event["tokens"]
                 db_save_response(session_id, member["id"], member["name"], 1,
-                                 full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+                                 full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
+                                 int(event.get("tokens_estimated", True)))
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
         round1_voices[member["id"]] = full_text.strip()
@@ -1394,6 +1484,7 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     yield f"id: {event_id}\n: heartbeat\n\n"  # Keepalive after round-1 members
 
     # Arbiter R1
+    arbiter_r1_text = ""
     if "arbiter" in route:
         if budget_check():
             over_budget = True
@@ -1409,7 +1500,7 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 {"role": "user", "content":
                     f"Topic: {question}\n\n"
                     f"Round 1 voices:\n" +
-                    "\n".join(f"- {COUNCIL_BY_ID[mid]['name']}: {voice}" for mid, voice in round1_voices.items()) +
+                    "\n".join(f"- {_display_name(mid, overrides)}: {voice}" for mid, voice in round1_voices.items()) +
                     "\n\nCite which members said what, then write the strongest synthesis."}
             ]
             full_text = ""
@@ -1420,23 +1511,29 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 if event["type"] == "done":
                     tokens_used += event["tokens"]
                     total_tokens += event["tokens"]
-                    db_save_response(session_id, "arbiter", "The Arbiter", 1,
-                                     full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+                    db_save_response(session_id, "arbiter", arbiter["name"], 1,
+                                     full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
+                                     int(event.get("tokens_estimated", True)))
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
+            arbiter_r1_text = full_text
 
     # Voting phase: each member votes on the best response (if round-1 voices exist)
-    event_id += 1
-    yield f"id: {event_id}\ndata: {json.dumps({'type':'debug_vote_phase','skip_vote':skip_vote,'round1_keys':list(round1_voices.keys())})}\n\n"
     if not skip_vote and round1_voices:
         event_id += 1
         yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_start'})}\n\n"
         # Use only round-1 voices (not full debate) for clarity
         # Apply overrides so template-customized names show up in voting
         voters = [{**m, **(overrides.get(m["id"]) or {})} for m in round1_members]
-        valid_ids = sorted({m["id"] for m in voters} | {"arbiter"})
+        # Only members who actually produced round-1 text are votable. The
+        # arbiter used to be whitelisted unconditionally, so a vote could land on
+        # an arbiter that had been budget-skipped or had errored — a "winner"
+        # that never appeared in the transcript.
+        valid_ids = sorted(round1_voices.keys())
+        if arbiter_r1_text.strip():
+            valid_ids = sorted(set(valid_ids) | {"arbiter"})
         vote_voices_block = "\n".join(
-            f"- {COUNCIL_BY_ID[mid]['name']} ({mid}): {voice[:300]}"  # truncate to keep tokens low
+            f"- {_display_name(mid, overrides)} ({mid}): {voice[:300]}"  # truncate to keep tokens low
             for mid, voice in round1_voices.items()
         )
         vote_tally = {}
@@ -1491,10 +1588,13 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 else:
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200]})}\n\n"
-                # Count usage
-                if resp.usage:
-                    tokens_used += resp.usage.total_tokens
-                    total_tokens += resp.usage.total_tokens
+                # Count usage on the SAME scale as call_member, so session
+                # totals stay coherent (this used to be real while member
+                # responses were chunk counts: 799 vs 3493 in the live DB).
+                _real = getattr(getattr(resp, "usage", None), "total_tokens", None)
+                _used = _real if _real is not None else estimate_tokens(vote_text)
+                tokens_used += _used
+                total_tokens += _used
             except Exception as e:
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_error','voter':voter['id'],'error':str(e)[:200]})}\n\n"
@@ -1518,7 +1618,7 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     yield f"id: {event_id}\ndata: {json.dumps({'type':'round','round':2})}\n\n"
 
     voices_block = "\n".join(
-        f"- {COUNCIL_BY_ID[mid]['name']} ({mid}): {voice}" for mid, voice in round1_voices.items()
+        f"- {_display_name(mid, overrides)} ({mid}): {voice}" for mid, voice in round1_voices.items()
     )
 
     moderator = COUNCIL_BY_ID.get("moderator")
@@ -1545,8 +1645,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 if event["type"] == "done":
                     tokens_used += event["tokens"]
                     total_tokens += event["tokens"]
-                    db_save_response(session_id, "moderator", "The Moderator", 2,
-                                     mod_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+                    db_save_response(session_id, "moderator", moderator["name"], 2,
+                                     mod_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
+                                     int(event.get("tokens_estimated", True)))
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
             if "FOLLOWUP:" in mod_text:
@@ -1559,7 +1660,11 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
         followup = "Given the strongest point of disagreement above, which side is right and why?"
 
     round2_voices = {}
-    for member in round1_members:
+    # The Moderator's round-2 contribution IS the synthesis above. round1_members
+    # includes the moderator whenever it was routed, so iterating it directly
+    # wrote a SECOND round-2 row for the same member (under its override name).
+    r2_members = [m for m in round1_members if m["id"] != "moderator"]
+    for member in r2_members:
         # Apply override again (fresh per-iteration since round 1 rebound member)
         ov2 = overrides.get(member["id"])
         if ov2:
@@ -1586,7 +1691,8 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 tokens_used += event["tokens"]
                 total_tokens += event["tokens"]
                 db_save_response(session_id, member["id"], member["name"], 2,
-                                 full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+                                 full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
+                                 int(event.get("tokens_estimated", True)))
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
         round2_voices[member["id"]] = full_text.strip()
@@ -1603,7 +1709,7 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 arbiter = {**arbiter, **arbiter_ov}
             # Use override names if present (Phase 6: templates)
             all_voices = "\n\n".join(
-                f"--- {overrides.get(mid, {}).get('name', COUNCIL_BY_ID[mid]['name'])} ROUND 1 ---\n{voices1}\n--- ROUND 2 ---\n{round2_voices.get(mid, '(no response)')}"
+                f"--- {_display_name(mid, overrides)} ROUND 1 ---\n{voices1}\n--- ROUND 2 ---\n{round2_voices.get(mid, '(no response)')}"
                 for mid, voices1 in round1_voices.items()
             )
             arbiter_messages = [
@@ -1622,8 +1728,9 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 if event["type"] == "done":
                     tokens_used += event["tokens"]
                     total_tokens += event["tokens"]
-                    db_save_response(session_id, "arbiter", "The Arbiter", 2,
-                                     full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"])
+                    db_save_response(session_id, "arbiter", arbiter["name"], 2,
+                                     full_text, event["elapsed"], event["tokens"], event["reasoning_tokens"],
+                                     int(event.get("tokens_estimated", True)))
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
 
@@ -1669,7 +1776,7 @@ async def council(request: Request):
     image_data_url = body.get("image_data_url") or None
     max_session_tokens = int(body.get("max_session_tokens", 0) or 0)
     if not question:
-        return {"error": "question is required"}
+        return JSONResponse({"error": "question is required"}, status_code=400)
     return StreamingResponse(
         stream_council(question, force_all, skip_round2, skip_vote,
                        image_data_url=image_data_url,

@@ -88,12 +88,17 @@ class _Resp:
 
 
 async def _astream(text="ok done", usage_total=5, reasoning_text=None):
-    """Yield content chunks, optional reasoning, then a usage-only chunk."""
+    """Yield content chunks, optional reasoning, then a usage-only chunk.
+
+    usage_total=None omits the usage chunk entirely, simulating a provider that
+    rejects or ignores stream_options={"include_usage": true}.
+    """
     for word in text.split(" "):
         yield _Chunk(content=word + " ")
     if reasoning_text:
         yield _Chunk(reasoning=reasoning_text)
-    yield _Chunk(usage=_Usage(usage_total))
+    if usage_total is not None:
+        yield _Chunk(usage=_Usage(usage_total))
 
 
 class Boom(Exception):
@@ -107,18 +112,24 @@ class _Completions:
 
     def __init__(self, route=("sage", "moderator", "arbiter"),
                  stream_tokens=5, fail_times=0, vote_for=None,
-                 stream_text="ok done", reasoning_text=None):
+                 stream_text="ok done", reasoning_text=None, fail_models=None):
         self.route = list(route)
         self.stream_tokens = stream_tokens
         self.fail_times = fail_times
         self.vote_for = vote_for
         self.stream_text = stream_text
         self.reasoning_text = reasoning_text
+        # {model_tag: Exception} -> that model always fails (lets a test break
+        # exactly one member, e.g. the arbiter, and see what happens downstream)
+        self.fail_models = dict(fail_models or {})
         self.calls = []
         self._n = 0
 
     async def create(self, **kwargs):
         self.calls.append(kwargs)
+
+        if kwargs.get("model") in self.fail_models:
+            raise self.fail_models[kwargs["model"]]
 
         if kwargs.get("stream"):
             self._n += 1
@@ -155,6 +166,15 @@ def fake_client(monkeypatch):
     fc = FakeClient()
     monkeypatch.setattr(app, "client", fc)
     return fc
+
+
+@pytest.fixture()
+def fast_retry(monkeypatch):
+    """Shrink the retry backoff so retry tests run in microseconds, not seconds."""
+    import app
+
+    monkeypatch.setattr(app, "RETRY_BASE_DELAY", 0.001)
+    return app.RETRY_ATTEMPTS
 
 
 @pytest.fixture()
