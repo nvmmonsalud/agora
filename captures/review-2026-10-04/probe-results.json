@@ -1,0 +1,166 @@
+[
+  {
+    "name": "array_body",
+    "status": 500,
+    "body": "Internal Server Error"
+  },
+  {
+    "name": "null_question",
+    "status": 500,
+    "body": "Internal Server Error"
+  },
+  {
+    "name": "invalid_budget",
+    "status": 500,
+    "body": "Internal Server Error"
+  },
+  {
+    "name": "malformed_json",
+    "status": 500
+  },
+  {
+    "name": "untrusted_host",
+    "status": 200,
+    "reveals_db_path": true
+  },
+  {
+    "name": "cross_origin_simple_post",
+    "status": 200,
+    "body": "{\"ok\":true,\"voted_for\":\"sage\"}",
+    "cors_allow_origin": null
+  },
+  {
+    "name": "cross_origin_council_post",
+    "status": 200,
+    "fake_llm_calls": 4,
+    "content_type": "text/event-stream; charset=utf-8"
+  },
+  {
+    "name": "duplicate_human_vote",
+    "status": 200,
+    "stored_votes": 2
+  },
+  {
+    "name": "invalid_image_accepted",
+    "status": 200,
+    "body": {
+      "data_url": "data:text/html;base64,not!base64",
+      "filename": "test",
+      "size_bytes": 7
+    }
+  },
+  {
+    "name": "unfinished_session_after_restart",
+    "status": 200,
+    "body": {
+      "session_id": "probe-session",
+      "status": "completed",
+      "note": "session in DB but not in memory (likely server restart)",
+      "found_in_db": true,
+      "elapsed": null,
+      "total_tokens": null,
+      "question": "scratch session"
+    }
+  },
+  {
+    "name": "unfinished_export",
+    "status": 500,
+    "body": "Internal Server Error"
+  },
+  {
+    "name": "reasoning_fallback_not_persisted",
+    "thinking_events": 3,
+    "stored_texts": [
+      " ",
+      " ",
+      " "
+    ]
+  },
+  {
+    "name": "duplicate_ranking",
+    "rankings": [
+      "[\"arbiter\", \"arbiter\"]",
+      "[\"arbiter\", \"arbiter\", \"sage\", \"sage\"]"
+    ],
+    "tally": [
+      {
+        "type": "voting_tally",
+        "plurality": {
+          "arbiter": 2
+        },
+        "borda": {
+          "arbiter": 10,
+          "sage": 1
+        },
+        "matrix": {
+          "sage": [
+            "arbiter",
+            "arbiter"
+          ],
+          "moderator": [
+            "arbiter",
+            "arbiter",
+            "sage",
+            "sage"
+          ]
+        },
+        "leader": "arbiter",
+        "consensus": "clear",
+        "n_voters": 2,
+        "names": {
+          "arbiter": "The Arbiter",
+          "moderator": "The Moderator",
+          "sage": "The Sage"
+        }
+      }
+    ]
+  },
+  {
+    "name": "arbiter_vote_context_missing",
+    "eligible_arbiter": true,
+    "prompt": "You are The Sage, a member of a council that just deliberated on this topic.\n\nTopic: scratch probe\n\nWhat each member said:\n- The Sage (sage): ok done\n- The Moderator (moderator): ok done\n\nNow RANK the members whose answers you found most compelling, BEST FIRST. Order\nmatters. You may NOT rank yourself \u2014 a self-nomination measures nothing.\n\nReply in STRICT JSON with no other text:\n{{\"ranking\": [\"<member_id>\", \"<member_id>\"], \"reason\": \"<one sentence, max 25 words>\"}}\n\nRank only from these member IDs: arbiter, moderator, sage\nJSON:"
+  },
+  {
+    "name": "invalid_vote_usage_omitted",
+    "invalid_events": 2,
+    "reported_tokens": 22,
+    "fake_usage_sum": 60,
+    "ledger_tokens": 22
+  },
+  {
+    "name": "judge_after_exhausted_budget",
+    "calls": 7,
+    "judge_calls": 1,
+    "reported_tokens": 39,
+    "limit": 32
+  },
+  {
+    "name": "stream_error_then_done",
+    "event_types": [
+      "session",
+      "classify",
+      "start",
+      "delta",
+      "error",
+      "done",
+      "start",
+      "delta",
+      "error",
+      "done",
+      "start",
+      "delta",
+      "error",
+      "done"
+    ],
+    "texts": [
+      "partial ",
+      "partial ",
+      "partial "
+    ]
+  },
+  {
+    "name": "all_provider_failures_mark_completed",
+    "task_status": "completed",
+    "response_count": 0
+  }
+]

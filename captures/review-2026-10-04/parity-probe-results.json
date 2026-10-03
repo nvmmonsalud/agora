@@ -1,0 +1,9 @@
+{
+  "live_borda": {
+    "arbiter": 4
+  },
+  "stored_borda": {
+    "arbiter": 2
+  },
+  "db_path": "/Users/nvmmonsalud/.hermes/cache/scratch/agora-review-20261003/agora-tests-s17fteg2/test.db"
+}
