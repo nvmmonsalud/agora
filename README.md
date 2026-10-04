@@ -117,7 +117,9 @@ Session JSON, history and Markdown export:
 Only the persisted `session_end` event can confirm a foreground terminal outcome.
 EOF alone is not success. Each member has its own status/answer kind; visible
 prefixes survive errors, cancellation and crash recovery without duplicate response
-rows. Reasoning remains diagnostic, never promoted to verified answer text.
+rows. `answer_kind` describes availability; status and finish reason say whether
+a visible prefix completed. Classifier fallback remains partial in auto/force-all
+modes; curated templates bypass classification. Requested skip flags are not failures. Reasoning remains diagnostic, never promoted to verified answer text.
 Convergence has separate `available`, `unavailable` or `not_requested` labeling;
 an unavailable requested metric makes an otherwise usable run partial.
 

@@ -20,7 +20,7 @@ The changed reasoning-only token test now requires `member_end/no_answer`, not a
 
 ## Browser and review
 
-Current integrated evidence: **283 pytest**, **12 lifecycle HTTP**, **22 M1.1 security HTTP**, **16 actual Chrome journey checks**. Backend HTTP smoke alone does not establish browser behavior.
+Current integrated evidence: **303 pytest**, **15 lifecycle HTTP**, **22 M1.1 security HTTP**, **16 actual Chrome journey checks**. Backend HTTP smoke alone does not establish browser behavior.
 
 `browser_journey.py` runs system Chrome in an isolated optional Playwright venv, never the user's profile. Actual Marked/DOMPurify assets are cached under managed scratch and served locally; external browser requests are blocked. It verifies dispatch, reopen, failures, cancellation, hard restart, legacy replay, EOF/rejection cleanup, Markdown sanitization, live budget skips and stale observer ownership. Cancellation of a background run uses a **test-only** route, not a shipped cancel button.
 
@@ -33,7 +33,19 @@ Current integrated evidence: **283 pytest**, **12 lifecycle HTTP**, **22 M1.1 se
 
 Exact advisory checks cover 32 application Python packages and 10 optional browser packages, with zero OSV/PyPI advisories in the recorded results. This does not audit Chrome/CDN dependencies or clear the deferred asset/CSP release gate.
 
-Integrated UI review dispositions are in `docs/reviews/2026-10-04-m1-2-implementation.md`; independent backend reviews remain pending.
+Integrated UI review dispositions are in `docs/reviews/2026-10-04-m1-2-implementation.md`; backend and UI review findings are reconciled. Twenty backend review cases cover terminal-child invariants, cancellation during cleanup, startup repair, single admission/full options, classifier fallback, requested vote skip, budget skips and changed-only run checkpoints.
+
+## Final evidence cross-check
+
+```sh
+.venv/bin/python captures/m1-2-outcomes-2026-10-04/verify_evidence.py
+```
+
+This checks JUnit case totals/deduplication, all 20 backend review cases, real
+HTTP/browser/security check counts, isolation flags and both recorded package
+audits against `verification-summary.json`. Raw failing stdout is retained in
+`backend-review-red.txt.gz` and `backend-review-admission-red.txt.gz` (unmodified
+apart from compression); the full integrated log records 303 passing tests.
 
 ## Caveats
 

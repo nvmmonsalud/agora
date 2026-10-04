@@ -1,67 +1,91 @@
 # Agora M1.2 — implementation and verification
 
-Status: implementation and integration verification complete; independent backend Standards/Spec reviews pending; integrated UI review reconciled. This is not a merge or deployment approval.
+**Status: implemented, tested and independent review findings reconciled. Local branch only; not merged, pushed or deployed. This completes M1.2, not the full M1 milestone or public-hosting clearance.**
 
 - Branch: `fix/agora-m1-2-run-outcomes`, stacked on M1.1 `c95c800`.
-- Backend commit: `a3c06d0`; independently verified UI cherry-pick: `6badcb2` (source `8bea357b3ab706a3c081752ad20a9a6b8ae83b19`). Parent review follow-up commit: `147b4233ffbb6340a99f447180101c4ed0e7f5c9` (observation ownership, snapshot metadata, live budget skips, null-safe history/reopen, SQLite backup and regression coverage). Documentation/evidence follow separately.
-- Scope: M1.2 only; M1.3–M1.6 remain unstarted.
+- Initial backend: `a3c06d0`; inspected UI cherry-pick: `6badcb2` (source `8bea357b3ab706a3c081752ad20a9a6b8ae83b19`).
+- Parent UI/history/backup regression follow-up: `147b4233ffbb6340a99f447180101c4ed0e7f5c9`; Backend review follow-up: `f6246ccde8af4992caea8246e5eec48e51dbf509`. Final evidence/documentation follow in the branch history.
+- Scope: M1.2 only. M1.3–M1.6 remain unstarted and require approval.
 
 ## Implemented
 
-`agora/outcomes.py` defines typed member/run outcomes. Each answer stage uses the same persistence wrapper. It checkpoints actual visible text into one response row and updates that row at termination. Failure/truncation/no-visible-answer is never a green member `done`; reasoning is diagnostic only. Shutdown/cancellation explicitly closes suspended child async generators and provider streams.
+`agora/outcomes.py` defines typed member/run outcomes. Every answer stage uses `saved_member`, checkpoints actual visible text into one response row and updates that row at termination. Failure, truncation and no-visible-answer never emit a successful member `done`. Reasoning is diagnostic, never promoted to a verified final answer. Cancellation/shutdown explicitly close suspended child generators and provider streams.
 
-Sessions are admitted durably before background scheduling, transitioned by queued/running compare-and-set, and finalized in an outer `try/finally`. Terminal rows cannot be recertified accidentally. Required modes preserve requested skip flags and template provenance. Requested unavailable metrics yield a labeled partial outcome if usable text remains. Foreground `session_end` is persisted before emission; poll reads SQLite, not task-memory or elapsed-time heuristics. Background draining retains no SSE buffer; fake notification tests prove notification text follows persisted outcome.
+Background admission is durable before scheduling and occurs once; direct worker/foreground paths admit through the shared stream wrapper. Queued→running and terminal transitions are compare-and-set. An outermost synchronous finalization transaction runs even when cancellation interrupts cleanup awaits. It closes any stranded running child in the same commit, preserves its text, and never certifies an unfinished child as completed. Late updates/inserts cannot resurrect terminal work. Startup repairs historical stranded children without rewriting historical terminal parent fields or certifying legacy results.
 
-Startup alone marks stale queued/running rows interrupted, preserving visible checkpoints. Legacy rows retain old totals/durations but acquire unverified status, not an invented success. Markdown export and history label nulls unavailable and preserve genuine zero. History links reopen the run without a new provider job. Existing read/write authorization and image/schema guards remain intact.
+Foreground `session_end` is emitted only after terminal persistence. Polling reads SQLite, not task-memory or elapsed-time guesses. Background draining stores no SSE buffer. Fake notifications prove the message follows the persisted terminal outcome. Null usage/duration are unavailable, not observed zero. Exports and history preserve partial/legacy results; history links reopen the existing session without another model job.
 
-Inline UI queues both default and curated background councils through `/api/council/async`, performs status-aware bounded-error polling, restores controls, retains links on failure, and reopens `?session=<id>` by polling. EOF is not successful completion. Stored/live actual visible Markdown still passes Marked + DOMPurify.
+The inline UI queues default and curated background runs via `/api/council/async`, handles terminal statuses and bounded poll errors, restores controls, retains links and reopens `?session=<id>` by polling only. EOF alone is not completion. Generation ownership prevents old poll/session/vote/quota callbacks from overwriting a newer observation. Error/metric fallback metadata belongs to its snapshot, not shared poll globals. Live budget skips finish cards honestly, including round-2 metadata, without erasing round-1 text. Live/stored Markdown still uses actual Marked + DOMPurify.
 
-## Verification (actual execution)
+## Explicit outcome contract
+
+| Selected mode/stage | Requirement and failure behavior |
+|---|---|
+| Auto/default, including force-all | Classifier still supplies intent/routing metadata. Fallback permits answers to continue but classifier failure remains a labeled partial run when visible text exists, even if every member completes. This is deliberate, not silent success. |
+| Curated template | Bypasses classification; classifier availability cannot degrade this mode. |
+| Round 1 / selected synthesis members | Expected selected answer stages must complete. Failed/partial/no-answer/budget-skipped members make an otherwise usable run partial; no usable visible answer makes it failed. |
+| Voting requested | Missing/invalid/failed requested vote output is an issue, not proof of successful deliberation. Ballot correctness and tally parity remain M1.3. |
+| `skip_vote=true` | No voter call and no vote failure is manufactured; tested with a voter that would fail if called. |
+| `skip_round2=true` | Round 2 and convergence are not requested; metric status is `not_requested`, not failure. |
+| Round 2 requested | Missing/skipped/failed stages degrade the run; judge failure is an unavailable metric, never fabricated convergence. |
+
+`answer_kind` means **content availability**, not completion: `visible` or `no_visible_answer` for new outcomes, `unverified` for historical rows. A cancelled/partial prefix can be visible while status/finish_reason explicitly say it is unfinished. The proposed plan's fallback label is not produced because there is no synthetic fallback answer. `RunOutcome.error_code` is a deterministic lexicographic summary, not a causal-priority claim.
+
+## Verification — actual execution
 
 | Gate | Result |
 |---|---|
-| Full pytest, including Node behavior/syntax | 283 passed; zero failures/errors/skips |
-| Real Uvicorn M1.2 HTTP lifecycle | 12 checks passed |
-| Actual isolated Chrome + real DOM/JS | 16 journey checks passed |
-| M1.1 real HTTP security regression | 22 checks passed |
-| Exact application Python package advisories | 32 checked; zero OSV/PyPI advisories |
-| Exact optional browser-runtime advisories | 10 checked; zero OSV/PyPI advisories |
-| Compilation, uv compatibility, whitespace checks | Passed |
-| Live providers / actual Telegram transport | 0 / 0 |
+| Full pytest, including Node behavior/syntax | **303 passed**, zero failures/errors/skips |
+| Real Uvicorn lifecycle HTTP | **15 checks passed** |
+| Actual isolated Chrome + shipped DOM/JS | **16 journey checks passed** |
+| M1.1 real HTTP security regression | **22 checks passed** |
+| Exact application Python advisories | 32 packages checked; zero OSV/PyPI advisories in recorded audit |
+| Exact optional browser-runtime advisories | 10 packages checked; zero OSV/PyPI advisories in recorded audit |
+| Compilation / uv compatibility / whitespace | Passed |
+| Live provider calls / actual Telegram transport | **0 / 0** |
 | Live DB/WAL/SHM | Before/after hashes unchanged |
 
-Chrome `154.0.8037.95` ran in an isolated temporary context, never the user's signed-in browser. JavaScript/CSS libraries were cached in managed scratch and served to the browser locally, with zero external browser requests. This establishes current behavior with those captured assets, not immutable production asset policy or browser dependency release compliance.
+Chrome `154.0.8037.95` used an isolated temporary context, never the user's signed-in profile. Actual library assets were cached in managed scratch and fulfilled locally, with zero external browser requests. This proves behavior with captured assets, not immutable production asset policy or a Chrome/CDN vulnerability audit.
 
-Browser cases: default/template background payloads, terminal reopen without requeue, partial/all-member/mid-stream faults, live reopen/cancel, hard process restart/interrupted reopen, legacy unverified replay, rejected request control cleanup, no-terminal foreground EOF, and live/replay hostile Markdown sanitization. `browser-partial.png` visibly shows partial run, failed Sage, no visible answer, unknown tokens and retained export/session links.
+HTTP checks include classifier fallback with successful members, full budget skips (partial when visible text remains; failed otherwise), foreground HTTP disconnect, cancellation and SIGKILL/restart against the same scratch WAL database. Terminal snapshots have no running members. Browser checks cover dispatch/payloads, no-requeue reopen, partial/all-member/mid-stream failures, cancellation, interrupted/legacy replay, rejection/EOF cleanup, live/replay hostile Markdown, stale observation and live budget skips. Background cancellation uses a **harness-only route**, not a shipped stop button.
 
-HTTP cases independently include actual foreground HTTP disconnect and SIGKILL/restart against the same scratch SQLite/WAL. The backup test uses SQLite `Connection.backup` from a WAL-enabled old-schema scratch DB and restores/migrates a copy; the original schema/data remain unchanged. No live migration was performed.
+SQLite `Connection.backup` tests back up a WAL-enabled old schema and restore/migrate a scratch copy; the original schema/data remain unchanged. No live database migration was performed. One existing Starlette/anyio deprecation warning remains.
 
 ## Independent review dispositions
 
-Backend Standards/Spec review results remain pending. The read-only integrated UI review (`deleg_67268b78`, pinned `6badcb2`) is reconciled below; its older 11-check browser count describes the snapshot it read, not the expanded parent run.
+Reviewers were read-only against pinned snapshots; parent reproduced findings and verified amendments. This is reconciliation, not a claim that reviewers re-reviewed the amended head. Integrated UI batch: `deleg_67268b78` against `6badcb2`; backend Standards/Spec batch: `deleg_f6e8deb2` against `c95c800..a3c06d0`. Their older test/browser totals describe those snapshots, not this final integration.
 
 ### Standards
 
-- Low duplicated terminal vocabulary: retained inline JS per repository convention, now guarded by an executable Python/JS set-parity regression. Unknown status still stops polling without false success.
-- Low window-global ordering trap: removed global poll-error bookkeeping from rendering; fallback error/metric values travel with the poll snapshot. Foreground metric/session-end globals remain reset-scoped.
+- **Backend Medium — running child under terminal parent:** fixed with atomic child terminalization, late-insert/update guards, recovery sweep across all terminal states and outermost finalization despite cleanup cancellation. Regressions explicitly suspend cleanup, cancel it and check persisted text/status.
+- **Backend Medium — per-event synchronous SQLite:** mitigated by suppressing unchanged run checkpoints and unchanged member-event writes. A 200-word-per-member test checks unique run metadata checkpoints. Visible-text changes still persist before emission to retain crash-recovery prefixes. Full async storage policy/connection reuse remains a performance follow-up with M1.5; terminal-only checkpoints were rejected because they lose crash-visible prefixes.
+- **Backend Low — legacy helpers / unused timing / repeated loops / admission:** marked untyped helpers legacy fixture/import-only; removed unused `t_start`; eliminated repeated background admission and incomplete direct-worker options. Five stage-specific consumption blocks remain a documented refactoring smell, not a hard violation; broad orchestration restructuring is not needed for M1.2.
+- **Backend Low — alphabetical issue summary:** explicitly documented as deterministic, not causal priority.
+- **UI Low — duplicated vocabulary:** retained inline JS under repository convention and guarded with Python/JS terminal-set parity; unknown status fails closed.
+- **UI Low — global reset ordering:** poll error/metric fallback now travels with the snapshot, eliminating the renderer's reset-order dependency.
+- Repository conventions and private-provider-error redaction passed the reviewers' checks. M1.2 changes no dependency manifests, AGENTS instructions, model tags, credential files or notification transport configuration.
 
 ### Spec
 
-- Medium stale observer contamination: generation ownership guards deferred poll, stored-session, vote snapshot, and error/control callbacks. Older observers cannot overwrite the current phase, footprint or URL. The review's ordinary-button overlap is blocked by existing disabled controls; an explicit dispatch guard additionally blocks repeated handler calls. Parent also reproduced the reachable foreground-quota race after controls re-enable and prevents that old result from overwriting a newer run.
-- Low metric fallback: snapshot-local fallback survives `reset()`; missing metric data is explicitly unavailable, never silently unlabeled. Error codes from an older session cannot contaminate the newer snapshot.
-- Low live budget skip: cards now show skipped/finished with unknown usage, preserving a prior round's visible answer.
-- Low UI cancel affordance: intentionally not added; not required by M1.2. Cancelled is an outcome, not a claim that a stop button exists. Background task cancellation in the browser journey uses a harness-only route; foreground disconnect and shutdown cancellation are separately tested.
+- **Backend Medium — required-stage semantics:** decided explicitly in the table above. Classification fallback is partial; requested skip flags are not failures. Added default/force-all fallback and no-voter-call coverage; the claimed skip-vote error path is unreachable under the existing guard.
+- **Backend Medium — untested budget skips:** added full-run default/template budget cases, round-2 skip metadata and actual HTTP/browser checks. Correct outcome labeling is verified, not a hard billing cap.
+- **Backend Low — answer-kind vocabulary / visible cancelled prefix:** documented actual availability-vs-status contract; no raw reasoning or synthetic fallback is promoted to an answer.
+- **Backend Low — vote usage after parsing:** deferred to M1.4's every-call ledger, already outside M1.2. Invalid/empty/failed-parse votes can omit recorded spend; no complete billing claim is made.
+- **Backend Low — import-only recovery:** recovery intentionally runs at single-process FastAPI lifespan startup, never `db_init` or polling, which could mark genuinely active jobs interrupted. Embedders must run the lifespan; bare import is not a server-start contract.
+- **Backend Low — raw vote diagnostics:** provider exception paths remain generic/redacted. Model-output diagnostics/privacy changes remain M1.6; ballot validation remains M1.3.
+- **UI Medium — stale poll contamination:** deferred poll/session/votes/quota callbacks now require current observation ownership; old error codes cannot contaminate a new snapshot. Normal disabled-button overlap is already blocked; an explicit dispatch guard also blocks duplicate handler calls. The parent reproduced and fixed the reachable old foreground-quota race after controls re-enable.
+- **UI Low — metric fallback / live skips:** fixed and tested, including retaining prior visible text on a skipped second round.
+- **UI Low — no cancel affordance:** not added; not required by M1.2. Cancelled is a durable outcome, not a claim that a stop button exists.
 
-Eight behavioral regressions fail at pinned pre-fix `6badcb2` and pass against the current actual inline script; all 21 Node scenarios pass. `ui_review_probe.py` records both runs without importing the application. Actual Chrome additionally checks the disabled shortcut, a delayed older observer versus a durable cancelled run, and real server budget-skip events. Backend review remains the final independent gate; no later milestone is started.
+Eight UI regressions fail at pre-fix `6badcb2`; all 21 current Node scenarios pass. Backend red logs record 11 failing invariant/checkpoint cases plus two failing admission/round cases before their fixes. All 20 new backend review cases now pass in the integrated suite. Raw red stdout is gzip-archived to preserve it without altering trailing whitespace.
 
-## Residuals / deliberately not claimed
+## Residuals — deliberately not claimed
 
-- M1.3: failed/blank answer eligibility, duplicate ranking validation, full voter context and SSE/replay/export tally parity still require fixes. A displayed vote/convergence result is not proof of those invariants. The offline partial screenshot intentionally demonstrates this current limitation rather than hiding it.
-- M1.4: total usage and call counts are incomplete recorded subtotals, not a reconciled bill; invalid voter/judge outputs may omit spend, and budget limits remain soft/incomplete. Null usage is unknown, not observed zero.
-- M1.5: no bounded admission scheduler, phase-wide deadlines, timed heartbeat or execution resume; local parallel jobs can still contend. Process restart interrupts, never retries automatically.
-- M1.6: production CDN URLs remain unpinned; CSP/privacy/opt-in generic notifications and import-time DB initialization remain deferred. Tests do not clear Agora for public hosting.
-- A pre-existing Starlette/anyio deprecation warning remains. No dependency manifests, protected AGENTS instructions, live model tags, credential files, or notification transport configuration were modified by M1.2.
+- **M1.3:** failed/blank answer eligibility, duplicate rankings, complete voter context and SSE/replay/export tally parity remain unresolved. A displayed vote/convergence result does not certify those invariants.
+- **M1.4:** usage/call counts are recorded subtotals, not a reconciled bill. Failed semantic parsing may omit spend; budget enforcement is soft and phase-incomplete, including judge calls. Unknown usage is not zero.
+- **M1.5:** no bounded scheduler, phase-wide deadline, timed heartbeat or execution resume; synchronous SQLite and parallel jobs can contend. Restart interrupts; it never automatically retries paid work.
+- **M1.6:** production CDN URLs remain unpinned; CSP, diagnostics/privacy, opt-in generic notifications and import-time initialization hardening remain deferred. No public/LAN/proxy hosting approval.
 
 ## Artifacts
 
-`captures/m1-2-outcomes-2026-10-04/` holds portable HTTP/browser/advisory scripts, machine-readable actual results, JUnit and screenshot. `captures/m1-2-ui-2026-10-04/` holds the child's failing-at-base and passing Node behavior evidence; parent independently re-ran the combined suite and actual browser journey. Intermediate child test totals describe its old backend snapshot, not final integrated totals.
+`captures/m1-2-outcomes-2026-10-04/` contains portable offline HTTP/browser/advisory/UI probes, machine-readable results, JUnit, screenshot and red/green evidence. `captures/m1-2-ui-2026-10-04/` retains child evidence against its old backend snapshot. The final patch is generated from `c95c800` to the completed M1.2 branch; reverse-apply verification is performed before handoff.

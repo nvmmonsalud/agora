@@ -35,6 +35,9 @@ async def mid_fault():
     raise RuntimeError('private synthetic fault')
 async def create(**kwargs):
     text = json.dumps(kwargs.get('messages'))
+    if 'SCENARIO:classifier-fail' in text and not kwargs.get('stream') and kwargs['model'] == app.COUNCIL_BY_ID['herald']['model']:
+        fake.chat.completions.calls.append(kwargs)
+        raise RuntimeError('private synthetic classifier fault')
     if kwargs.get('stream'):
         if 'SCENARIO:hostile' in text:
             fake.chat.completions.calls.append(kwargs)
@@ -166,7 +169,8 @@ def main():
                 record("legacy replay and null-safe export", state=state["status"], id=sid)
             for scenario, expected, template in (("success", "completed", None), ("success", "completed", "research"),
                                                  ("one-fail", "partial", None), ("all-fail", "failed", None),
-                                                 ("mid-fail", "partial", None)):
+                                                 ("mid-fail", "partial", None),
+                                                 ("classifier-fail", "partial", None)):
                 body = {"question": f"SCENARIO:{scenario}", "skip_round2": True, "skip_vote": True}
                 if template:
                     body["template_id"] = template
@@ -178,6 +182,10 @@ def main():
                 assert stored["status"] == state["status"] == expected
                 assert stored["template_id"] == template
                 assert stored["finished_at"] is not None
+                assert all(row["status"] != "running" for row in stored["responses"])
+                if scenario == "classifier-fail":
+                    assert stored["error_code"] == "classifier_unavailable"
+                    assert all(row["status"] == "completed" for row in stored["responses"])
                 export = client.get(queued["export_url"])
                 assert export.status_code == 200 and f"State:** {expected}" in export.text
                 if scenario == "mid-fail":
@@ -185,6 +193,18 @@ def main():
                                for row in stored["responses"])
                     assert "durable visible prefix" in export.text
                 record("background " + scenario, state=expected, template=template)
+            for template, expected in ((None, "failed"), ("research", "partial")):
+                body = {"question":"SCENARIO:success", "skip_round2":True,
+                        "skip_vote":True, "max_session_tokens":1}
+                if template:
+                    body["template_id"] = template
+                queued = client.post("/api/council/async", json=body).json()
+                await_status(client, queued["session_id"], {expected})
+                stored = client.get(f"/api/sessions/{queued['session_id']}").json()
+                assert any(row["status"] == "skipped" for row in stored["responses"])
+                assert all(row["status"] != "running" for row in stored["responses"])
+                assert bool(any(row["text"].strip() for row in stored["responses"])) == (expected == "partial")
+                record("full budget skip background outcome", state=expected, template=template)
             # Terminal SSE agrees with a row persisted before the event.
             response = client.post("/api/council", json={"question":"SCENARIO:one-fail", "skip_round2":True, "skip_vote":True})
             events = [json.loads(line[6:]) for line in response.text.splitlines() if line.startswith("data: ")]

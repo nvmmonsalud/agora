@@ -36,6 +36,21 @@
       "template": null
     },
     {
+      "check": "background classifier-fail",
+      "state": "partial",
+      "template": null
+    },
+    {
+      "check": "full budget skip background outcome",
+      "state": "failed",
+      "template": null
+    },
+    {
+      "check": "full budget skip background outcome",
+      "state": "partial",
+      "template": "research"
+    },
+    {
       "check": "foreground terminal is durable and errors are safe",
       "state": "partial"
     },
@@ -67,5 +82,5 @@
   "live_database_hashes_unchanged": true,
   "runtime_tokens_saved": false,
   "scratch_server_stopped": true,
-  "fake_provider_calls_before_restart": 29
+  "fake_provider_calls_before_restart": 34
 }
