@@ -37,7 +37,8 @@ merge/push/deploy.
 
 ## Red → green
 
-- `pytest-red-at-base.txt`: all 13 new behavioral tests FAIL against `c95c800`
+- `pytest-red-at-base.txt.gz`: all 13 new behavioral tests FAIL against `c95c800`
+  (raw stdout retained losslessly in gzip; no whitespace-normalized output).
   (broken dispatch, EOF-as-complete, unbounded poll, no URL reopen).
 - `pytest-node-behavior.txt`: 13/13 pass after the fix.
 - `pytest-full.txt`: **250 passed** (237 baseline + 13 new); no existing
