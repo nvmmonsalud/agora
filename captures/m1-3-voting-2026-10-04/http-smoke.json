@@ -1,0 +1,83 @@
+{
+  "checks": [
+    {
+      "check": "exact SSE/replay/session/export parity: duplicates",
+      "candidates": [
+        "arbiter",
+        "moderator",
+        "sage"
+      ],
+      "n_voters": 2
+    },
+    {
+      "check": "exact SSE/replay/session/export parity: sparse",
+      "candidates": [
+        "arbiter",
+        "moderator",
+        "sage",
+        "scholar",
+        "seer"
+      ],
+      "n_voters": 1
+    },
+    {
+      "check": "exact SSE/replay/session/export parity: failed-sage",
+      "candidates": [
+        "arbiter",
+        "moderator"
+      ],
+      "n_voters": 1
+    },
+    {
+      "check": "exact SSE/replay/session/export parity: mid-fail",
+      "candidates": [],
+      "n_voters": 0
+    },
+    {
+      "check": "exact SSE/replay/session/export parity: bad-ballot",
+      "candidates": [
+        "arbiter",
+        "moderator",
+        "sage"
+      ],
+      "n_voters": 0
+    },
+    {
+      "check": "exact SSE/replay/session/export parity: success",
+      "candidates": [
+        "arbiter",
+        "sage",
+        "scholar"
+      ],
+      "n_voters": 2
+    },
+    {
+      "check": "every candidate including Arbiter reaches every voter with equal excerpt bound",
+      "excerpt_chars": 300
+    },
+    {
+      "check": "human replacement leaves peer scores unchanged",
+      "one_human_ballot": true
+    },
+    {
+      "check": "non-speaker human nomination rejected without writes",
+      "http_status": 422
+    },
+    {
+      "check": "unknown session reads and votes return 404"
+    },
+    {
+      "check": "legacy duplicate rows preserved but not certified",
+      "preserved_rows": 3
+    },
+    {
+      "check": "canonical tally and human replacement persist across process restart"
+    }
+  ],
+  "live_provider_calls": 0,
+  "telegram_sends": 0,
+  "live_database_hashes_unchanged": true,
+  "scratch_server_stopped": true,
+  "runtime_tokens_saved": false,
+  "fake_provider_calls_after_restart": 0
+}

@@ -1,7 +1,7 @@
 # DEMO — Agora, for a mentor walkthrough
 
 Historical demonstration numbers below are from the original real-provider runs,
-not re-measured after M1.2. Offline release verification is separate from latency
+not re-measured after M1.2/M1.3. Offline release verification is separate from latency
 and quality claims; it uses fake providers and does not spend quota.
 
 **M1.2 walkthrough note:** Background now works for auto-routed and curated
@@ -10,8 +10,17 @@ Show the terminal outcome (`completed`, `partial`, `failed`, `cancelled`,
 `interrupted`, or `legacy_unverified`), not just EOF. Partial exports retain usable
 text; missing duration/usage are labeled unavailable. Restart does not resume
 paid work or certify unfinished work as completed. Reasoning-only output is not
-presented as a final answer. Voting/tally and complete usage accounting are still
-M1.3/M1.4 limitations, even when a run's required stages completed.
+presented as a final answer. Complete usage accounting remains an M1.4 limitation,
+even when a run's required stages completed.
+
+**M1.3 walkthrough note:** Only completed visible round-1 answers are eligible.
+Each voter sees the same bounded excerpts, including Arbiter; duplicate/self/
+unknown nominations cannot inflate the canonical tally. Live, reopen, session
+JSON and export use the same candidate scale. Click your vote twice or change it:
+only one human ballot remains, **separate from peer consensus**. Curated buttons
+use the persisted persona names. Historical rows remain unverified and are not
+retrospectively rescored. Offline evidence is in
+`captures/m1-3-voting-2026-10-04`; it does not validate live-model quality or latency.
 
 **Total runtime:** ~4 minutes on the fast path (`essay-grade`). ~9 minutes if you
 also show the full-council variant — measured 195s + 233s for its two runs.
@@ -67,8 +76,7 @@ For a deliberate live warm-up, use the UI with question `warm up`, skip round 2
 and skip voting. This spends provider quota; the offline tests below do not.
 
 M1.1 protects localhost from unauthorized browser requests, **not public hosting**.
-Use the normal foreground UI for this demo: background UI dispatch remains broken
-until M1.2 (the async API itself works). Don't use the unprotected historical curl
+Use foreground or the repaired M1.2 background UI. Don't use the unprotected historical curl
 POST examples; they now correctly fail without a capability header.
 
 **The demo question — paste this into the box:**
@@ -141,7 +149,9 @@ Say:
 > consensus — three-way split'. A council that split 1-1-1 did not agree."
 
 **Point at:** the ranking matrix, and the line that says self-nominations are
-excluded.
+excluded. For new verified runs, demonstrate the eligible-only human buttons: a
+repeat click replaces your ballot, and the peer matrix/points stay unchanged.
+Partial-prefix answers remain readable but are deliberately not votable.
 
 ### Step 5 — The convergence panel: the money shot (30s)
 
@@ -204,7 +214,8 @@ nemotron-3-nano        3 calls    3,499 tokens
 
 Say:
 
-> "Every call is metered. A full deliberation is **8 to 12 calls, roughly 10–12
+> "These are historical recorded subtotals, not complete billing before M1.4.
+> In these runs, a full deliberation was **8 to 12 calls, roughly 10–12
 > thousand tokens**. That's the unit-economics number.
 >
 > Here's the honest constraint: the free tier allows **one concurrent request**,

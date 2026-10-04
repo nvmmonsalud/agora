@@ -1,0 +1,71 @@
+{
+  "checks": [
+    {
+      "check": "actual Chrome eligible buttons and live/replay parity",
+      "mode": "default",
+      "candidate_ids": [
+        "arbiter",
+        "moderator",
+        "sage"
+      ]
+    },
+    {
+      "check": "actual Chrome repeated human clicks replace without peer inflation"
+    },
+    {
+      "check": "actual Chrome reopen preserves tally and separate human vote"
+    },
+    {
+      "check": "actual Chrome curated candidate labels use persisted template names",
+      "names": {
+        "scholar": "The Researcher",
+        "sage": "The Critic",
+        "arbiter": "The Synthesizer"
+      }
+    },
+    {
+      "check": "actual Chrome invalid ballots and missing voters are visible"
+    },
+    {
+      "check": "actual Chrome partial-only answers have no candidacy or winner"
+    },
+    {
+      "check": "actual Chrome failed speaker has no human vote button"
+    },
+    {
+      "check": "actual Chrome older vote cannot contaminate newer observation",
+      "synthetic_delayed_response": true
+    }
+  ],
+  "browser_version": "154.0.8037.95",
+  "page_errors": [],
+  "unexpected_external_requests": [],
+  "assets_fulfilled_from_local_cache": [
+    {
+      "url": "https://cdn.jsdelivr.net/npm/marked/marked.min.js",
+      "sha256": "3e7e7d7feb3e5d58cb6c804f68ab5c24cc7e5eb6270fd6e5cbb9124739217d0c",
+      "bytes": 39903
+    },
+    {
+      "url": "https://cdn.jsdelivr.net/npm/dompurify@3/dist/purify.min.js",
+      "sha256": "2c90a9b46d6463f26038a29b686e82bc91de01fdac9d5229e7cfe3b360134ea2",
+      "bytes": 28885
+    },
+    {
+      "url": "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/highlight.min.js",
+      "sha256": "c4a399dd6f488bc97a3546e3476747b3e714c99c57b9473154c6fb8d259b9381",
+      "bytes": 127496
+    },
+    {
+      "url": "https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.11.1/styles/github-dark.min.css",
+      "sha256": "9f208d022102b1d0c7aebfecd8e42ca7997d5de636649d2b31ea63093d809019",
+      "bytes": 1315
+    }
+  ],
+  "external_browser_requests_allowed": 0,
+  "live_provider_calls": 0,
+  "telegram_sends": 0,
+  "live_database_hashes_unchanged": true,
+  "scratch_server_stopped": true,
+  "runtime_tokens_saved": false
+}
