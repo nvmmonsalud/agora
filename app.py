@@ -244,6 +244,27 @@ def db_start_session(session_id: str):
         conn.close()
 
 
+def _close_running_members(conn, session_id: Optional[str] = None):
+    """Repair child state in the SAME transaction as the terminal parent."""
+    terminals = tuple(sorted(TERMINAL_STATUSES))
+    placeholders = ",".join("?" for _ in terminals)
+    conn.execute(
+        "UPDATE responses AS r SET status=CASE "
+        "WHEN (SELECT status FROM sessions WHERE id=r.session_id)='legacy_unverified' THEN 'legacy_unverified' "
+        "WHEN (SELECT status FROM sessions WHERE id=r.session_id) IN ('cancelled','interrupted') THEN 'cancelled' "
+        "WHEN TRIM(COALESCE(text,''))<>'' THEN 'partial' ELSE 'failed' END, "
+        "answer_kind=CASE WHEN (SELECT status FROM sessions WHERE id=r.session_id)='legacy_unverified' "
+        "THEN 'unverified' WHEN TRIM(COALESCE(text,''))<>'' THEN 'visible' ELSE 'no_visible_answer' END, "
+        "error_code=CASE (SELECT status FROM sessions WHERE id=r.session_id) "
+        "WHEN 'interrupted' THEN 'process_interrupted' WHEN 'cancelled' THEN 'cancelled' "
+        "ELSE 'member_outcome_unavailable' END "
+        "WHERE r.status='running' AND r.session_id IN "
+        f"(SELECT id FROM sessions WHERE status IN ({placeholders})) "
+        "AND (? IS NULL OR r.session_id=?)",
+        terminals + (session_id, session_id),
+    )
+
+
 def db_finalize_session(session_id: str, status: str, *, error_code: Optional[str] = None,
                         run: Optional[RunOutcome] = None):
     """Compare-and-set: a terminal row cannot accidentally become completed."""
@@ -251,9 +272,20 @@ def db_finalize_session(session_id: str, status: str, *, error_code: Optional[st
         raise ValueError("invalid terminal state")
     conn = get_conn()
     try:
-        row = conn.execute("SELECT started_at, metric_status FROM sessions WHERE id=?", (session_id,)).fetchone()
+        row = conn.execute("SELECT status, started_at, metric_status FROM sessions WHERE id=?", (session_id,)).fetchone()
         if row is None:
             raise ValueError("unknown session")
+        stranded = conn.execute(
+            "SELECT 1 FROM responses WHERE session_id=? AND status='running' LIMIT 1",
+            (session_id,),
+        ).fetchone()
+        if stranded and row["status"] in {"queued", "running"} and status in {"completed", "failed"}:
+            useful = conn.execute(
+                "SELECT 1 FROM responses WHERE session_id=? AND TRIM(COALESCE(text,''))<>'' LIMIT 1",
+                (session_id,),
+            ).fetchone()
+            status = "partial" if useful else "failed"
+            error_code = error_code or "member_outcome_unavailable"
         now = time.time()
         elapsed = now - row["started_at"] if row["started_at"] is not None else None
         metric_status = run.metric_status if run else row["metric_status"]
@@ -269,6 +301,7 @@ def db_finalize_session(session_id: str, status: str, *, error_code: Optional[st
             "WHERE id=? AND status IN ('queued','running')",
             (status, error_code, now, elapsed, metric_status, session_id),
         )
+        _close_running_members(conn, session_id)
         conn.commit()
     finally:
         conn.close()
@@ -284,10 +317,7 @@ def recover_interrupted_sessions():
             "elapsed_total=NULL, metric_status=CASE WHEN metric_status='pending' THEN 'unavailable' ELSE metric_status END "
             "WHERE status IN ('queued','running')", (now,),
         )
-        conn.execute(
-            "UPDATE responses SET status='cancelled', error_code='process_interrupted' "
-            "WHERE status='running' AND session_id IN (SELECT id FROM sessions WHERE status='interrupted')"
-        )
+        _close_running_members(conn)  # Includes historical stranded terminal children.
         conn.commit()
     finally:
         conn.close()
@@ -295,7 +325,9 @@ def recover_interrupted_sessions():
 
 def db_save_session(session_id: str, question: str, intent: str, route: list,
                      elapsed_total: float, total_tokens: int):
-    """Upsert the finished session.
+    """Legacy fixture/import upsert; never certifies a run outcome.
+
+    New production runs use db_begin_session/db_finalize_session instead.
 
     Deliberately NOT "INSERT OR REPLACE": REPLACE deletes the conflicting parent
     row first, which with foreign_keys=ON would orphan (and now, correctly,
@@ -319,8 +351,11 @@ def db_save_response(session_id: str, member_id: str, member_name: str,
                      round_num: int, text: str, elapsed: float,
                      tokens: int, reasoning_tokens: int,
                      tokens_estimated: int = 1):
-    """tokens_estimated defaults to 1 (pessimistic) so a future call site that
-    forgets to pass the flag is flagged as unreliable rather than trusted."""
+    """Legacy fixture/import write; new runs must use db_save_member_outcome.
+
+    Omitted outcome fields deliberately remain legacy_unverified/unverified.
+    tokens_estimated defaults to 1 rather than claiming observed usage.
+    """
     conn = get_conn()
     try:
         conn.execute(
@@ -501,9 +536,6 @@ async def _run_async_council(session_id: str, question: str, **kwargs):
     kwargs.setdefault("force_all", False)
     kwargs.setdefault("skip_round2", False)
     kwargs.setdefault("skip_vote", False)
-    db_begin_session(session_id, question, status="queued", mode="background",
-                     template_id=kwargs.get("template_id"),
-                     options={k: kwargs[k] for k in ("force_all", "skip_round2", "skip_vote")})
     gen = stream_council(question, session_id=session_id, mode="background", **kwargs)
     try:
         async for _chunk in gen:
@@ -2392,7 +2424,7 @@ async def call_member(
 
 
 def db_save_member_outcome(session_id: str, round_num: int, outcome: MemberOutcome,
-                           response_id: Optional[int] = None) -> int:
+                           response_id: Optional[int] = None) -> Optional[int]:
     """One canonical response row; checkpoints update it, never duplicate text."""
     conn = get_conn()
     try:
@@ -2402,10 +2434,11 @@ def db_save_member_outcome(session_id: str, round_num: int, outcome: MemberOutco
         if response_id is None:
             cursor = conn.execute(
                 "INSERT INTO responses (text,elapsed,tokens,reasoning_tokens,tokens_estimated,status,answer_kind,finish_reason,error_code,session_id,member_id,member_name,round) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                values + (session_id, outcome.member_id, outcome.member_name, round_num),
+                "SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS "
+                "(SELECT 1 FROM sessions WHERE id=? AND status='running')",
+                values + (session_id, outcome.member_id, outcome.member_name, round_num, session_id),
             )
-            response_id = cursor.lastrowid
+            response_id = cursor.lastrowid if cursor.rowcount == 1 else None
         else:
             conn.execute(
                 "UPDATE responses SET text=?,elapsed=?,tokens=?,reasoning_tokens=?,tokens_estimated=?,status=?,answer_kind=?,finish_reason=?,error_code=? WHERE id=? AND session_id=? AND EXISTS (SELECT 1 FROM sessions WHERE sessions.id=responses.session_id AND sessions.status='running')",
@@ -2423,6 +2456,7 @@ def saved_member(run: RunOutcome, member: dict, messages: list, round_num: int, 
         outcome = MemberOutcome(member["id"], member["name"], "running")
         gen = call_member(member, messages, **kwargs)
         terminal = False
+        persisted = None
         t0 = time.time()
         try:
             async for event in gen:
@@ -2435,7 +2469,9 @@ def saved_member(run: RunOutcome, member: dict, messages: list, round_num: int, 
                     outcome = event["_outcome"]
                     terminal = True
                     run.members.append(outcome)
-                response_id = db_save_member_outcome(run.session_id, round_num, outcome, response_id)
+                if outcome != persisted:
+                    response_id = db_save_member_outcome(run.session_id, round_num, outcome, response_id)
+                    persisted = outcome
                 yield event
         finally:
             try:
@@ -2552,19 +2588,24 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     options = {"force_all": force_all, "skip_round2": skip_round2,
                "skip_vote": skip_vote, "max_session_tokens": max_session_tokens,
                "image_present": image_data_url is not None}
-    db_begin_session(session_id, question, status="queued", template_id=template_id,
-                     mode=mode, options=options)
+    if db_get_session(session_id) is None:
+        db_begin_session(session_id, question, status="queued", template_id=template_id,
+                         mode=mode, options=options)
     db_start_session(session_id)
     run = RunOutcome(session_id, metric_status="not_requested" if skip_round2 else "pending")
     gen = _council_events(question, force_all, skip_round2, skip_vote,
                           image_data_url, max_session_tokens, member_overrides,
                           session_id, last_event_id, run)
     status, error_code, event_id = None, None, 0
+    checkpoint = None
     try:
         async for chunk in gen:
             if chunk.startswith("id: "):
                 event_id = int(chunk.split("\n", 1)[0][4:])
-            db_checkpoint_run(run)
+            current = (run.intent, tuple(run.route), run.total_tokens, run.metric_status)
+            if current != checkpoint:
+                db_checkpoint_run(run)
+                checkpoint = current
             yield chunk
     except (asyncio.CancelledError, GeneratorExit):
         status, error_code = "cancelled", "cancelled"
@@ -2574,10 +2615,18 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
         error_code = "orchestration_failed"
     finally:
         try:
-            await gen.aclose()
+            try:
+                await gen.aclose()
+            finally:
+                if run.active_member is not None:
+                    await run.active_member.aclose()
+        except (asyncio.CancelledError, GeneratorExit):
+            status, error_code = "cancelled", "cancelled"
+            raise
+        except Exception:
+            run.issues.add("cleanup_failed")
         finally:
-            if run.active_member is not None:
-                await run.active_member.aclose()
+            # No cleanup await can bypass the synchronous terminal transaction.
             if run.metric_status == "pending":
                 run.metric_status = "unavailable"
                 run.issues.add("metric_unavailable")
@@ -2621,7 +2670,6 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
     event_id += 1
     yield f"id: {event_id}\n: heartbeat\n\n"  # Initial keepalive (SSE comment = no client event)
 
-    t_start = time.time()
     if overrides:
         # Template path: skip the classifier; use override IDs as the route (Phase 6)
         template_ids = [ov.get('id') for ov in overrides.values()]
@@ -2871,7 +2919,7 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
             run.issues.add("session_token_budget")
             event_id += 1
             save_skipped_member(run, {**COUNCIL_BY_ID["moderator"], **(overrides.get("moderator") or {})}, 2)
-            yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':'moderator','reason':'session_token_budget'})}\n\n"
+            yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':'moderator','reason':'session_token_budget','round':2})}\n\n"
         else:
             moderator_prompt = MODERATOR_SYNTHESIS_PROMPT.replace("{question}", question).replace("{voices}", voices_block)
             mod_messages = [

@@ -27,6 +27,7 @@ class MemberOutcome:
 
     @property
     def answer_kind(self) -> str:
+        """Content availability only; status/finish_reason say whether it completed."""
         return "visible" if self.text.strip() else "no_visible_answer"
 
     def event(self) -> dict:
@@ -65,6 +66,7 @@ class RunOutcome:
 
     @property
     def error_code(self) -> str | None:
+        """Stable lexicographic summary of issues, not a causal priority claim."""
         if self.issues:
             return sorted(self.issues)[0]
         if any(member.status != "completed" for member in self.members):
