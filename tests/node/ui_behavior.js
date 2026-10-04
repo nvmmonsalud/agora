@@ -802,6 +802,48 @@ const SCENARIOS = [
   },
 ];
 
+// M1.3 scenarios reuse the actual shipped JS/DOM adapter, not source assertions.
+const BALLOT = {type:"voting_tally", eligible_candidate_ids:["sage","arbiter"],
+  names:{sage:"The Pragmatist",arbiter:"The Synthesist"}, ballot_version:1,
+  ballot_status:"verified", plurality:{arbiter:1}, borda:{arbiter:2},
+  matrix:{sage:["arbiter"]}, n_voters:1, leader:"arbiter", consensus:"clear"};
+SCENARIOS.push(
+  {name:"ballot_eligible_template_buttons", cfg:()=>({}), async run(ctx,fail){
+    ctx.sandbox.ballot=BALLOT;
+    vm.runInContext("handleEvent(ballot)",ctx.context);
+    const labels=ctx.document.getElementById("vote-buttons").children.map(b=>b.textContent);
+    fail.unless(JSON.stringify(labels)===JSON.stringify(["The Pragmatist","The Synthesist"]), "buttons must use only eligible template names: "+JSON.stringify(labels));
+  }},
+  {name:"ballot_empty_is_none", cfg:()=>({}), async run(ctx,fail){
+    ctx.sandbox.ballot=Object.assign({},BALLOT,{eligible_candidate_ids:[],matrix:{},plurality:{},borda:{},leader:null,n_voters:0,consensus:"none"});
+    vm.runInContext("handleEvent(ballot)",ctx.context);
+    fail.unless(ctx.document.getElementById("vote-buttons").children.length===0,"empty eligibility must have no human buttons");
+    fail.unless(ctx.document.getElementById("vote-tally").innerHTML.includes("No eligible answers"),"zero candidates must not read as a split or winner");
+  }},
+  {name:"ballot_unverified_no_controls", cfg:()=>({}), async run(ctx,fail){
+    ctx.sandbox.ballot=Object.assign({},BALLOT,{ballot_status:"unverified",ballot_version:0,eligible_candidate_ids:[],matrix:{},plurality:{},borda:{},leader:null,n_voters:0,consensus:"none"});
+    vm.runInContext("handleEvent(ballot)",ctx.context);
+    fail.unless(ctx.document.getElementById("vote-buttons").children.length===0,"legacy eligibility must not be certified");
+    fail.unless(ctx.document.getElementById("vote-tally").innerHTML.includes("unverified"),"legacy ballot caveat missing");
+  }},
+  {name:"human_vote_old_session_cannot_mutate_new", cfg:()=>({}), async run(ctx,fail){
+    let release;
+    const base=apiRouter({});
+    ctx.sandbox.fetch=makeFetch(ctx.state,(p,m,r)=>p==="/api/sessions/oldVote/vote" ? new Promise(resolve=>{release=resolve;}) : base(p,m,r));
+    vm.runInContext("window._currentSessionId='oldVote'",ctx.context);
+    const old=vm.runInContext("castVote('sage')",ctx.context);
+    await new Promise(r=>setImmediate(r));
+    vm.runInContext("displayGeneration++; window._currentSessionId='newVote'",ctx.context);
+    ctx.document.getElementById("vote-status").textContent="new observation";
+    ctx.document.getElementById("vote-tally").innerHTML="new tally";
+    release(makeResponse(200,{ok:true}));
+    await drive(ctx,old);
+    fail.unless(ctx.document.getElementById("vote-status").textContent==="new observation","late old vote status contaminated new session");
+    fail.unless(ctx.document.getElementById("vote-tally").innerHTML==="new tally","late old vote tally contaminated new session");
+    fail.unless(!ctx.state.requests.some(r=>r.path==="/api/sessions/newVote/votes"),"old vote refreshed the wrong session");
+  }}
+);
+
 // --------------------------------------------------------------------- main
 async function runScenario(def) {
   const failures = [];
