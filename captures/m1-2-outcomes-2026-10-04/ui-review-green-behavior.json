@@ -1,0 +1,854 @@
+{
+  "scenarios": [
+    {
+      "name": "stale_foreground_quota",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "partial (background)",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "round 1",
+          "round 1",
+          "complete",
+          "idle",
+          "classifying",
+          "queuing",
+          "loading results",
+          "idle",
+          "partial (background)"
+        ],
+        "locationSearch": "?session=newB",
+        "historyCalls": [
+          "?session=oldA",
+          "?session=oldA",
+          "?session=newB",
+          "?session=newB"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 120 tokens \u00b7 3s \u00b7 partial \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/newB",
+        "exportLink": "/api/sessions/newB/export.md",
+        "pollCount": 1,
+        "posts": [
+          {
+            "path": "/api/council",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          },
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "failed",
+        "arbiterBody": "(no visible answer \u00b7 provider_unreachable)",
+        "markedParse": [
+          "Regulate globally.",
+          "Regulate through a global body with real enforcement."
+        ]
+      }
+    },
+    {
+      "name": "stale_observer_poll",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "partial (background)",
+        "phaseLog": [
+          "loading results",
+          "idle",
+          "partial (background)"
+        ],
+        "locationSearch": "?session=newB",
+        "historyCalls": [
+          "?session=newB"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 120 tokens \u00b7 3s \u00b7 partial \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/newB",
+        "exportLink": "/api/sessions/newB/export.md",
+        "pollCount": 1,
+        "posts": [],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "failed",
+        "arbiterBody": "(no visible answer \u00b7 provider_unreachable)",
+        "markedParse": [
+          "Regulate through a global body with real enforcement."
+        ]
+      }
+    },
+    {
+      "name": "stale_observer_session",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "partial (background)",
+        "phaseLog": [
+          "loading results",
+          "loading results",
+          "idle",
+          "partial (background)"
+        ],
+        "locationSearch": "?session=newB",
+        "historyCalls": [
+          "?session=newB"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 120 tokens \u00b7 3s \u00b7 partial \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/newB",
+        "exportLink": "/api/sessions/newB/export.md",
+        "pollCount": 1,
+        "posts": [],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "failed",
+        "arbiterBody": "(no visible answer \u00b7 provider_unreachable)",
+        "markedParse": [
+          "Regulate through a global body with real enforcement."
+        ]
+      }
+    },
+    {
+      "name": "stale_observer_votes",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "partial (background)",
+        "phaseLog": [
+          "loading results",
+          "loading results",
+          "idle",
+          "partial (background)"
+        ],
+        "locationSearch": "?session=newB",
+        "historyCalls": [
+          "?session=newB"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 120 tokens \u00b7 3s \u00b7 partial \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/newB",
+        "exportLink": "/api/sessions/newB/export.md",
+        "pollCount": 1,
+        "posts": [],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "failed",
+        "arbiterBody": "(no visible answer \u00b7 provider_unreachable)",
+        "markedParse": [
+          "Regulate through a global body with real enforcement."
+        ]
+      }
+    },
+    {
+      "name": "reopen_blocks_duplicate_dispatch",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "complete (background)",
+        "phaseLog": [
+          "background \u00b7 running",
+          "loading results",
+          "idle",
+          "complete (background)"
+        ],
+        "locationSearch": "?session=reopen42",
+        "historyCalls": [
+          "?session=reopen42",
+          "?session=reopen42"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 340 tokens \u00b7 13s \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/reopen42",
+        "exportLink": "/api/sessions/reopen42/export.md",
+        "pollCount": 2,
+        "posts": [],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "done",
+        "arbiterBody": "Synthesis: global regulation is viable with safeguards.",
+        "markedParse": [
+          "Regulate through a global body with real enforcement.",
+          "Synthesis: global regulation is viable with safeguards."
+        ]
+      }
+    },
+    {
+      "name": "metric_fallback_survives_reset",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "legacy_unverified (background)",
+        "phaseLog": [
+          "idle",
+          "legacy_unverified (background)"
+        ],
+        "locationSearch": "?session=legacy",
+        "historyCalls": [
+          "?session=legacy"
+        ],
+        "footprint": "background run \u00b7 0 calls \u00b7 tokens unknown \u00b7 elapsed unknown \u00b7 legacy_unverified \u00b7 convergence metric not_requested",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/legacy",
+        "exportLink": "/api/sessions/legacy/export.md",
+        "pollCount": 0,
+        "posts": [],
+        "scholarStatus": "idle",
+        "scholarBody": "awaiting...",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": []
+      }
+    },
+    {
+      "name": "live_budget_skip_r1",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "",
+        "phaseLog": [],
+        "locationSearch": "",
+        "historyCalls": [],
+        "footprint": "",
+        "goDisabled": false,
+        "sessionLink": "",
+        "exportLink": "",
+        "pollCount": 0,
+        "posts": [],
+        "scholarStatus": "skipped",
+        "scholarBody": "(skipped \u00b7 session_token_budget)",
+        "arbiterStatus": "",
+        "arbiterBody": "",
+        "markedParse": []
+      }
+    },
+    {
+      "name": "live_budget_skip_r2",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "",
+        "phaseLog": [],
+        "locationSearch": "",
+        "historyCalls": [],
+        "footprint": "",
+        "goDisabled": false,
+        "sessionLink": "",
+        "exportLink": "",
+        "pollCount": 0,
+        "posts": [],
+        "scholarStatus": "skipped",
+        "scholarBody": "Preserve R1 visible answer",
+        "arbiterStatus": "",
+        "arbiterBody": "",
+        "markedParse": [
+          "Preserve R1 visible answer"
+        ]
+      }
+    },
+    {
+      "name": "bg_default_dispatch",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "complete (background)",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "queuing",
+          "loading results",
+          "idle",
+          "complete (background)"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc",
+          "?session=bg123abc"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 340 tokens \u00b7 13s \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 1,
+        "posts": [
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Q-default",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "done",
+        "arbiterBody": "Synthesis: global regulation is viable with safeguards.",
+        "markedParse": [
+          "Regulate through a global body with real enforcement.",
+          "Synthesis: global regulation is viable with safeguards."
+        ]
+      }
+    },
+    {
+      "name": "bg_template_dispatch",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "complete (background)",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "queuing",
+          "loading results",
+          "idle",
+          "complete (background)"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc",
+          "?session=bg123abc"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 340 tokens \u00b7 13s \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 1,
+        "posts": [
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Q-template",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0,
+              "template_id": "research"
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "done",
+        "arbiterBody": "Synthesis: global regulation is viable with safeguards.",
+        "markedParse": [
+          "Regulate through a global body with real enforcement.",
+          "Synthesis: global regulation is viable with safeguards."
+        ]
+      }
+    },
+    {
+      "name": "bg_queued_running_completed",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "complete (background)",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "queuing",
+          "background \u00b7 queued",
+          "background \u00b7 running 2s",
+          "loading results",
+          "idle",
+          "complete (background)"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc",
+          "?session=bg123abc"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 340 tokens \u00b7 13s \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 3,
+        "posts": [
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "done",
+        "arbiterBody": "Synthesis: global regulation is viable with safeguards.",
+        "markedParse": [
+          "Regulate through a global body with real enforcement.",
+          "Synthesis: global regulation is viable with safeguards."
+        ]
+      }
+    },
+    {
+      "name": "bg_partial_honest",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "partial (background)",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "queuing",
+          "loading results",
+          "idle",
+          "partial (background)"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc",
+          "?session=bg123abc"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 120 tokens \u00b7 3s \u00b7 partial \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 1,
+        "posts": [
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "failed",
+        "arbiterBody": "(no visible answer \u00b7 provider_unreachable)",
+        "markedParse": [
+          "Regulate through a global body with real enforcement."
+        ]
+      }
+    },
+    {
+      "name": "bg_failed_honest",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "failed (background)",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "queuing",
+          "loading results",
+          "idle",
+          "failed (background)"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc",
+          "?session=bg123abc"
+        ],
+        "footprint": "background run \u00b7 0 calls \u00b7 tokens unknown \u00b7 elapsed unknown \u00b7 failed \u00b7 provider_unreachable \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 1,
+        "posts": [
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "idle",
+        "scholarBody": "awaiting...",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": []
+      }
+    },
+    {
+      "name": "bg_queue_http_error",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "background error",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "queuing",
+          "background error"
+        ],
+        "locationSearch": "",
+        "historyCalls": [],
+        "footprint": "queue down",
+        "goDisabled": false,
+        "footerDisplay": "none",
+        "sessionLink": "",
+        "exportLink": "",
+        "pollCount": 0,
+        "posts": [
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "idle",
+        "scholarBody": "awaiting...",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": []
+      }
+    },
+    {
+      "name": "bg_poll_http_failure_bounded",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "background poll failed",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "queuing",
+          "background poll retrying (1/3)",
+          "background poll retrying (2/3)",
+          "background poll failed"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc"
+        ],
+        "footprint": "poll boom",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 3,
+        "posts": [
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "idle",
+        "scholarBody": "awaiting...",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": []
+      }
+    },
+    {
+      "name": "bg_unknown_status_stops",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "unknown background status: mystery",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "queuing",
+          "unknown background status: mystery"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc"
+        ],
+        "footprint": "poll returned unrecognized status 'mystery'; stopped polling.",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 1,
+        "posts": [
+          {
+            "path": "/api/council/async",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "idle",
+        "scholarBody": "awaiting...",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": []
+      }
+    },
+    {
+      "name": "fg_eof_not_complete",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "stream ended \u2014 no terminal status",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "round 1",
+          "round 1",
+          "stream ended \u2014 no terminal status"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc"
+        ],
+        "footprint": "stream ended without a terminal session status",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 0,
+        "posts": [
+          {
+            "path": "/api/council",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate globally.",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": [
+          "Regulate globally."
+        ]
+      }
+    },
+    {
+      "name": "fg_session_end_terminal",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "partial",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "round 1",
+          "round 1",
+          "partial"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc",
+          "?session=bg123abc"
+        ],
+        "footprint": "session partial \u00b7 260 tokens \u00b7 7.2s \u00b7 convergence metric unavailable   |   today: 3 calls \u00b7 42 tokens",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 0,
+        "posts": [
+          {
+            "path": "/api/council",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate globally.",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": [
+          "Regulate globally."
+        ]
+      }
+    },
+    {
+      "name": "fg_metric_unavailable_labeled",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "complete",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "round 1",
+          "round 1",
+          "complete"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc",
+          "?session=bg123abc"
+        ],
+        "footprint": "session completed \u00b7 40 tokens \u00b7 1.5s \u00b7 convergence metric unavailable   |   today: 3 calls \u00b7 42 tokens",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 0,
+        "posts": [
+          {
+            "path": "/api/council",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate globally.",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": [
+          "Regulate globally."
+        ]
+      }
+    },
+    {
+      "name": "member_end_honest",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "partial",
+        "phaseLog": [
+          "idle",
+          "classifying",
+          "round 1",
+          "round 1",
+          "partial"
+        ],
+        "locationSearch": "?session=bg123abc",
+        "historyCalls": [
+          "?session=bg123abc",
+          "?session=bg123abc"
+        ],
+        "footprint": "session partial \u00b7 0 tokens \u00b7 1.0s \u00b7 convergence metric not_requested   |   today: 3 calls \u00b7 42 tokens",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/bg123abc",
+        "exportLink": "/api/sessions/bg123abc/export.md",
+        "pollCount": 0,
+        "posts": [
+          {
+            "path": "/api/council",
+            "body": {
+              "question": "Should AGI be regulated by a global body, and if so, how?",
+              "force_all": false,
+              "skip_round2": false,
+              "skip_vote": false,
+              "max_session_tokens": 0
+            },
+            "capability": "test-capability-token-123"
+          }
+        ],
+        "scholarStatus": "failed",
+        "scholarBody": "(no visible answer \u00b7 provider_unreachable)",
+        "arbiterStatus": "idle",
+        "arbiterBody": "awaiting...",
+        "markedParse": []
+      }
+    },
+    {
+      "name": "reopen_from_url",
+      "passed": true,
+      "failures": [],
+      "evidence": {
+        "phase": "complete (background)",
+        "phaseLog": [
+          "loading results",
+          "idle",
+          "complete (background)"
+        ],
+        "locationSearch": "?session=reopen42",
+        "historyCalls": [
+          "?session=reopen42",
+          "?session=reopen42"
+        ],
+        "footprint": "background run \u00b7 2 calls \u00b7 340 tokens \u00b7 13s \u00b7 convergence metric unavailable",
+        "goDisabled": false,
+        "footerDisplay": "flex",
+        "sessionLink": "/api/sessions/reopen42",
+        "exportLink": "/api/sessions/reopen42/export.md",
+        "pollCount": 1,
+        "posts": [],
+        "scholarStatus": "done",
+        "scholarBody": "Regulate through a global body with real enforcement.",
+        "arbiterStatus": "done",
+        "arbiterBody": "Synthesis: global regulation is viable with safeguards.",
+        "markedParse": [
+          "Regulate through a global body with real enforcement.",
+          "Synthesis: global regulation is viable with safeguards."
+        ]
+      }
+    }
+  ],
+  "source": "ui-review-green",
+  "node_exit_code": 0
+}

@@ -2,9 +2,9 @@
 
 Note the deliberate aliasing: the FastAPI instance and the module are both
 named `app`, so every test imports them explicitly as `mod` / `api`. Passing
-the module to TestClient() silently looks fine and fails at request time.
+the module to authorized_client() silently looks fine and fails at request time.
 """
-from fastapi.testclient import TestClient
+from tests.conftest import authorized_client
 
 EVIL = "<script>alert(1)</script>"
 EVIL_ATTR = '<img src=x onerror="alert(2)">'
@@ -19,7 +19,7 @@ def test_sessions_page_escapes_the_question(fake_client):
     mod.db_begin_session("xss-1", EVIL)
     mod.db_save_session("xss-1", EVIL, "clean intent", ["sage"], 1.0, 1)
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         html = client.get("/sessions").text
 
     assert EVIL not in html, "raw <script> reached the page"
@@ -34,7 +34,7 @@ def test_sessions_page_escapes_model_generated_intent(fake_client):
     mod.db_begin_session("xss-2", "harmless")
     mod.db_save_session("xss-2", "harmless", EVIL_ATTR, ["sage"], 1.0, 1)
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         page = client.get("/sessions").text
 
     # Escaping keeps the literal text "onerror" (it becomes inert text); what
@@ -64,7 +64,7 @@ def test_unknown_template_returns_400_not_200(fake_client):
     """M11: error payloads were returned with a 200 status."""
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.post("/api/council/from-template",
                         json={"template": "nope", "question": "q"})
 
@@ -72,28 +72,28 @@ def test_unknown_template_returns_400_not_200(fake_client):
     assert "nope" in r.json()["error"]
 
 
-def test_template_without_question_returns_400(fake_client):
+def test_template_without_question_returns_422(fake_client):
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.post("/api/council/from-template", json={"template": "research"})
 
-    assert r.status_code == 400
+    assert r.status_code == 422
 
 
-def test_council_without_question_returns_400(fake_client):
+def test_council_without_question_returns_422(fake_client):
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.post("/api/council", json={})
 
-    assert r.status_code == 400
+    assert r.status_code == 422
 
 
 def test_unknown_template_returns_400_in_the_async_path(fake_client):
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.post("/api/council/async",
                         json={"template": "nope", "question": "q"})
 
@@ -103,7 +103,7 @@ def test_unknown_template_returns_400_in_the_async_path(fake_client):
 def test_from_template_still_streams_on_success(fake_client):
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.post("/api/council/from-template",
                         json={"template": "research", "question": "q",
                               "skip_round2": True, "skip_vote": True})

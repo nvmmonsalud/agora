@@ -1,0 +1,19 @@
+{
+  "pytest": {"tests": 303, "failures": 0, "errors": 0, "skipped": 0},
+  "m1_2_http_checks": 15,
+  "actual_browser_checks": 16,
+  "m1_1_http_checks": 22,
+  "browser_version": "154.0.8037.95",
+  "app_audit_packages": 32,
+  "optional_browser_audit_packages": 10,
+  "ui_review_red_regressions_at_6badcb2": 8,
+  "ui_review_green_node_scenarios": 21,
+  "backend_review_cases": 20,
+  "backend_independent_review": "reconciled",
+  "integrated_ui_review": "reconciled",
+  "m1_2_complete": true,
+  "final_code_commit": "f6246ccde8af4992caea8246e5eec48e51dbf509",
+  "merged_pushed_deployed": false,
+  "live_provider_calls": 0,
+  "telegram_sends": 0
+}

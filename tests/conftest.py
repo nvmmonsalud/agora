@@ -18,6 +18,18 @@ import sys
 import tempfile
 
 import pytest
+from contextlib import contextmanager
+from fastapi.testclient import TestClient as RawTestClient
+
+
+@contextmanager
+def authorized_client(api):
+    """Legacy regression tests use the real local handshake, not a guard bypass."""
+    with RawTestClient(api, base_url="http://127.0.0.1:8765") as client:
+        response = client.get("/api/local-capability", headers={"X-Agora-Bootstrap": "1"})
+        assert response.status_code == 200
+        client.headers["X-Agora-Capability"] = response.json()["token"]
+        yield client
 
 # --------------------------------------------------------------------------
 # This block MUST run before `import app` anywhere in the suite.
@@ -208,9 +220,10 @@ def tmp_db():
 
 
 @pytest.fixture(autouse=True)
-def _clean_db():
-    """Wipe tables before each test so tests never see each other's rows."""
+def _clean_db(monkeypatch):
+    """Wipe tables and disable notification transport before each test."""
     import app
+    monkeypatch.setattr(app, "_telegram_send", lambda message: False)
     app.db_init()
     conn = app.get_conn()
     try:

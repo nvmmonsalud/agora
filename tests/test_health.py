@@ -1,11 +1,11 @@
 """Smoke tests over the HTTP surface (no network, no real DB)."""
-from fastapi.testclient import TestClient
+from tests.conftest import authorized_client
 
 
 def test_health_ok(fake_client):
     from app import app
 
-    with TestClient(app) as client:
+    with authorized_client(app) as client:
         r = client.get("/health")
 
     assert r.status_code == 200
@@ -17,7 +17,7 @@ def test_health_ok(fake_client):
 def test_index_serves_the_council_ui_with_its_sanitizer(fake_client):
     from app import app
 
-    with TestClient(app) as client:
+    with authorized_client(app) as client:
         r = client.get("/")
 
     assert r.status_code == 200
@@ -29,7 +29,7 @@ def test_index_serves_the_council_ui_with_its_sanitizer(fake_client):
 def test_sessions_and_stats_pages_render(fake_client):
     from app import app
 
-    with TestClient(app) as client:
+    with authorized_client(app) as client:
         sessions = client.get("/sessions")
         stats = client.get("/stats")
 
@@ -46,7 +46,7 @@ def test_sessions_and_stats_pages_render(fake_client):
 def test_unknown_session_is_404(fake_client):
     from app import app
 
-    with TestClient(app) as client:
+    with authorized_client(app) as client:
         r = client.get("/api/sessions/does-not-exist")
 
     assert r.status_code == 404

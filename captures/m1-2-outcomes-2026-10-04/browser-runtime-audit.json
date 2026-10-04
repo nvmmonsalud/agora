@@ -1,0 +1,78 @@
+{
+  "scope": "exact installed packages in the Python environment executing this audit; excludes CDN assets",
+  "checked_packages": 10,
+  "skipped": 0,
+  "packages": [
+    {
+      "name": "anyio",
+      "version": "4.15.1",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "certifi",
+      "version": "2026.7.22",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "greenlet",
+      "version": "3.5.6",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "h11",
+      "version": "0.16.0",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "httpcore",
+      "version": "1.0.9",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "httpx",
+      "version": "0.28.1",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "idna",
+      "version": "3.20",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "playwright",
+      "version": "1.55.0",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "pyee",
+      "version": "13.0.1",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    },
+    {
+      "name": "typing_extensions",
+      "version": "4.16.0",
+      "osv_ids": [],
+      "pypi_ids": [],
+      "yanked": false
+    }
+  ],
+  "known_advisories": 0
+}

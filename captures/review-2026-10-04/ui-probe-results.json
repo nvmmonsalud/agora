@@ -1,0 +1,63 @@
+[
+  {
+    "name": "background_default",
+    "requests": [
+      "/api/council"
+    ],
+    "controls": [
+      true,
+      false
+    ],
+    "phases": [
+      "classifying",
+      "queuing",
+      "background error"
+    ],
+    "error": null
+  },
+  {
+    "name": "background_template",
+    "requests": [
+      "/api/council/from-template"
+    ],
+    "controls": [
+      true,
+      false
+    ],
+    "phases": [
+      "classifying",
+      "queuing",
+      "background error"
+    ],
+    "error": null
+  },
+  {
+    "name": "foreground_network_failure",
+    "requests": [
+      "/api/council"
+    ],
+    "controls": [
+      true
+    ],
+    "phases": [
+      "classifying"
+    ],
+    "error": "scratch network failure"
+  },
+  {
+    "name": "foreground_http_400",
+    "requests": [
+      "/api/council",
+      "/api/quota"
+    ],
+    "controls": [
+      true,
+      false
+    ],
+    "phases": [
+      "classifying",
+      "complete"
+    ],
+    "error": null
+  }
+]

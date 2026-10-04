@@ -1,7 +1,17 @@
 # DEMO — Agora, for a mentor walkthrough
 
-Everything below is verified behaviour, not aspiration. Numbers are from real
-runs; where something is a limitation, it says so.
+Historical demonstration numbers below are from the original real-provider runs,
+not re-measured after M1.2. Offline release verification is separate from latency
+and quality claims; it uses fake providers and does not spend quota.
+
+**M1.2 walkthrough note:** Background now works for auto-routed and curated
+councils. Reopen `?session=<id>` to observe the same run without another job.
+Show the terminal outcome (`completed`, `partial`, `failed`, `cancelled`,
+`interrupted`, or `legacy_unverified`), not just EOF. Partial exports retain usable
+text; missing duration/usage are labeled unavailable. Restart does not resume
+paid work or certify unfinished work as completed. Reasoning-only output is not
+presented as a final answer. Voting/tally and complete usage accounting are still
+M1.3/M1.4 limitations, even when a run's required stages completed.
 
 **Total runtime:** ~4 minutes on the fast path (`essay-grade`). ~9 minutes if you
 also show the full-council variant — measured 195s + 233s for its two runs.
@@ -37,18 +47,29 @@ kill $(lsof -ntP -iTCP:8765 -sTCP:LISTEN) 2>/dev/null   # clear any stale server
 Then, in a second terminal:
 
 ```bash
-# 1. Is the quota healthy? (free tier resets every 5h / 7d)
-curl -s http://127.0.0.1:8765/api/quota
-#    expect: {"total_calls": N, ...}   — you need ~15 calls of headroom
-
-# 2. WARM-UP RUN. The arbiter cold-starts in 65-130s the first time it is used.
-#    Do one throwaway run so the demo isn't spent staring at a cold start.
-curl -s -N --max-time 300 -X POST http://127.0.0.1:8765/api/council \
-  -H "Content-Type: application/json" \
-  -d '{"question":"warm up","skip_round2":true,"skip_vote":true}' | tail -3
+# Is the quota healthy? Keep the launch capability in memory, not shell history.
+./.venv/bin/python -c '
+import httpx
+with httpx.Client(base_url="http://127.0.0.1:8765", trust_env=False) as client:
+    bootstrap = client.get("/api/local-capability", headers={"X-Agora-Bootstrap": "1"})
+    bootstrap.raise_for_status()
+    client.headers["X-Agora-Capability"] = bootstrap.json()["token"]
+    quota = client.get("/api/quota")
+    quota.raise_for_status()
+    print(quota.json())
+'
+# You need ~15 calls of headroom. This reads quota; it makes no provider call.
 ```
 
-**Open two tabs:** the council UI, and `http://127.0.0.1:8765/stats`.
+**Open the council UI first**, then `http://127.0.0.1:8765/stats` in a second tab.
+The UI performs the local-capability handshake; the read-only cookie makes links work.
+For a deliberate live warm-up, use the UI with question `warm up`, skip round 2
+and skip voting. This spends provider quota; the offline tests below do not.
+
+M1.1 protects localhost from unauthorized browser requests, **not public hosting**.
+Use the normal foreground UI for this demo: background UI dispatch remains broken
+until M1.2 (the async API itself works). Don't use the unprotected historical curl
+POST examples; they now correctly fail without a capability header.
 
 **The demo question — paste this into the box:**
 `Should a three-person startup use microservices or a monolith?`
@@ -267,7 +288,7 @@ refuse-to-fake-a-winner behaviour, caught on live data rather than in a test.
 
 ## 5. What's deliberately NOT built (say it before they find it)
 
-- **No auth, localhost only.** Deploying needs auth first — we haven't.
+- **Local capability, localhost only.** M1.1 blocks hostile browser requests; it is not user authentication. Public hosting still needs auth and ownership checks.
 - **Cloud models only.** No offline mode; the council is serial because of the
   free tier's single concurrency slot.
 - **The convergence scale is uncalibrated** across models *and* across councils.

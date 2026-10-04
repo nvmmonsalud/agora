@@ -3,6 +3,7 @@
 ## Project Structure & Module Organization
 Agora is a local FastAPI application that streams model deliberations over Server-Sent Events and stores sessions in SQLite.
 - `app.py`: API routes, orchestration, persistence, and the inline HTML/CSS/JavaScript UI.
+- `agora/security.py`: local trust boundary, strict request schemas, and shared image validation.
 - `templates.py`: curated council definitions and member overrides.
 - `notify.py`: optional Telegram notifications; `verify_models.py`: live provider connectivity probes.
 - `tests/`: automated tests and shared fake-client fixtures in `conftest.py`.

@@ -34,11 +34,11 @@ def test_usage_accumulates_per_model(fake_client):
 
 
 def test_quota_endpoint(fake_client):
-    from fastapi.testclient import TestClient
+    from tests.conftest import authorized_client
 
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         r = client.get("/api/quota")
 
     assert r.status_code == 200
@@ -88,11 +88,11 @@ def test_stats_page_shows_today(fake_client):
     import app
 
     app.db_record_usage("gemma4:31b", 42)
-    from fastapi.testclient import TestClient
+    from tests.conftest import authorized_client
 
     from app import app as api
 
-    with TestClient(api) as client:
+    with authorized_client(api) as client:
         page = client.get("/stats").text
 
     assert "Today" in page
