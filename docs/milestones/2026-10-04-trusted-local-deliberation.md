@@ -1,6 +1,6 @@
 # Milestone M1 — Trusted Local Deliberation
 
-Created 2026-10-04 JST. **Status: M1.1 implemented and verified. M1.2 implemented, verified and review findings reconciled on local branch `fix/agora-m1-2-run-outcomes` (not merged/deployed). M1.3–M1.6 not started.**
+Created 2026-10-04 JST. **M1.1–M1.2 merged through PR #1 at `0f92322b619cfb3fe315f4995edda1f811c85ab2` and freshly smoke-tested. M1.3 implemented and review findings reconciled on `fix/agora-m1-3-ballot-parity`: 336 tests, 49 HTTP checks, 24 actual Chrome checks. See the M1.3 implementation report; shipping authorized, with fresh merged-main verification required. M1.4–M1.6 not started. No deployment or live migration.**
 
 Baseline: `599c4e6`, 93 passing offline tests. Local artifact on `docs/agora-review-2026-10-04`; no GitHub milestone, issue, due date or assignee was created.
 

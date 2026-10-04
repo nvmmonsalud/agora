@@ -91,7 +91,7 @@ capability to a redirected target.
   Public `/health` no longer discloses the DB path. API docs UI is disabled.
 
 The CDN asset/CSP and notification privacy hardening, workload scheduling,
-voting and full usage-accounting corrections remain subsequent M1 work packages.
+and full usage-accounting corrections remain subsequent M1 work packages. Voting invariants are covered by M1.3 below.
 
 ### Durable outcomes and background mode (M1.2)
 
@@ -125,8 +125,8 @@ an unavailable requested metric makes an otherwise usable run partial.
 
 Partial and legacy exports work with missing duration/usage, explicitly labeled
 **unavailable**. Null is not an observed zero. Counts remain **recorded subtotals**,
-not a billing guarantee: complete every-call usage and vote/tally parity are still
-M1.3/M1.4 work. Background notifications use the persisted outcome, not a generic
+not a billing guarantee: complete every-call usage is still M1.4 work. Vote/tally
+parity is covered by M1.3. Background notifications use the persisted outcome, not a generic
 "done" message; privacy/opt-in notification changes are deferred to M1.6.
 
 On launch, additive migration preserves old values and labels old outcomes
@@ -157,9 +157,48 @@ minutes for a full five-member two-round debate. The Arbiter cold-starts in
 
 ### Voting is peer ranking, not a popularity contest
 
-Each member returns an ordered ranking of the *other* members, best first. The
-server drops any self-entry and any member who produced no round-1 text, so the
-guarantee does not depend on the model obeying the prompt. The panel shows:
+Each eligible round-1 speaker (except the synthesizing Arbiter) returns a bounded
+ordered ranking of the *other* eligible answers, best first. A candidate needs a
+**completed, visible, nonblank round-1 answer**; failed, no-answer, partial, skipped,
+non-speaker and historical-unverified answers are not certified. Partial text
+remains in the transcript/export but is deliberately not votable.
+
+### Canonical ballot contract (M1.3)
+
+- The candidate set and selected template names freeze once, after round 1.
+  Every voter sees every candidate, **including Arbiter**, with the same
+  **300-character visible-answer excerpt**. This is bounded context, not a claim
+  that truncated excerpts capture the entire answer.
+- Ranking JSON must have valid types: at most **32 IDs**, each **1–64 characters**,
+  and a string reason of at most **2,000 characters**. Unknown/conflicting fields
+  are rejected. Historical single-choice `{voted_for, reason}` model output is
+  explicitly accepted; values are not coerced into strings or lists.
+- Stable de-duplication and self/unknown/ineligible filtering happen server-side.
+  Invalid or empty normalized ballots are not counted as valid voters. Safe
+  invalid/unavailable labels and the canonical absent-voter caveat remain visible
+  on live/replay/export, without rendering raw model diagnostics.
+- SSE, replay `/votes`, session `vote_summary`/`vote_tally`, Markdown canonical
+  ballot JSON, and the inline UI share one aggregate. With N frozen candidates,
+  zero-based rank r earns N−r points; the scale never shrinks to mentioned IDs.
+- A first-choice tie has **no leader**; zero valid peer ballots has **no winner**.
+  Template-named human buttons offer only eligible answers.
+- Your authorized human vote is one **transactionally replaceable** ballot. It
+  appears separately as `human_vote` and never changes peer plurality, points,
+  matrix, leader, consensus or valid-voter count. Late vote callbacks cannot
+  overwrite a newer displayed session.
+- Additive ballot versioning preserves historical duplicate rows as version 0.
+  They appear as `legacy_votes`/**unverified**, not a guessed candidate set or
+  certified aggregate. New human voting on uncertifiable history returns 409;
+  missing sessions return 404 and ineligible nominations return 422.
+- `skip_vote` skips peer requests, not candidate certification. A stored run still
+  exposes its eligible set and empty peer measurement; authorized human feedback
+  is possible once that set exists. No model calls are added for human feedback.
+
+Evidence and reproducible fake-provider HTTP/Chrome journeys:
+[`captures/m1-3-voting-2026-10-04`](captures/m1-3-voting-2026-10-04).
+No live migration, model call or Telegram send was performed for this package.
+
+The panel shows:
 
 - **first-choice nominations** (plurality) and rank-aggregate (Borda) points
 - the full **who-endorsed-whom matrix**
@@ -244,7 +283,7 @@ discriminates.
 | GET | `/api/council/async/{id}` | Poll a background deliberation |
 | GET | `/api/templates` | The curated council catalogue |
 | POST | `/api/upload` | Accept an image, return a data URL for the Seer |
-| POST | `/api/sessions/{id}/vote` | Cast a human vote |
+| POST | `/api/sessions/{id}/vote` | Replace the separate human vote for an eligible answer |
 | GET | `/api/sessions/{id}/votes` | Votes + the consensus aggregate (same numbers as the live stream) |
 | GET | `/api/sessions/{id}` | Session JSON |
 | GET | `/api/sessions/{id}/export.md` | Markdown export with attribution |
@@ -292,14 +331,14 @@ mid-deliberation leaves a valid session rather than orphaned responses.
 - **`tokens_estimated`** marks rows written before that fix; those hold chunk
   counts, not tokens. `db_stats` **excludes** them from token sums and reports how
   many there are, instead of averaging two different scales together.
-- **`/api/quota`** is the ledger of every LLM call for the day. A deliberation is
-  8+ calls and the free tier resets every 5h/7d, so this is the number that tells
-  you whether the next question will 429.
+- **`/api/quota`** reports recorded daily call/token subtotals, not complete
+  every-call billing or a guarantee the next request will avoid 429. Failed or
+  invalid parse calls can be missing before M1.4; phase-wide budgets remain soft.
 
 ## Tests
 
 ```bash
-./.venv/bin/python -m pytest        # 91 tests, ~1.6s
+./.venv/bin/python -m pytest -o addopts='' -q  # 336 offline tests after M1.3 review reconciliation
 ```
 
 The suite makes **zero network calls** and **never opens the live database**: it

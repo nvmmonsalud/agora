@@ -1,0 +1,58 @@
+{
+  "review_status": "spec review reconciled; parent quality review completed; second delegate unknown, not counted as passed",
+  "code_revision": "c87086787bfd7fd61392f633e65c0748dd3edd00",
+  "base_revision": "0f92322b619cfb3fe315f4995edda1f811c85ab2",
+  "baseline_red": {
+    "tests": 26,
+    "failures": 26,
+    "errors": 0,
+    "skipped": 0
+  },
+  "review_red": {
+    "tests": 11,
+    "failures": 7,
+    "errors": 0,
+    "skipped": 0
+  },
+  "full_green": {
+    "tests": 336,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "checks": {
+    "voting_http": 12,
+    "voting_chrome": 8,
+    "security_http": 22,
+    "lifecycle_http": 15,
+    "lifecycle_chrome": 16
+  },
+  "http_total": 49,
+  "chrome_total": 24,
+  "advisory_audits": {
+    "osv-audit": {
+      "dependencies": 32,
+      "known_advisories": 0,
+      "skipped": 0
+    },
+    "pypi-audit": {
+      "dependencies": 32,
+      "known_advisories": 0,
+      "skipped": 0
+    },
+    "browser-osv-audit": {
+      "dependencies": 10,
+      "known_advisories": 0,
+      "skipped": 0
+    },
+    "browser-pypi-audit": {
+      "dependencies": 10,
+      "known_advisories": 0,
+      "skipped": 0
+    }
+  },
+  "cdn_audit_included": false,
+  "live_provider_calls": 0,
+  "telegram_sends": 0,
+  "live_database_unchanged": true
+}

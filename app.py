@@ -24,6 +24,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import AsyncGenerator, Optional
 from agora.outcomes import MemberOutcome, RunOutcome, TERMINAL_STATUSES
+from agora.voting import normalize_ballot, aggregate_rankings, ANSWER_EXCERPT_CHARS
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
@@ -164,6 +165,12 @@ def db_init():
     vcols = {r["name"] for r in conn.execute("PRAGMA table_info(votes)")}
     if "ranking" not in vcols:
         conn.execute("ALTER TABLE votes ADD COLUMN ranking TEXT")
+    if "ballot_version" not in vcols:
+        conn.execute("ALTER TABLE votes ADD COLUMN ballot_version INTEGER NOT NULL DEFAULT 0")
+    # Historical duplicates remain version 0; never delete/rewrite them to add
+    # uniqueness. Only new, explicitly canonical ballots share this index.
+    conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_ballot "
+                 "ON votes(session_id, voter_id) WHERE ballot_version=1")
     scols = {r["name"] for r in conn.execute("PRAGMA table_info(sessions)")}
     for col, decl in (("agreement_before", "REAL"), ("agreement_after", "REAL"),
                       ("fault_line", "TEXT")):
@@ -176,6 +183,8 @@ def db_init():
         ("started_at", "REAL"), ("finished_at", "REAL"),
         ("error_code", "TEXT"), ("outcome_version", "INTEGER DEFAULT 0"),
         ("metric_status", "TEXT NOT NULL DEFAULT 'unavailable'"),
+        ("eligible_candidate_ids", "TEXT"),
+        ("ballot_names", "TEXT"), ("ballot_version", "INTEGER NOT NULL DEFAULT 0"),
     ):
         if col not in scols:
             conn.execute(f"ALTER TABLE sessions ADD COLUMN {col} {decl}")
@@ -394,6 +403,8 @@ def db_get_session(session_id: str) -> Optional[dict]:
         "started_at": session["started_at"], "finished_at": session["finished_at"],
         "error_code": session["error_code"], "outcome_version": session["outcome_version"],
         "metric_status": session["metric_status"],
+        "eligible_candidate_ids": json.loads(session["eligible_candidate_ids"]) if session["eligible_candidate_ids"] is not None else None,
+        "ballot_version": session["ballot_version"],
         "responses": [dict(r) for r in responses],
     }
 
@@ -409,6 +420,104 @@ def db_save_vote(session_id: str, voter_id: str, voted_for_id: str, reason: str 
         conn.commit()
     finally:
         conn.close()
+
+
+def db_store_eligibility(session_id: str):
+    """Freeze completed visible R1 candidates once; never infer legacy success."""
+    conn = get_conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        session = conn.execute("SELECT status, outcome_version, ballot_version FROM sessions WHERE id=?", (session_id,)).fetchone()
+        if not session or session["status"] != "running" or session["outcome_version"] != 1:
+            raise ValueError("eligibility requires an active verified run")
+        if session["ballot_version"] == 0:
+            rows = conn.execute("SELECT member_id, member_name, text, status, answer_kind FROM responses WHERE session_id=? AND round=1 ORDER BY id", (session_id,)).fetchall()
+            names = {r["member_id"]: r["member_name"] for r in rows
+                     if r["member_id"] in COUNCIL_BY_ID and r["status"] == "completed"
+                     and r["answer_kind"] == "visible" and r["text"].strip()}
+            conn.execute("UPDATE sessions SET eligible_candidate_ids=?, ballot_names=?, ballot_version=1 WHERE id=?",
+                         (json.dumps(sorted(names)), json.dumps(names), session_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_save_ballot(session_id: str, voter_id: str, payload: dict):
+    """One canonical ballot per voter, replaced atomically under the frozen set.
+
+    Peer ballots are run-owned and cannot arrive after terminalization. Human
+    replacement is intentional local feedback, stored separately from peers.
+    """
+    conn = get_conn()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        session = conn.execute("SELECT status, ballot_version, eligible_candidate_ids FROM sessions WHERE id=?", (session_id,)).fetchone()
+        if session is None:
+            raise HTTPException(404, "session not found")
+        if session["ballot_version"] != 1:
+            raise HTTPException(409, "ballot eligibility unavailable or unverified")
+        valid = json.loads(session["eligible_candidate_ids"])
+        if voter_id != "human" and (session["status"] != "running" or voter_id not in valid):
+            raise HTTPException(409, "peer voter is not active and eligible")
+        try:
+            ballot = normalize_ballot(payload, voter_id, valid)
+        except ValueError as exc:
+            raise HTTPException(422, "invalid ballot fields") from exc
+        if not ballot["ranking"]:
+            raise HTTPException(422, "no eligible answer ranked")
+        conn.execute(
+            "INSERT INTO votes (session_id,voter_id,voted_for_id,reason,created_at,ranking,ballot_version) "
+            "VALUES (?,?,?,?,?,?,1) ON CONFLICT(session_id,voter_id) WHERE ballot_version=1 "
+            "DO UPDATE SET voted_for_id=excluded.voted_for_id,reason=excluded.reason,"
+            "created_at=excluded.created_at,ranking=excluded.ranking",
+            (session_id, voter_id, ballot["ranking"][0], ballot["reason"], time.time(), json.dumps(ballot["ranking"])),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def db_vote_summary(session_id: str) -> Optional[dict]:
+    """One consistent read snapshot and one scoring owner for all projections."""
+    conn = get_conn()
+    try:
+        conn.execute("BEGIN")
+        session = conn.execute("SELECT eligible_candidate_ids,ballot_names,ballot_version,options FROM sessions WHERE id=?", (session_id,)).fetchone()
+        if session is None:
+            return None
+        rows = [dict(r) for r in conn.execute("SELECT voter_id,voted_for_id,reason,created_at,ranking,ballot_version FROM votes WHERE session_id=? ORDER BY created_at,id", (session_id,))]
+    finally:
+        conn.close()
+    verified = session["ballot_version"] == 1
+    valid = json.loads(session["eligible_candidate_ids"]) if verified else []
+    names = json.loads(session["ballot_names"]) if verified else {}
+    options = json.loads(session["options"] or "{}") if verified else {}
+    ballots, human = {}, None
+    for row in rows:
+        if row["ballot_version"] != 1 or not verified:
+            continue
+        voter = row["voter_id"]
+        if voter != "human" and voter not in valid:
+            continue
+        try:
+            ballot = normalize_ballot({"ranking": json.loads(row["ranking"]), "reason": row["reason"]}, voter, valid)
+        except (ValueError, TypeError):
+            continue
+        if not ballot["ranking"]:
+            continue
+        row = {**row, "voted_for_id": ballot["ranking"][0], "ranking": json.dumps(ballot["ranking"]), "reason": ballot["reason"]}
+        if voter == "human":
+            human = row
+        else:
+            ballots[voter] = row
+    agg = aggregate_rankings({voter: json.loads(row["ranking"]) for voter, row in ballots.items()}, valid)
+    return {"session_id": session_id, **agg, "tally": agg["plurality"],
+            "names": names, "eligible_candidate_ids": valid, "ballot_version": session["ballot_version"],
+            "ballot_status": "verified" if verified else "unverified",
+            "unavailable_voter_ids": [v for v in valid if v != "arbiter" and v not in ballots]
+                                     if verified and not options.get("skip_vote") else [],
+            "votes": list(ballots.values()) + ([human] if human else []), "human_vote": human,
+            "legacy_votes": [row for row in rows if row["ballot_version"] != 1]}
 
 
 def db_save_consensus(session_id: str, before, after, fault_line: str):
@@ -428,7 +537,7 @@ def db_get_votes(session_id: str) -> list:
     conn = get_conn()
     try:
         rows = conn.execute(
-            "SELECT voter_id, voted_for_id, reason, created_at, ranking FROM votes WHERE session_id = ? ORDER BY created_at",
+            "SELECT voter_id, voted_for_id, reason, created_at, ranking, ballot_version FROM votes WHERE session_id = ? ORDER BY created_at, id",
             (session_id,)
         ).fetchall()
     finally:
@@ -1010,6 +1119,7 @@ function reset() {
   document.getElementById("consensus-panel").style.display = "none";
   document.getElementById("vote-detail").innerHTML = "";
   document.getElementById("vote-buttons").innerHTML = "";
+  document.getElementById("vote-status").textContent = "";
   setPhase("idle");
   applyCouncilSkin(null);
   window._sessTokens = 0;
@@ -1267,31 +1377,35 @@ document.getElementById("img").onchange = async (e) => {
 };
 
 // Human vote cast
+let humanVoteGeneration = 0;
 async function castVote(memberId) {
-  if (!window._currentSessionId) return;
+  const sid = window._currentSessionId;
+  if (!sid) return;
+  const generation = displayGeneration;
+  const voteGeneration = ++humanVoteGeneration;
+  const ownsDisplay = () => generation === displayGeneration &&
+    sid === window._currentSessionId && voteGeneration === humanVoteGeneration;
   const reason = document.getElementById("vote-reason").value.trim();
   document.getElementById("vote-status").textContent = "submitting...";
   try {
-    const resp = await agoraFetch(`/api/sessions/${window._currentSessionId}/vote`, {
-      method: "POST",
-      headers: {"Content-Type": "application/json"},
+    const resp = await agoraFetch(`/api/sessions/${encodeURIComponent(sid)}/vote`, {
+      method: "POST", headers: {"Content-Type": "application/json"},
       body: JSON.stringify({voted_for_id: memberId, reason: reason}),
     });
     const data = await resp.json();
-    if (data.ok) {
-      document.getElementById("vote-status").textContent = `Your vote for ${memberId} recorded`;
-      // Refresh tally
-      const tallyResp = await agoraFetch(`/api/sessions/${window._currentSessionId}/votes`);
-      const tallyData = await tallyResp.json();
-      const items = Object.entries(tallyData.tally || {}).sort((a,b)=>b[1]-a[1]);
-      let html = "<strong>Peer endorsements (incl. your vote):</strong> ";
-      html += items.map(([id, n]) => `<span style="margin-right:12px">${esc(nameOf(id))}: ${n}</span>`).join("");
-      document.getElementById("vote-tally").innerHTML = html;
-    } else {
-      document.getElementById("vote-status").textContent = (data.error || "failed");
+    if (!ownsDisplay()) return;
+    if (!resp.ok || !data.ok) {
+      document.getElementById("vote-status").textContent = data.error ||
+        (typeof data.detail === "string" ? data.detail : "vote rejected");
+      return;
     }
+    const tallyResp = await agoraFetch(`/api/sessions/${encodeURIComponent(sid)}/votes`);
+    const tallyData = await tallyResp.json();
+    if (!ownsDisplay()) return;
+    if (!tallyResp.ok) throw new Error("vote saved; tally refresh unavailable");
+    handleEvent(Object.assign({type: "voting_tally"}, tallyData));
   } catch (err) {
-    document.getElementById("vote-status").textContent = err.message;
+    if (ownsDisplay()) document.getElementById("vote-status").textContent = err.message;
   }
 }
 
@@ -1440,7 +1554,7 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
 
   rememberSession(session.id);
 
-  if (votes && votes.n_voters) {
+  if (votes && (votes.n_voters || votes.ballot_version === 1 || votes.ballot_status === "unverified")) {
     document.getElementById("voting-panel").style.display = "block";
     handleEvent(Object.assign({type: "voting_tally"}, votes));
   }
@@ -1516,6 +1630,15 @@ function handleEvent(evt) {
     document.getElementById("vote-tally").textContent = "Members are voting...";
     return;
   }
+  if (evt.type === "vote_invalid" || evt.type === "vote_error") {
+    document.getElementById("voting-panel").style.display = "block";
+    const div = document.createElement("div");
+    div.style.color = "var(--warn)";
+    const label = evt.type === "vote_invalid" ? "Invalid ballot — not counted" : "Vote unavailable — not counted";
+    div.textContent = `${nameOf(evt.voter)}: ${label}`;
+    document.getElementById("vote-detail").appendChild(div);
+    return;
+  }
   if (evt.type === "vote_done") {
     const detail = document.getElementById("vote-detail");
     const div = document.createElement("div");
@@ -1526,9 +1649,18 @@ function handleEvent(evt) {
     return;
   }
   if (evt.type === "voting_tally") {
+    window._councilNames = Object.assign({}, window._councilNames, evt.names || {});
+    const eligible = [...new Set(evt.eligible_candidate_ids || [])]
+      .filter(id => council.some(m => m.id === id));
     const plural = evt.plurality || {};
     let html = "";
-    if (evt.leader) {
+    if (evt.ballot_status === "unverified") {
+      html += "<div>Historical ballot eligibility is unverified; no certified tally or voting controls.</div>";
+    } else if (!eligible.length && !evt.n_voters) {
+      html += "<div>No eligible answers — no peer consensus or human vote.</div>";
+    } else if (!evt.n_voters) {
+      html += "<div>No valid peer ballots — no winner.</div>";
+    } else if (evt.leader) {
       html += `<div style="margin-bottom:12px">Most endorsed: <strong>${esc(nameOf(evt.leader))}</strong>`
             + ` — ${plural[evt.leader]} of ${evt.n_voters} first-choice nominations</div>`;
     } else {
@@ -1550,19 +1682,27 @@ function handleEvent(evt) {
             + borda.map(([id, p]) => `${esc(nameOf(id))} ${p}`).join(" · ")
             + ` — self-nominations excluded</div>`;
     }
+    if ((evt.unavailable_voter_ids || []).length) {
+      html += `<div class="caveat">No counted peer ballot: `
+            + evt.unavailable_voter_ids.map(id => esc(nameOf(id))).join(", ") + `</div>`;
+    }
     document.getElementById("vote-tally").innerHTML = html;
     // Populate human vote buttons
     const btnContainer = document.getElementById("vote-buttons");
     btnContainer.innerHTML = "";
-    council.forEach(m => {
+    eligible.forEach(id => {
       const btn = document.createElement("button");
       btn.className = "alt";
       btn.style.padding = "4px 10px";
       btn.style.fontSize = "12px";
-      btn.textContent = m.name;
-      btn.onclick = () => castVote(m.id);
+      btn.dataset.memberId = id;
+      btn.textContent = nameOf(id);
+      btn.onclick = () => castVote(id);
       btnContainer.appendChild(btn);
     });
+    const human = evt.human_vote;
+    document.getElementById("vote-status").textContent = human
+      ? `Your vote: ${nameOf(human.voted_for_id)} — separate from peer consensus` : "";
     return;
   }
   if (evt.type === "skip" && evt.phase === "vote") {
@@ -1906,12 +2046,12 @@ async def get_session(session_id: str):
     data = db_get_session(session_id)
     if not data:
         return JSONResponse({"error": "not found"}, status_code=404)
-    data["votes"] = db_get_votes(session_id)
-    # Add tally
-    tally = {}
-    for v in data["votes"]:
-        tally[v["voted_for_id"]] = tally.get(v["voted_for_id"], 0) + 1
-    data["vote_tally"] = tally
+    summary = db_vote_summary(session_id)
+    data["votes"] = summary["votes"]
+    data["vote_tally"] = summary["plurality"]
+    data["vote_summary"] = summary
+    data["ballot_version"] = summary["ballot_version"]
+    data["eligible_candidate_ids"] = summary["eligible_candidate_ids"] if summary["ballot_version"] == 1 else None
     return JSONResponse(data)
 
 
@@ -1959,37 +2099,33 @@ async def export_session(session_id: str):
             md.append(f"- Main fault line: {data['fault_line']}")
         md.append("")
 
-    # Peer endorsements (members rank each other; self-nominations are dropped)
-    votes = db_get_votes(data["id"])
-    if votes:
-        member_votes = [v for v in votes if v["voter_id"] != "human"]
-        human_votes = [v for v in votes if v["voter_id"] == "human"]
-        if member_votes:
-            md.append("\n## Peer Endorsements\n")
-            md.append("\n### Rankings (best first)\n")
-            plurality = {}
-            for v in member_votes:
-                try:
-                    ranked = json.loads(v["ranking"]) if v.get("ranking") else [v["voted_for_id"]]
-                except (ValueError, TypeError):
-                    ranked = [v["voted_for_id"]]
-                md.append(f"- **{v['voter_id']}**: {' → '.join(ranked)}")
-                md.append(f"  - _{v.get('reason', '')}_")
-                if ranked:
-                    plurality[ranked[0]] = plurality.get(ranked[0], 0) + 1
-            if plurality:
-                md.append("\n### First-choice tally\n")
-                for mid, count in sorted(plurality.items(), key=lambda x: -x[1]):
-                    md.append(f"- **{mid}**: {count}")
-                leaders = [m for m, c in plurality.items() if c == max(plurality.values())]
-                if len(leaders) == 1:
-                    md.append(f"\n**Most endorsed:** {leaders[0]}\n")
-                else:
-                    md.append(f"\n**No clear consensus** — {len(leaders)}-way split\n")
-        if human_votes:
-            md.append("\n### Your vote\n")
-            for v in human_votes:
-                md.append(f"- **{v['voted_for_id']}**: \"{v.get('reason', '')}\"")
+    # Every view uses the frozen candidate universe and normalized ballots.
+    summary = db_vote_summary(session_id)
+    md.append("\n## Peer Endorsements\n")
+    md.append(f"**Ballot status:** {summary['ballot_status']}  ")
+    md.append(f"**Eligible answers:** {', '.join(summary['eligible_candidate_ids']) or 'none'}  ")
+    md.append("Peer consensus excludes your separate, replaceable human vote.\n")
+    if summary["unavailable_voter_ids"]:
+        md.append("No counted peer ballot: " + ", ".join(summary["unavailable_voter_ids"]) + "\n")
+    for voter, ranked in summary["matrix"].items():
+        md.append(f"- **{voter}**: {' → '.join(ranked)}")
+    md.append("\n### First-choice tally\n")
+    for cid, count in summary["plurality"].items():
+        md.append(f"- **{cid}**: {count}")
+    md.append("\n### Rank-aggregate points\n")
+    for cid, points in summary["borda"].items():
+        md.append(f"- **{cid}**: {points}")
+    md.append(f"\n**Consensus:** {summary['consensus']}")
+    if summary["leader"]:
+        md.append(f"**Most endorsed:** {summary['leader']}")
+    if summary["human_vote"]:
+        vote = summary["human_vote"]
+        md.append(f"\n### Your vote\n\n- **{vote['voted_for_id']}**: {html.escape(vote['reason'])}")
+    if summary["legacy_votes"]:
+        md.append("\nHistorical ballot rows are preserved as unverified diagnostics; they are not rescored or counted.\n")
+    # Machine-readable parity witness, generated by the same canonical owner.
+    md.append("\n### Canonical ballot data\n")
+    md.append("```json\n" + json.dumps(summary, ensure_ascii=True, sort_keys=True, indent=2) + "\n```")
     return StreamingResponse(iter(["\n".join(md)]), media_type="text/markdown",
                              headers={"Content-Disposition": f'attachment; filename="agora-{session_id[:8]}.md"'})
 
@@ -2498,7 +2634,7 @@ VOTING_PROMPT = """You are {voter_name}, a member of a council that just deliber
 
 Topic: {question}
 
-What each member said:
+What each member said (each visible answer is equally truncated to {excerpt_chars} characters):
 {voices}
 
 Now RANK the members whose answers you found most compelling, BEST FIRST. Order
@@ -2511,44 +2647,7 @@ Rank only from these member IDs: {valid_ids}
 JSON:"""
 
 
-def aggregate_rankings(rankings: dict, valid_ids: list) -> dict:
-    """Aggregate peer rankings into a consensus read.
 
-    Position p (0-based) earns (len(valid_ids) - p) points and unranked members
-    earn 0, so every voter is scored on one consistent scale.
-
-    `leader` is deliberately None when first-choice nominations tie. A council
-    that split 1-1-1 did not agree, and dressing that up as a winner is exactly
-    the kind of thing that falls apart under questioning.
-    """
-    n = len(valid_ids)
-    borda = {cid: 0 for cid in valid_ids}
-    plurality = {cid: 0 for cid in valid_ids}
-    matrix = {}
-    for voter_id, ranked in rankings.items():
-        matrix[voter_id] = list(ranked)
-        if ranked:
-            plurality[ranked[0]] += 1
-        for position, cid in enumerate(ranked):
-            borda[cid] += max(0, n - position)
-
-    top = max(plurality.values()) if plurality else 0
-    leaders = [cid for cid, count in plurality.items() if count == top and count > 0]
-    if len(leaders) == 1:
-        leader, consensus = leaders[0], "clear"
-    elif len(leaders) > 1:
-        leader, consensus = None, "split"
-    else:
-        leader, consensus = None, "none"
-
-    return {
-        "plurality": {k: v for k, v in plurality.items() if v},
-        "borda": {k: v for k, v in borda.items() if v},
-        "matrix": matrix,
-        "leader": leader,
-        "consensus": consensus,
-        "n_voters": len(rankings),
-    }
 
 
 def _display_name(member_id: str, overrides: dict) -> str:
@@ -2791,26 +2890,24 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
             arbiter_r1_text = full_text
 
-    # Voting phase: each member votes on the best response (if round-1 voices exist)
-    if not skip_vote and round1_voices:
+    # Freeze R1 candidacy even when peer voting is skipped by request.
+    db_store_eligibility(session_id)
+    # Voting phase: completed R1 answerers rank peers; Arbiter is synthesis only.
+    if not skip_vote:
         event_id += 1
         yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_start'})}\n\n"
         # Use only round-1 voices (not full debate) for clarity
         # Apply overrides so template-customized names show up in voting
         voters = [{**m, **(overrides.get(m["id"]) or {})} for m in round1_members]
-        # Only members who actually produced round-1 text are votable. The
-        # arbiter used to be whitelisted unconditionally, so a vote could land on
-        # an arbiter that had been budget-skipped or had errored — a "winner"
-        # that never appeared in the transcript.
-        valid_ids = sorted(round1_voices.keys())
-        if arbiter_r1_text.strip():
-            valid_ids = sorted(set(valid_ids) | {"arbiter"})
+        # Vote only on completed, visible round-1 answers. Partial prefixes
+        # remain exportable, but are deliberately not certified candidates.
+        valid_ids = db_vote_summary(session_id)["eligible_candidate_ids"]
+        voters = [voter for voter in voters if voter["id"] in valid_ids]
+        answers = {**round1_voices, "arbiter": arbiter_r1_text}
         vote_voices_block = "\n".join(
-            f"- {_display_name(mid, overrides)} ({mid}): {voice[:300]}"  # truncate to keep tokens low
-            for mid, voice in round1_voices.items()
+            f"- {_display_name(mid, overrides)} ({mid}): {answers[mid].strip()[:ANSWER_EXCERPT_CHARS]}"
+            for mid in valid_ids
         )
-        # voter_id -> ordered list of member ids this voter endorsed, best first
-        rankings = {}
         for voter in voters:
             if budget_check():
                 over_budget = True
@@ -2818,7 +2915,7 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({'type':'skip','member':voter['id'],'reason':'session_token_budget','phase':'vote'})}\n\n"
                 continue
-            prompt = VOTING_PROMPT.replace("{voter_name}", voter["name"]) \
+            prompt = VOTING_PROMPT.replace("{excerpt_chars}", str(ANSWER_EXCERPT_CHARS)).replace("{voter_name}", voter["name"]) \
                                    .replace("{question}", question) \
                                    .replace("{voices}", vote_voices_block) \
                                    .replace("{valid_ids}", ", ".join(valid_ids))
@@ -2855,21 +2952,16 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200]})}\n\n"
                     continue
-                reason = vote_data.get("reason", "")
-                raw = vote_data.get("ranking")
-                if raw is None and vote_data.get("voted_for"):
-                    raw = [vote_data["voted_for"]]      # tolerate the old shape
-                if isinstance(raw, str):
-                    raw = [raw]
-                raw = [str(cid) for cid in (raw or []) if isinstance(cid, str)]
-                # Drop the voter itself and anyone who produced no round-1 text.
-                # Self-nominations were 6 of 7 live votes and carried no signal;
-                # a member who never spoke must not be endorsable at all.
-                ranked = [cid for cid in raw if cid in valid_ids and cid != voter["id"]]
+                try:
+                    ballot = normalize_ballot(vote_data, voter["id"], valid_ids)
+                except ValueError:
+                    run.issues.add("vote_unavailable")
+                    event_id += 1
+                    yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'reason':'invalid ballot schema'})}\n\n"
+                    continue
+                ranked, reason = ballot["ranking"], ballot["reason"]
                 if ranked:
-                    rankings[voter["id"]] = ranked
-                    db_save_vote(session_id, voter["id"], ranked[0], reason,
-                                 json.dumps(ranked))
+                    db_save_ballot(session_id, voter["id"], {"ranking": ranked, "reason": reason})
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_done','voter':voter['id'],'voted_for':ranked[0],'ranking':ranked,'reason':reason})}\n\n"
                 else:
@@ -2889,11 +2981,9 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_error','voter':voter['id'],'error':'Vote unavailable','error_code':'vote_unavailable'})}\n\n"
 
-        if rankings:
-            agg = aggregate_rankings(rankings, valid_ids)
-            agg["names"] = {cid: _display_name(cid, overrides) for cid in valid_ids}
-            event_id += 1
-            yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_tally', **agg})}\n\n"
+        agg = db_vote_summary(session_id)
+        event_id += 1
+        yield f"id: {event_id}\ndata: {json.dumps({'type':'voting_tally', **agg})}\n\n"
 
     if skip_round2:
         return
@@ -3089,57 +3179,17 @@ async def submit_vote(session_id: str, request: Request):
     voted_for, reason = body.voted_for_id, body.reason
     if not voted_for:
         return JSONResponse({"error": "voted_for_id required"}, status_code=400)
-    valid = {m["id"] for m in COUNCIL}
-    if voted_for not in valid:
-        return JSONResponse({"error": f"invalid member_id; choose from {sorted(valid)}"}, status_code=400)
-    session = db_get_session(session_id)
-    if not session:
-        return JSONResponse({"error": "session not found"}, status_code=404)
-    db_save_vote(session_id, "human", voted_for, reason)
+    db_save_ballot(session_id, "human", {"ranking": [voted_for], "reason": reason})
     return {"ok": True, "voted_for": voted_for}
 
 
 @app.get("/api/sessions/{session_id}/votes")
 async def get_votes(session_id: str):
-    """Votes plus the same consensus aggregate the live stream emits.
-
-    A finished background run has to be reconstructed from storage, so the
-    aggregation has to live server-side — otherwise the client would have to
-    reimplement Borda and the tie rule, and the two would drift.
-    """
-    rows = db_get_votes(session_id)
-    rankings = {}
-    for v in rows:
-        if v["voter_id"] == "human":
-            continue
-        try:
-            ranked = json.loads(v["ranking"]) if v.get("ranking") else [v["voted_for_id"]]
-        except (ValueError, TypeError):
-            ranked = [v["voted_for_id"]]
-        rankings[v["voter_id"]] = [cid for cid in ranked if isinstance(cid, str)]
-
-    if not rankings:
-        return {"session_id": session_id, "votes": rows, "tally": {},
-                "plurality": {}, "borda": {}, "matrix": {}, "leader": None,
-                "consensus": "none", "n_voters": 0}
-
-    # Candidate set: everyone anyone ranked (already filtered when stored), plus
-    # the voters themselves, so the scale matches what the live path used.
-    valid = sorted({cid for ranked in rankings.values() for cid in ranked} | set(rankings))
-    agg = aggregate_rankings(rankings, valid)
-
-    names = {}
-    conn = get_conn()
-    try:
-        for r in conn.execute(
-                "SELECT DISTINCT member_id, member_name FROM responses WHERE session_id = ?",
-                (session_id,)):
-            names[r["member_id"]] = r["member_name"]
-    finally:
-        conn.close()
-    agg["names"] = names
-    agg["tally"] = agg["plurality"]
-    return {"session_id": session_id, "votes": rows, **agg}
+    """Return the same persisted candidate/ballot aggregate as the live stream."""
+    summary = db_vote_summary(session_id)
+    if summary is None:
+        raise HTTPException(404, "session not found")
+    return summary
 
 
 if __name__ == "__main__":
