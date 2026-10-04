@@ -826,6 +826,17 @@ SCENARIOS.push(
     fail.unless(ctx.document.getElementById("vote-buttons").children.length===0,"legacy eligibility must not be certified");
     fail.unless(ctx.document.getElementById("vote-tally").innerHTML.includes("unverified"),"legacy ballot caveat missing");
   }},
+  {name:"ballot_rejections_visible", cfg:()=>({}), async run(ctx,fail){
+    vm.runInContext("handleEvent({type:'vote_invalid',voter:'sage',raw:'SECRET_DIAGNOSTIC'}); handleEvent({type:'vote_error',voter:'moderator',error:'SECRET_DIAGNOSTIC'})",ctx.context);
+    const notes=ctx.document.getElementById('vote-detail').children.map(el=>el.textContent).join(' ');
+    fail.unless(notes.includes('Invalid ballot — not counted') && notes.includes('Vote unavailable — not counted'),'rejected and unavailable ballots must be visible');
+    fail.unless(!notes.includes('SECRET_DIAGNOSTIC'),'raw diagnostics must not be rendered');
+  }},
+  {name:"ballot_missing_replay_visible", cfg:()=>({}), async run(ctx,fail){
+    ctx.sandbox.ballot=Object.assign({},BALLOT,{matrix:{},plurality:{},borda:{},n_voters:0,leader:null,consensus:'none',unavailable_voter_ids:['sage']});
+    vm.runInContext('handleEvent(ballot)',ctx.context);
+    fail.unless(ctx.document.getElementById('vote-tally').innerHTML.includes('No counted peer ballot: The Pragmatist'),'replay must show absent peer ballots, not only totals');
+  }},
   {name:"human_vote_old_session_cannot_mutate_new", cfg:()=>({}), async run(ctx,fail){
     let release;
     const base=apiRouter({});
