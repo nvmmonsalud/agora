@@ -12,8 +12,13 @@ import urllib.request
 _STATUSES = frozenset({"completed", "partial", "failed", "cancelled"})
 
 
+def is_enabled() -> bool:
+    """Read the explicit runtime opt-in, independently from shared credentials."""
+    return os.environ.get("AGORA_TELEGRAM_ENABLED") == "1"
+
+
 def _send_status(status: str) -> bool:
-    if os.environ.get("AGORA_TELEGRAM_ENABLED") != "1":
+    if not is_enabled():
         return False
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     chat_id = os.environ.get("TELEGRAM_HOME_CHANNEL", "")

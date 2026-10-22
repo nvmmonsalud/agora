@@ -246,10 +246,12 @@ async def test_notification_observes_persisted_partial_state(fake_client, monkey
         return True
 
     monkeypatch.setattr(app, "_telegram_send", fake_send)
-    await app._run_async_council("notify-partial", "q", skip_round2=True, skip_vote=True)
+    await app._run_async_council("notify-partial", "private prompt marker", skip_round2=True, skip_vote=True)
     assert len(sent) == 1
     assert sent[0][1] == "partial" and sent[0][2] is not None
-    assert ": partial." in sent[0][0]
+    assert "session partial." in sent[0][0]
+    assert "private prompt marker" not in sent[0][0]
+    assert "notify-partial" not in sent[0][0]
     assert " done" not in sent[0][0] and "private provider fault" not in sent[0][0]
 
 

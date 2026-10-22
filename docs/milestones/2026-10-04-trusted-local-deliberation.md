@@ -1,5 +1,13 @@
 # Milestone M1 — Trusted Local Deliberation
 
+**Current local update 2026-10-22:** M1.6 browser assets/CSP, opt-in generic
+notifications, safe diagnostics and CI scanning are implemented alongside backend
+module extraction on `feat/agora-hardening-modules`. Actual local Chromium/fake
+provider journeys pass. Prior dated status paragraphs below are historical.
+No live provider/Telegram request, live database migration, remote CI execution,
+push, merge or deployment is established by this local implementation.
+
+
 Created 2026-10-04 JST. **M1.1–M1.2 merged through PR #1 at `0f92322b619cfb3fe315f4995edda1f811c85ab2` and freshly smoke-tested. M1.3 implemented and review findings reconciled on `fix/agora-m1-3-ballot-parity`: 336 tests, 49 HTTP checks, 24 actual Chrome checks. See the M1.3 implementation report; shipping authorized, with fresh merged-main verification required. M1.4–M1.6 not started. No deployment or live migration.**
 
 **Local update 2026-10-22:** route de-duplication, M1.4 call/usage/budget policy,

@@ -90,9 +90,9 @@ capability to a redirected target.
   **403**; body/image size **413**; media type **415**; payload/image shape **422**.
   Public `/health` no longer discloses the DB path. API docs UI is disabled.
 
-CDN asset/CSP and notification privacy hardening remain M1.6 work. Usage accounting
-and bounded scheduling are implemented locally in M1.4–M1.5 below. Voting invariants
-are covered by M1.3 below.
+Browser asset/CSP and notification privacy hardening are implemented locally in
+M1.6 below. Usage accounting and bounded scheduling are covered by M1.4–M1.5,
+and voting invariants by M1.3.
 
 ### Durable outcomes and background mode (M1.2)
 
@@ -127,8 +127,8 @@ an unavailable requested metric makes an otherwise usable run partial.
 Partial and legacy exports work with missing duration/usage, explicitly labeled
 **unavailable**. Null is not an observed zero. Counts remain **recorded subtotals**,
 not a billing guarantee: unknown spend and output-only estimates remain explicit. Vote/tally
-parity is covered by M1.3. Background notifications use the persisted outcome, not a generic
-"done" message; privacy/opt-in notification changes are deferred to M1.6.
+parity is covered by M1.3. Background notifications are default-off. Explicitly enabled notices contain only
+a generic terminal status; notification outcomes are recorded separately.
 
 On launch, additive migration preserves old values and labels old outcomes
 unverified. Before upgrading a live database, stop the old server and use SQLite's
@@ -180,6 +180,47 @@ Offline CI requires Python and Node checks without skipped tests. These changes
 have local fake-provider/temporary-database and Node behavior coverage; they do
 not establish live provider connectivity or actual browser/network behavior.
 
+### Browser privacy and module ownership (M1.6)
+
+The UI loads only local, exact-version Marked, DOMPurify and Highlight.js assets.
+`agora/static/vendor-manifest.json` records upstream archives, integrity hashes,
+licenses and file checksums; its lockfile is audited with npm. CSP is enforced:
+self-only scripts/connections, no inline scripts or event handlers, no framing or
+objects. Existing inline **styles** remain permitted for layout; this is a known
+residual, not unrestricted script execution. Model Markdown is sanitized, media
+and images are removed, and links are restricted to safe HTTP(S)/fragment URLs.
+User-uploaded normalized image previews continue to work locally under CSP.
+
+Notifications require `AGORA_TELEGRAM_ENABLED=1` plus `TELEGRAM_BOT_TOKEN` and
+`TELEGRAM_HOME_CHANNEL`. They send fixed plaintext terminal-state messages only.
+`notification_status` distinguishes disabled, sent and unavailable outcomes from
+the council's result. Historical notification outcomes remain unverified.
+Unexpected errors use safe diagnostic codes/reference IDs without raw provider
+exceptions, keys, prompts or database paths. The intentional live model probe
+loads configuration only when executed and never prints key fragments or answers.
+
+Questions, normalized uploads and deliberation context go to the configured cloud
+provider during real runs; Telegram receives only an opted-in generic status.
+SQLite retains questions and visible model outputs locally until you remove or
+archive the database; there is no automatic retention expiry. Keep it private.
+
+| Module | Responsibility |
+|---|---|
+| `app.py` | Thin localhost launcher and ASGI export |
+| `agora/application.py`, `config.py` | Factory, explicit settings, startup/shutdown |
+| `agora/routes.py` | HTTP handlers and response adaptation |
+| `agora/service.py` | Injected Runtime, council orchestration and task ownership |
+| `agora/storage.py` | Store, SQLite operations and additive migrations |
+| `agora/llm.py`, `runner.py` | Provider policy, admission, deadlines and SSE transport |
+| `agora/security.py`, `browser.py`, `diagnostics.py` | Local trust boundary, assets/CSP and safe errors |
+| `agora/ui.py`, `agora/static/` | HTML views and canonical browser JavaScript/CSS |
+
+Importing `app` does not load credentials, open SQLite, construct provider clients
+or exit. The lifespan initializes and recovers the Store and closes owned resources.
+Tests inject a Runtime with a fake client and disposable Store; each application
+owns its scheduler, provider limiter and task registry. UI changes belong in the
+static files; no test-only inline script copy exists.
+
 ## How a deliberation runs
 
 ```
@@ -222,7 +263,7 @@ remains in the transcript/export but is deliberately not votable.
   invalid/unavailable labels and the canonical absent-voter caveat remain visible
   on live/replay/export, without rendering raw model diagnostics.
 - SSE, replay `/votes`, session `vote_summary`/`vote_tally`, Markdown canonical
-  ballot JSON, and the inline UI share one aggregate. With N frozen candidates,
+  ballot JSON, and the browser UI share one aggregate. With N frozen candidates,
   zero-based rank r earns N−r points; the scale never shrinks to mentioned IDs.
 - A first-choice tie has **no leader**; zero valid peer ballots has **no winner**.
   Template-named human buttons offer only eligible answers.
@@ -271,8 +312,9 @@ the main fault line. The two rounds are compared and the movement is reported.
 Tick **⏱️ Background** to queue a deliberation instead of holding the page open.
 The request returns a session id immediately, the UI polls every 4 seconds, and
 when it finishes the whole deliberation is reconstructed from storage — cards,
-voting panel and convergence panel. `notify.py` sends a Telegram ping on
-completion when those credentials are present.
+voting panel and convergence panel. Telegram is **off by default**, even when
+shared credentials exist. `AGORA_TELEGRAM_ENABLED=1` explicitly enables generic
+terminal-status notices without question, answer, session ID, URL or path.
 
 This is the honest answer to "why would I wait four minutes": you don't.
 
@@ -355,11 +397,13 @@ discriminates.
 
 ```sql
 sessions   (id, question, intent, route, created_at, elapsed_total, total_tokens,
-            agreement_before, agreement_after, fault_line)
+            agreement_before, agreement_after, fault_line, notification_status)
 responses  (id, session_id, member_id, member_name, round, text, elapsed,
             tokens, reasoning_tokens, tokens_estimated)
 votes      (id, session_id, voter_id, voted_for_id, reason, created_at, ranking)
-usage      (id, model, day, tokens, created_at)
+usage      (id, session_id, phase, member_id, model, provider, attempt,
+            outcome, usage_source, prompt_tokens, completion_tokens, total_tokens,
+            day, tokens, created_at, started_at, finished_at)
 ```
 
 Foreign keys are **enforced** (`foreign_keys=ON` on every connection), and the
@@ -372,8 +416,8 @@ mid-deliberation leaves a valid session rather than orphaned responses.
   (`stream_options={"include_usage": true}`) and read from the trailing chunk that
   carries it. Where the provider reports nothing, counts are estimated at ~4
   chars/token and flagged.
-- **`tokens_estimated`** marks rows written before that fix; those hold chunk
-  counts, not tokens. `db_stats` **excludes** them from token sums and reports how
+- **`tokens_estimated`** distinguishes unobserved response usage, including
+  historical chunk-count rows and current output-only estimates. `db_stats` **excludes** them from token sums and reports how
   many there are, instead of averaging two different scales together.
 - **`/api/quota`** reports recorded daily call/token subtotals, not complete
   every-call billing or a guarantee the next request will avoid 429. Failed or
@@ -383,14 +427,20 @@ mid-deliberation leaves a valid session rather than orphaned responses.
 ## Tests
 
 ```bash
-./.venv/bin/python -m pytest -o addopts='' -q  # 384 offline tests after M1.4–M1.5 integration
+uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt
+./.venv/bin/python -m pytest --ignore=tests/browser -o addopts='' -q
+uv pip install --python .venv/bin/python -r requirements-browser.txt
+./.venv/bin/python -m playwright install chromium
+./.venv/bin/python -m pytest tests/browser -o addopts='' -q
 ```
 
-The suite makes **zero network calls** and **never opens the live database**: it
-pins `AGORA_DB_PATH` to a temp directory before importing the app, and swaps the
-LLM client for a duck-typed fake. It also runs `node --check` over the inline
-client script, because the whole UI lives inside a Python string and a broken
-template literal there breaks the app while every Python test stays green.
+Core tests use injected fake clients and temporary databases, and execute the
+canonical static JavaScript with Node. Browser journeys use actual Chromium,
+disposable loopback servers and fake providers; external browser requests are
+blocked. Both CI jobs reject skipped checks. Browser/scanner dependencies are
+separate from the runtime requirements. CI additionally runs strict Python/npm
+advisory scans and tracked-source secret scanning. Local success does not mean
+the remote GitHub workflow has executed.
 
 ## Development notes
 

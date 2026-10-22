@@ -3,6 +3,8 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from agora.browser import install_browser
+from agora.diagnostics import SafeErrorsMiddleware
 from agora.config import Settings
 from agora.routes import register_routes
 from agora.security import configure_local_security
@@ -39,4 +41,6 @@ def create_app(*, runtime=None, settings=None):
     runtime.app = api
     configure_local_security(api, runtime.settings.port)
     register_routes(api, runtime)
+    api.add_middleware(SafeErrorsMiddleware)
+    install_browser(api)
     return api

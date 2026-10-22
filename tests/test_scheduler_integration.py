@@ -167,8 +167,10 @@ def test_background_setup_failure_releases_admission(fake_client, monkeypatch):
         raise RuntimeError("scratch database unavailable")
     monkeypatch.setattr(app.store, 'db_begin_session', fail)
     with authorized_client(app.app) as client:
-        with pytest.raises(RuntimeError, match="scratch database unavailable"):
-            client.post("/api/council/async", json={"question": "q"})
+        response = client.post("/api/council/async", json={"question": "q"})
+        assert response.status_code == 500
+        assert response.json()["error"] == "Request failed"
+        assert "scratch database unavailable" not in response.text
     scheduler.reserve("replacement").release()
 
 
