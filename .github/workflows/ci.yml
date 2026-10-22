@@ -1,4 +1,4 @@
-name: Offline tests
+name: Tests and security
 
 on:
   push:
@@ -26,15 +26,50 @@ jobs:
           uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt
           uv pip check --python .venv/bin/python
       - name: Require JavaScript check runtime
-        run: |
-          node --version
-          .venv/bin/python -c "import shutil; assert shutil.which('node'), 'Node.js is required in CI'"
+        run: node --version
       - name: Run offline tests
-        run: .venv/bin/python -m pytest --junitxml=test-results.xml
-      - name: Reject skipped JavaScript checks
+        run: .venv/bin/python -m pytest --ignore=tests/browser --junitxml=test-results.xml
+      - name: Reject skipped checks
+        run: .venv/bin/python scripts/check_test_results.py test-results.xml
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: Install browser test dependencies
         run: |
-          .venv/bin/python - <<'PY'
-          import xml.etree.ElementTree as ET
-          skipped = ET.parse('test-results.xml').findall('.//testcase[skipped]')
-          assert not skipped, 'CI tests must not silently skip: ' + ', '.join(case.attrib['name'] for case in skipped)
-          PY
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt -r requirements-browser.txt
+          .venv/bin/python -m playwright install --with-deps chromium
+      - name: Exercise fake-provider browser journeys
+        run: .venv/bin/python -m pytest tests/browser --junitxml=browser-results.xml
+      - name: Reject skipped browser checks
+        run: .venv/bin/python scripts/check_test_results.py browser-results.xml
+
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
+      - name: Install pinned scanner versions
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt -r requirements-browser.txt -r requirements-security.txt
+      - name: Scan installed Python dependencies against PyPI advisories
+        run: .venv/bin/python -m pip_audit --vulnerability-service pypi --strict
+      - name: Scan vendored npm dependencies
+        run: npm audit --package-lock-only --audit-level=low --prefix agora/static
+      - name: Scan tracked source for secrets
+        run: .venv/bin/python scripts/check_security.py
