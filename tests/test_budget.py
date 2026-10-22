@@ -1,3 +1,4 @@
+from agora.catalog import COUNCIL_BY_ID
 """Accounting happens before semantic parsing and gates every later call."""
 import asyncio
 import json
@@ -9,7 +10,7 @@ from tests.conftest import _Resp, _Chunk
 
 
 async def collect(**options):
-    import app
+    from tests.conftest import runtime as app
     return [chunk async for chunk in app.stream_council(
         question="q", force_all=False, skip_round2=options.pop("skip_round2", True),
         skip_vote=options.pop("skip_vote", False), session_id="budget-run", **options)]
@@ -17,7 +18,7 @@ async def collect(**options):
 
 @pytest.mark.parametrize("content", ["not JSON", "", '{"ranking":42}'])
 async def test_invalid_votes_are_counted_before_parsing(fake_client, content):
-    import app
+    from tests.conftest import runtime as app
     original = fake_client.chat.completions.create
 
     async def create(**kwargs):
@@ -27,15 +28,15 @@ async def test_invalid_votes_are_counted_before_parsing(fake_client, content):
 
     fake_client.chat.completions.create = create
     await collect()
-    session = app.db_get_session("budget-run")
+    session = app.store.db_get_session("budget-run")
     votes = [row for row in session["usage"]["ledger"] if row["phase"] == "vote"]
     assert len(votes) == 2
     assert sum(row["total_tokens"] for row in votes) == 38
-    assert session["total_tokens"] == session["usage"]["total_tokens"] == app.db_quota_today()["total_tokens"]
+    assert session["total_tokens"] == session["usage"]["total_tokens"] == app.store.db_quota_today()["total_tokens"]
 
 
 async def test_invalid_classifier_usage_survives_fallback(fake_client):
-    import app
+    from tests.conftest import runtime as app
     original = fake_client.chat.completions.create
 
     async def create(**kwargs):
@@ -45,14 +46,14 @@ async def test_invalid_classifier_usage_survives_fallback(fake_client):
 
     fake_client.chat.completions.create = create
     await collect(skip_vote=True, max_session_tokens=50)
-    session = app.db_get_session("budget-run")
+    session = app.store.db_get_session("budget-run")
     assert len(fake_client.chat.completions.calls) == 0
     assert session["total_tokens"] == 60
     assert session["usage"]["ledger"][0]["phase"] == "classifier"
 
 
 async def test_invalid_judge_usage_is_in_session_total(fake_client):
-    import app
+    from tests.conftest import runtime as app
     original = fake_client.chat.completions.create
 
     async def create(**kwargs):
@@ -62,27 +63,27 @@ async def test_invalid_judge_usage_is_in_session_total(fake_client):
 
     fake_client.chat.completions.create = create
     await collect(skip_round2=False, skip_vote=True)
-    session = app.db_get_session("budget-run")
+    session = app.store.db_get_session("budget-run")
     assert session["metric_status"] == "unavailable"
     assert session["usage"]["ledger"][-1]["total_tokens"] == 37
     assert session["total_tokens"] == session["usage"]["total_tokens"]
 
 
 async def test_exhausted_budget_does_not_start_judge(fake_client):
-    import app
+    from tests.conftest import runtime as app
     # Classifier 7 + six streamed calls at 5 = 37, then judge is forbidden.
     await collect(skip_round2=False, skip_vote=True, max_session_tokens=37)
-    session = app.db_get_session("budget-run")
+    session = app.store.db_get_session("budget-run")
     assert session["total_tokens"] == 37
     assert not any(row["phase"] == "judge" for row in session["usage"]["ledger"])
     assert session["metric_status"] == "unavailable"
 
 
 async def test_retry_attempts_record_unknown_usage_without_double_count(fake_client, fast_retry):
-    import app
+    from tests.conftest import runtime as app
     fake_client.chat.completions.fail_times = 1
     await collect(skip_vote=True)
-    session = app.db_get_session("budget-run")
+    session = app.store.db_get_session("budget-run")
     rows = session["usage"]["ledger"]
     assert len(rows) == len(fake_client.chat.completions.calls)
     failed = [row for row in rows if row["outcome"] == "failed"]
@@ -93,7 +94,7 @@ async def test_retry_attempts_record_unknown_usage_without_double_count(fake_cli
 
 
 async def test_cancelled_stream_accounts_and_releases_permit(fake_client, monkeypatch):
-    import app
+    from tests.conftest import runtime as app
     from contextlib import asynccontextmanager
     held = []
     closed = []
@@ -118,13 +119,13 @@ async def test_cancelled_stream_accounts_and_releases_permit(fake_client, monkey
 
     monkeypatch.setattr(app, "PROVIDER_PERMIT_FACTORY", slot)
     fake_client.chat.completions.create = create
-    generator = app.call_member(app.COUNCIL_BY_ID["sage"], [])
+    generator = app.call_member(COUNCIL_BY_ID["sage"], [])
     await anext(generator)  # start
     assert (await anext(generator))["type"] == "delta"
     assert held
     await generator.aclose()
     assert not held and closed
-    conn = app.get_conn()
+    conn = app.store.get_conn()
     try:
         row = conn.execute("SELECT * FROM usage").fetchone()
     finally:
@@ -135,7 +136,7 @@ async def test_cancelled_stream_accounts_and_releases_permit(fake_client, monkey
 
 
 async def test_nonstream_call_deadline_accounts_unknown_attempt(fake_client, monkeypatch):
-    import app
+    from tests.conftest import runtime as app
 
     async def create(**kwargs):
         await asyncio.Event().wait()
@@ -144,7 +145,7 @@ async def test_nonstream_call_deadline_accounts_unknown_attempt(fake_client, mon
     monkeypatch.setattr(app, "CALL_TIMEOUT", .01)
     result = await app.classify("q")
     assert result["error_code"] == "classifier_unavailable"
-    conn = app.get_conn()
+    conn = app.store.get_conn()
     try:
         row = conn.execute("SELECT * FROM usage").fetchone()
     finally:
@@ -154,16 +155,16 @@ async def test_nonstream_call_deadline_accounts_unknown_attempt(fake_client, mon
 
 
 def test_legacy_usage_remains_unattributed(fake_client):
-    import app
-    app.db_record_usage("legacy-model", 42)
-    conn = app.get_conn()
+    from tests.conftest import runtime as app
+    app.store.db_record_usage("legacy-model", 42)
+    conn = app.store.get_conn()
     try:
         row = conn.execute("SELECT * FROM usage").fetchone()
     finally:
         conn.close()
     assert row["usage_source"] == "legacy_unattributed"
     assert row["session_id"] is None and row["total_tokens"] is None
-    assert app.db_quota_today()["total_tokens"] == 42
+    assert app.store.db_quota_today()["total_tokens"] == 42
 
 
 async def test_gateway_deadline_never_cancels_suspended_consumer():
@@ -231,7 +232,7 @@ async def test_gateway_bounds_stalled_close_and_releases_permit():
 
 def test_usage_migration_preserves_legacy_row_on_scratch_copy(fake_client, tmp_path, monkeypatch):
     import sqlite3
-    import app
+    from tests.conftest import runtime as app
 
     source = sqlite3.connect(tmp_path / "legacy.db")
     source.execute("CREATE TABLE usage (id INTEGER PRIMARY KEY AUTOINCREMENT, model TEXT NOT NULL, day TEXT NOT NULL, tokens INTEGER NOT NULL DEFAULT 0, created_at REAL NOT NULL)")
@@ -240,10 +241,10 @@ def test_usage_migration_preserves_legacy_row_on_scratch_copy(fake_client, tmp_p
     scratch_path = tmp_path / "migrated.db"
     with sqlite3.connect(scratch_path) as scratch:
         source.backup(scratch)
-    monkeypatch.setattr(app, "DB_PATH", scratch_path)
-    app.db_init()
-    app.db_init()  # Migration is idempotent.
-    conn = app.get_conn()
+    monkeypatch.setattr(app.store, 'DB_PATH', scratch_path)
+    app.store.db_init()
+    app.store.db_init()  # Migration is idempotent.
+    conn = app.store.get_conn()
     try:
         row = dict(conn.execute("SELECT * FROM usage").fetchone())
     finally:

@@ -1,3 +1,5 @@
+from agora.catalog import COUNCIL_BY_ID
+from agora.catalog import COUNCIL
 """M1.3 approved seams: stream ballots, replay API, export and local human vote."""
 import json
 
@@ -13,13 +15,13 @@ async def run_votes(app, sid, parse_sse, **kwargs):
 
 
 async def test_sparse_ballots_use_identical_live_and_replay_candidate_scale(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     fake_client.chat.completions.route = ['scholar', 'sage', 'moderator', 'arbiter']
     original = fake_client.chat.completions.create
 
     async def sparse(**kwargs):
         if not kwargs.get('stream') and 'Now RANK' in json.dumps(kwargs['messages']):
-            ranking = ['arbiter'] if kwargs['model'] == app.COUNCIL_BY_ID['scholar']['model'] else []
+            ranking = ['arbiter'] if kwargs['model'] == COUNCIL_BY_ID['scholar']['model'] else []
             return _Resp(json.dumps({'ranking': ranking, 'reason': 'one sparse nomination'}))
         return await original(**kwargs)
 
@@ -33,12 +35,12 @@ async def test_sparse_ballots_use_identical_live_and_replay_candidate_scale(fake
 
 
 async def test_duplicate_rankings_cannot_inflate_points(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     fake_client.chat.completions.vote_ranking = ['arbiter', 'arbiter', 'sage', 'moderator', 'ghost']
     events = await run_votes(app, 'm13-duplicates', parse_sse)
     live = next(e for e in events if e['type'] == 'voting_tally')
     assert live['borda']['arbiter'] == 6
-    for vote in app.db_get_votes('m13-duplicates'):
+    for vote in app.store.db_get_votes('m13-duplicates'):
         ranked = json.loads(vote['ranking'])
         assert len(ranked) == len(set(ranked))
         assert vote['voter_id'] not in ranked and 'ghost' not in ranked
@@ -46,7 +48,7 @@ async def test_duplicate_rankings_cannot_inflate_points(fake_client, parse_sse):
 
 @pytest.mark.parametrize('failure', ['failed', 'no_answer', 'partial'])
 async def test_only_completed_visible_round1_answerers_are_eligible(fake_client, parse_sse, failure):
-    import app
+    from tests.conftest import runtime as app
     original = fake_client.chat.completions.create
 
     async def prefix_then_fail():
@@ -54,7 +56,7 @@ async def test_only_completed_visible_round1_answerers_are_eligible(fake_client,
         raise RuntimeError('synthetic partial')
 
     async def broken(**kwargs):
-        if kwargs.get('stream') and kwargs['model'] == app.COUNCIL_BY_ID['sage']['model']:
+        if kwargs.get('stream') and kwargs['model'] == COUNCIL_BY_ID['sage']['model']:
             if failure == 'failed':
                 raise RuntimeError('synthetic failure')
             return _astream(text='') if failure == 'no_answer' else prefix_then_fail()
@@ -63,15 +65,15 @@ async def test_only_completed_visible_round1_answerers_are_eligible(fake_client,
     fake_client.chat.completions.create = broken
     sid = 'm13-eligible-' + failure
     events = await run_votes(app, sid, parse_sse)
-    assert app.db_get_session(sid)['eligible_candidate_ids'] == ['arbiter', 'moderator']
+    assert app.store.db_get_session(sid)['eligible_candidate_ids'] == ['arbiter', 'moderator']
     assert 'sage' not in [e['voter'] for e in events if e['type'] == 'vote_start']
     assert 'sage' not in json.dumps(next(e for e in events if e['type'] == 'voting_tally'))
 
 
 async def test_every_eligible_answer_including_arbiter_reaches_every_voter(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     original = fake_client.chat.completions.create
-    by_model = {m['model']: m['id'] for m in app.COUNCIL}
+    by_model = {m['model']: m['id'] for m in COUNCIL}
     async def answers(**kwargs):
         if kwargs.get('stream'):
             return _astream(text='answer_' + by_model[kwargs['model']] + ' ' + 'x' * 400)
@@ -94,7 +96,7 @@ async def test_every_eligible_answer_including_arbiter_reaches_every_voter(fake_
     {'ranking': ['arbiter'] * 33}, {'ranking': ['x' * 65, 'arbiter']},
 ])
 async def test_malformed_ballot_shapes_are_invalid_not_votes(fake_client, parse_sse, payload):
-    import app
+    from tests.conftest import runtime as app
     original = fake_client.chat.completions.create
     async def malformed(**kwargs):
         if not kwargs.get('stream') and 'Now RANK' in json.dumps(kwargs['messages']):
@@ -107,8 +109,8 @@ async def test_malformed_ballot_shapes_are_invalid_not_votes(fake_client, parse_
 
 
 async def test_empty_eligibility_has_no_voters_or_winner(fake_client, parse_sse):
-    import app
-    fake_client.chat.completions.fail_models = {m['model']: RuntimeError('synthetic') for m in app.COUNCIL if m['id'] != 'herald'}
+    from tests.conftest import runtime as app
+    fake_client.chat.completions.fail_models = {m['model']: RuntimeError('synthetic') for m in COUNCIL if m['id'] != 'herald'}
     events = await run_votes(app, 'm13-empty', parse_sse)
     live = next(e for e in events if e['type'] == 'voting_tally')
     assert not [e for e in events if e['type'] == 'vote_start']
@@ -117,7 +119,7 @@ async def test_empty_eligibility_has_no_voters_or_winner(fake_client, parse_sse)
 
 
 async def test_stream_replay_session_json_and_export_share_the_same_tally(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     import re
     fake_client.chat.completions.vote_ranking = ['arbiter', 'arbiter', 'sage', 'moderator']
     events = await run_votes(app, 'm13-all-projections', parse_sse)
@@ -136,7 +138,7 @@ async def test_stream_replay_session_json_and_export_share_the_same_tally(fake_c
 
 
 async def test_skip_vote_has_no_peer_calls_and_explicit_empty_measurement(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     events = await run_votes(app, 'm13-skip-vote', parse_sse, skip_vote=True)
     assert not [e for e in events if e['type'] in ('vote_start', 'voting_tally')]
     with authorized_client(app.app) as client:

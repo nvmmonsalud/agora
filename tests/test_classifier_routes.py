@@ -1,3 +1,4 @@
+from agora.catalog import COUNCIL_BY_ID
 """Untrusted classifier routes must not schedule a speaking member twice."""
 import json
 
@@ -14,7 +15,7 @@ from tests.conftest import _Resp
     ([], ['sage', 'arbiter']),
 ])
 async def test_classifier_filters_and_deduplicates_route(fake_client, route, expected):
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.route = route
     result = await app.classify('q')
@@ -24,7 +25,7 @@ async def test_classifier_filters_and_deduplicates_route(fake_client, route, exp
 
 @pytest.mark.parametrize('route', ['sage', {'sage': True}, 42])
 async def test_classifier_rejects_non_array_routes(fake_client, monkeypatch, route):
-    import app
+    from tests.conftest import runtime as app
 
     async def create(**kwargs):
         return _Resp(json.dumps({'route': route}))
@@ -38,7 +39,7 @@ async def test_classifier_rejects_non_array_routes(fake_client, monkeypatch, rou
 @pytest.mark.parametrize('first_succeeds', [True, False])
 async def test_duplicate_route_has_one_answer_and_consistent_ballots(
         fake_client, monkeypatch, parse_sse, first_succeeds):
-    import app
+    from tests.conftest import runtime as app
 
     completions = fake_client.chat.completions
     completions.route = ['sage', 'moderator', 'sage', 'arbiter', 'arbiter']
@@ -47,7 +48,7 @@ async def test_duplicate_route_has_one_answer_and_consistent_ballots(
 
     async def create(**kwargs):
         nonlocal sage_calls
-        if kwargs.get('stream') and kwargs['model'] == app.COUNCIL_BY_ID['sage']['model']:
+        if kwargs.get('stream') and kwargs['model'] == COUNCIL_BY_ID['sage']['model']:
             sage_calls += 1
             # A second execution would reverse the first outcome, previously
             # allowing an eligible stored answer to disagree with its excerpt.
@@ -63,8 +64,8 @@ async def test_duplicate_route_has_one_answer_and_consistent_ballots(
     assert sage_calls == 1
     classification = next(event for event in events if event['type'] == 'classify')
     assert classification['route'] == ['sage', 'moderator', 'arbiter']
-    assert app.db_get_session(sid)['route'] == ['sage', 'moderator', 'arbiter']
-    summary = app.db_vote_summary(sid)
+    assert app.store.db_get_session(sid)['route'] == ['sage', 'moderator', 'arbiter']
+    summary = app.store.db_vote_summary(sid)
     assert ('sage' in summary['eligible_candidate_ids']) == first_succeeds
     vote_calls = [call for call in completions.calls
                   if not call.get('stream') and 'ranking' in json.dumps(call['messages']).lower()]

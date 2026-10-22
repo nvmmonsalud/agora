@@ -1,3 +1,4 @@
+from agora.catalog import COUNCIL_BY_ID
 """Orchestration correctness: round 2, template persona names, vote eligibility.
 
 Round 2 has never persisted a single row in the live database — every recorded
@@ -8,8 +9,8 @@ import sqlite3
 
 
 def _round_rows(session_id, member_id=None):
-    import app
-    conn = app.get_conn()
+    from tests.conftest import runtime as app
+    conn = app.store.get_conn()
     try:
         sql = "SELECT round, member_id, member_name FROM responses WHERE session_id=?"
         args = [session_id]
@@ -24,7 +25,7 @@ def _round_rows(session_id, member_id=None):
 async def _run(session_id, question="q", force_all=False, skip_round2=False,
                skip_vote=True, **kwargs):
     """Run a deliberation against the fake client; return (chunks, session_id)."""
-    import app
+    from tests.conftest import runtime as app
 
     chunks = [c async for c in app.stream_council(
         question=question, force_all=force_all, skip_round2=skip_round2,
@@ -70,7 +71,7 @@ async def test_round_two_includes_the_other_members(fake_client):
 async def test_template_names_reach_every_prompt(fake_client, parse_sse):
     """H2: three voice-block builders used COUNCIL_BY_ID[mid]['name'], so in
     template mode the Moderator/Arbiter read the *base* persona names."""
-    import app
+    from tests.conftest import runtime as app
 
     overrides = {
         "sage": {"id": "sage", "name": "The Pragmatist", "emoji": "🔧",
@@ -91,7 +92,7 @@ async def test_template_names_reach_every_prompt(fake_client, parse_sse):
 
 
 async def test_template_names_appear_in_the_vote_prompt(fake_client):
-    import app
+    from tests.conftest import runtime as app
 
     overrides = {"sage": {"id": "sage", "name": "The Pragmatist",
                           "system": "you are pragmatic"}}
@@ -103,7 +104,7 @@ async def test_template_names_appear_in_the_vote_prompt(fake_client):
 async def test_arbiter_is_not_votable_when_it_never_spoke(fake_client, parse_sse, fast_retry):
     """M9: valid_ids always contained 'arbiter', so a member could vote for an
     arbiter that produced no round-1 text — a winner who never appeared."""
-    import app
+    from tests.conftest import runtime as app
 
     class Boom(Exception):
         status_code = 429
@@ -115,7 +116,7 @@ async def test_arbiter_is_not_votable_when_it_never_spoke(fake_client, parse_sse
     events = parse_sse(chunks)
 
     assert [e for e in events if e["type"] == "error"], "arbiter was supposed to fail"
-    votes = app.db_get_votes(sid)
+    votes = app.store.db_get_votes(sid)
     assert not [v for v in votes if v["voted_for_id"] == "arbiter"], (
         "a member voted for an arbiter that produced no round-1 answer"
     )
@@ -125,18 +126,18 @@ async def test_arbiter_is_not_votable_when_it_never_spoke(fake_client, parse_sse
 
 
 async def test_votes_still_work_when_arbiter_did_speak(fake_client):
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.vote_ranking = ["arbiter"]
     chunks, sid = await _run(skip_vote=False, session_id="sess-vote-ok")
-    votes = app.db_get_votes(sid)
+    votes = app.store.db_get_votes(sid)
     assert votes and all(v["voted_for_id"] == "arbiter" for v in votes)
 
 
 async def test_template_names_are_persisted_on_the_rows(fake_client):
     """The synthesised rows hardcoded the base names, so a template run stored
     "The Moderator" while the user was looking at "The Chair"."""
-    import app
+    from tests.conftest import runtime as app
 
     overrides = {
         "sage": {"id": "sage", "name": "The Pragmatist", "system": "x"},
@@ -144,7 +145,7 @@ async def test_template_names_are_persisted_on_the_rows(fake_client):
     }
     chunks, sid = await _run(session_id="sess-names-db", member_overrides=overrides)
 
-    conn = app.get_conn()
+    conn = app.store.get_conn()
     try:
         names = {row[0] for row in conn.execute(
             "SELECT member_name FROM responses WHERE session_id = ?", (sid,))}
@@ -158,10 +159,10 @@ async def test_template_names_are_persisted_on_the_rows(fake_client):
 
 
 async def test_no_orphan_rows_across_a_two_round_run(fake_client):
-    import app
+    from tests.conftest import runtime as app
 
     chunks, sid = await _run(session_id="sess-orph2")
-    conn = app.get_conn()
+    conn = app.store.get_conn()
     try:
         orphans = conn.execute(
             "SELECT COUNT(*) FROM responses r LEFT JOIN sessions s "

@@ -1,3 +1,4 @@
+from starlette.responses import StreamingResponse
 """HTTP admission and persisted outcomes exercise the real scheduler seams."""
 import asyncio
 
@@ -12,7 +13,7 @@ from tests.conftest import _Chunk, authorized_client
     ("/api/council/async", {"question": "q"}),
 ])
 def test_all_launch_routes_reject_full_queue_before_side_effects(fake_client, monkeypatch, path, payload):
-    import app
+    from tests.conftest import runtime as app
     from agora.runner import SessionScheduler
 
     scheduler = SessionScheduler(max_active=1, max_queued=0)
@@ -24,14 +25,14 @@ def test_all_launch_routes_reject_full_queue_before_side_effects(fake_client, mo
         assert response.status_code == 429
         assert response.json()["error_code"] == "queue_full"
         assert response.headers["retry-after"]
-        assert app.db_list_sessions() == []
+        assert app.store.db_list_sessions() == []
         assert fake_client.chat.completions.calls == []
     finally:
         occupied.release()
 
 
 async def test_overall_deadline_preserves_prefix_and_releases_admission(fake_client, monkeypatch, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     from agora.runner import SessionScheduler
 
     scheduler = SessionScheduler(max_active=1, max_queued=0)
@@ -54,7 +55,7 @@ async def test_overall_deadline_preserves_prefix_and_releases_admission(fake_cli
     monkeypatch.setattr(fake_client.chat.completions, "create", create)
     chunks = [chunk async for chunk in app.stream_council(
         "q", False, True, True, session_id="deadline-prefix")]
-    session = app.db_get_session("deadline-prefix")
+    session = app.store.db_get_session("deadline-prefix")
     assert session["status"] == "partial"
     assert session["error_code"] == "deadline_exceeded"
     assert session["responses"][0]["text"] == "saved prefix"
@@ -64,7 +65,7 @@ async def test_overall_deadline_preserves_prefix_and_releases_admission(fake_cli
 
 
 async def test_queued_run_deadline_never_calls_provider(fake_client, monkeypatch, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     from agora.runner import SessionScheduler
 
     scheduler = SessionScheduler(max_active=1, max_queued=1)
@@ -74,7 +75,7 @@ async def test_queued_run_deadline_never_calls_provider(fake_client, monkeypatch
     try:
         chunks = [chunk async for chunk in app.stream_council(
             "q", False, True, True, session_id="queue-deadline")]
-        assert app.db_get_session("queue-deadline")["status"] == "failed"
+        assert app.store.db_get_session("queue-deadline")["status"] == "failed"
         assert parse_sse(chunks)[-1]["error_code"] == "deadline_exceeded"
         assert fake_client.chat.completions.calls == []
         scheduler.reserve("replacement").release()
@@ -83,7 +84,7 @@ async def test_queued_run_deadline_never_calls_provider(fake_client, monkeypatch
 
 
 async def test_two_real_runs_share_provider_permit_through_stream_close(fake_client, monkeypatch):
-    import app
+    from tests.conftest import runtime as app
     from agora.runner import ProviderLimiter, SessionScheduler
 
     monkeypatch.setattr(app, "SCHEDULER", SessionScheduler(max_active=2, max_queued=1))
@@ -133,17 +134,17 @@ async def test_two_real_runs_share_provider_permit_through_stream_close(fake_cli
         finish.set()
         await asyncio.gather(one, two)
     assert maximum == 1 and active == 0
-    assert all(app.db_get_session(sid)["status"] == "completed" for sid in ("mixed-one", "mixed-two"))
+    assert all(app.store.db_get_session(sid)["status"] == "completed" for sid in ("mixed-one", "mixed-two"))
 
 
 async def test_background_cancelled_before_start_releases_reservation(fake_client, monkeypatch):
-    import app
+    from tests.conftest import runtime as app
     from agora.runner import SessionScheduler
 
     scheduler = SessionScheduler(max_active=1, max_queued=0)
     monkeypatch.setattr(app, "SCHEDULER", scheduler)
     ticket = app._reserve_session("never-started")
-    app.db_begin_session("never-started", "q", status="queued")
+    app.store.db_begin_session("never-started", "q", status="queued")
     job = asyncio.create_task(app._run_async_council("never-started", "q", _admission=ticket))
     app.ASYNC_TASKS["never-started"] = {"task": job, "admission": ticket}
     job.add_done_callback(lambda task: app._background_finished("never-started", task))
@@ -152,19 +153,19 @@ async def test_background_cancelled_before_start_releases_reservation(fake_clien
         await job
     await asyncio.sleep(0)
     assert "never-started" not in app.ASYNC_TASKS
-    assert app.db_get_session("never-started")["status"] == "cancelled"
+    assert app.store.db_get_session("never-started")["status"] == "cancelled"
     scheduler.reserve("replacement").release()
 
 
 def test_background_setup_failure_releases_admission(fake_client, monkeypatch):
-    import app
+    from tests.conftest import runtime as app
     from agora.runner import SessionScheduler
 
     scheduler = SessionScheduler(max_active=1, max_queued=0)
     monkeypatch.setattr(app, "SCHEDULER", scheduler)
     def fail(*args, **kwargs):
         raise RuntimeError("scratch database unavailable")
-    monkeypatch.setattr(app, "db_begin_session", fail)
+    monkeypatch.setattr(app.store, 'db_begin_session', fail)
     with authorized_client(app.app) as client:
         with pytest.raises(RuntimeError, match="scratch database unavailable"):
             client.post("/api/council/async", json={"question": "q"})
@@ -172,7 +173,7 @@ def test_background_setup_failure_releases_admission(fake_client, monkeypatch):
 
 
 async def test_response_disconnected_before_body_start_releases_admission(fake_client, monkeypatch):
-    import app
+    from tests.conftest import runtime as app
     from agora.runner import SessionScheduler
 
     scheduler = SessionScheduler(max_active=1, max_queued=0)
@@ -180,7 +181,7 @@ async def test_response_disconnected_before_body_start_releases_admission(fake_c
     response = app.foreground_response("q", False, True, True)
     async def cancelled_response(*args):
         raise asyncio.CancelledError()
-    monkeypatch.setattr(app.StreamingResponse, "__call__", cancelled_response)
+    monkeypatch.setattr(StreamingResponse, "__call__", cancelled_response)
     with pytest.raises(asyncio.CancelledError):
         await response({}, None, None)
     scheduler.reserve("replacement").release()
@@ -188,7 +189,7 @@ async def test_response_disconnected_before_body_start_releases_admission(fake_c
 
 
 async def test_slow_connected_reader_cannot_hold_provider_past_deadline(fake_client, monkeypatch, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     from agora.runner import ProviderLimiter, SessionScheduler
 
     scheduler, limiter = SessionScheduler(max_active=1, max_queued=0), ProviderLimiter()
@@ -220,7 +221,7 @@ async def test_slow_connected_reader_cannot_hold_provider_past_deadline(fake_cli
                 break
         # Remain connected but stop reading: the bounded transport queue fills.
         await asyncio.sleep(.12)
-        session = app.db_get_session(sid)
+        session = app.store.db_get_session(sid)
         assert session["status"] == "partial"
         assert session["error_code"] == "deadline_exceeded"
         assert closed

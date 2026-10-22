@@ -1,3 +1,4 @@
+from agora.catalog import COUNCIL_BY_ID
 """Real token accounting + resilience contracts for call_member().
 
 The probe against Ollama Cloud confirmed the endpoint DOES return a final
@@ -14,10 +15,10 @@ async def _collect(agen):
 
 async def test_tokens_come_from_usage_not_chunk_count(fake_client):
     """Two content chunks arrive, but usage says 42 -> report 42."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.stream_tokens = 42
-    member = app.COUNCIL_BY_ID["sage"]
+    member = COUNCIL_BY_ID["sage"]
     events = await _collect(app.call_member(member, [{"role": "user", "content": "hi"}]))
 
     done = [e for e in events if e["type"] == "done"]
@@ -31,9 +32,9 @@ async def test_tokens_come_from_usage_not_chunk_count(fake_client):
 
 async def test_usage_is_requested_from_the_provider(fake_client):
     """The provider must actually be asked for usage — path A of the probe."""
-    import app
+    from tests.conftest import runtime as app
 
-    member = app.COUNCIL_BY_ID["sage"]
+    member = COUNCIL_BY_ID["sage"]
     await _collect(app.call_member(member, [{"role": "user", "content": "hi"}]))
 
     kwargs = fake_client.chat.completions.calls[-1]
@@ -42,11 +43,11 @@ async def test_usage_is_requested_from_the_provider(fake_client):
 
 async def test_tokens_are_estimated_when_provider_sends_no_usage(fake_client):
     """Fallback path: ~4 chars per token, never zero."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.stream_tokens = None      # no usage chunk
     fake_client.chat.completions.stream_text = "a" * 400   # 400 chars -> ~100
-    member = app.COUNCIL_BY_ID["sage"]
+    member = COUNCIL_BY_ID["sage"]
     events = await _collect(app.call_member(member, [{"role": "user", "content": "hi"}]))
 
     done = [e for e in events if e["type"] == "done"][0]
@@ -57,11 +58,11 @@ async def test_tokens_are_estimated_when_provider_sends_no_usage(fake_client):
 
 async def test_reasoning_only_response_is_explicitly_not_an_answer(fake_client):
     """A model can spend its whole budget on reasoning with no visible answer."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.stream_text = ""
     fake_client.chat.completions.reasoning_text = "step one, step two"
-    member = app.COUNCIL_BY_ID["sage"]
+    member = COUNCIL_BY_ID["sage"]
     events = await _collect(app.call_member(member, [{"role": "user", "content": "hi"}]))
 
     assert not [event for event in events if event["type"] == "done"]
@@ -75,10 +76,10 @@ async def test_reasoning_only_response_is_explicitly_not_an_answer(fake_client):
 
 async def test_retries_on_429_then_succeeds(fake_client, fast_retry):
     """Free tier allows 1 concurrent request, so 429 is the normal failure."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.fail_times = 1
-    member = app.COUNCIL_BY_ID["sage"]
+    member = COUNCIL_BY_ID["sage"]
     events = await _collect(app.call_member(member, [{"role": "user", "content": "hi"}]))
     types = [e["type"] for e in events]
 
@@ -91,10 +92,10 @@ async def test_retries_on_429_then_succeeds(fake_client, fast_retry):
 
 
 async def test_gives_up_after_max_attempts_with_an_error_event(fake_client, fast_retry):
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.fail_times = 99
-    member = app.COUNCIL_BY_ID["sage"]
+    member = COUNCIL_BY_ID["sage"]
     events = await _collect(app.call_member(member, [{"role": "user", "content": "hi"}]))
 
     errors = [e for e in events if e["type"] == "error"]
@@ -105,7 +106,7 @@ async def test_gives_up_after_max_attempts_with_an_error_event(fake_client, fast
 
 async def test_non_retryable_status_fails_immediately(fake_client, fast_retry):
     """A 400 means a bad request — retrying wastes quota."""
-    import app
+    from tests.conftest import runtime as app
 
     class BadRequest(Exception):
         status_code = 400
@@ -117,7 +118,7 @@ async def test_non_retryable_status_fails_immediately(fake_client, fast_retry):
         raise BadRequest("nope")
 
     fake_client.chat.completions.create = _boom
-    member = app.COUNCIL_BY_ID["sage"]
+    member = COUNCIL_BY_ID["sage"]
     events = await _collect(app.call_member(member, [{"role": "user", "content": "hi"}]))
 
     assert calls["n"] == 1, "must not retry a non-retryable status"
@@ -126,7 +127,7 @@ async def test_non_retryable_status_fails_immediately(fake_client, fast_retry):
 
 async def test_retryable_tunables_are_module_scope(fake_client):
     """Tests shrink the backoff, so these must not be hardcoded in the function."""
-    import app
+    from tests.conftest import runtime as app
 
     assert app.RETRY_BASE_DELAY > 0
     assert app.RETRY_ATTEMPTS >= 2

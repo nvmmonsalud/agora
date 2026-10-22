@@ -9,7 +9,7 @@ from agora.runner import ProviderLimiter, SessionScheduler
 
 @pytest.mark.parametrize("cleanup_delay", [0, .005])
 async def test_asgi23_disconnect_waits_for_usage_and_provider_cleanup(fake_client, monkeypatch, cleanup_delay):
-    import app
+    from tests.conftest import runtime as app
 
     limiter = ProviderLimiter()
     monkeypatch.setattr(app, "SCHEDULER", SessionScheduler(1, 0))
@@ -43,7 +43,7 @@ async def test_asgi23_disconnect_waits_for_usage_and_provider_cleanup(fake_clien
 
     response = app.foreground_response("q", False, True, True)
     await asyncio.wait_for(response({"type": "http", "asgi": {"spec_version": "2.3"}}, receive, send), 1)
-    session = app.db_get_session(app.db_list_sessions()[0]["id"])
+    session = app.store.db_get_session(app.store.db_list_sessions()[0]["id"])
     assert closed.is_set()
     assert session["status"] == "cancelled"
     assert session["total_tokens"] == session["usage"]["total_tokens"] == 8
@@ -52,5 +52,5 @@ async def test_asgi23_disconnect_waits_for_usage_and_provider_cleanup(fake_clien
     assert not app.SCHEDULER._active and not app.SCHEDULER._waiting
     snapshot = session["usage"]
     await asyncio.sleep(.02)
-    assert app.db_get_session(session["id"])["usage"] == snapshot
+    assert app.store.db_get_session(session["id"])["usage"] == snapshot
     assert not [task for task in asyncio.all_tasks() if task is not asyncio.current_task() and task.get_name() == "agora-sse-producer"]

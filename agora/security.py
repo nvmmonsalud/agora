@@ -183,12 +183,17 @@ class LocalBoundaryMiddleware:
     def __init__(self, app, *, port: int, token: str):
         self.app = app
         self.token = token
-        self.hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
+        self.port = port
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
+        # Deferred ASGI startup may resolve AGORA_PORT after middleware creation.
+        # Read only trusted application settings; the request cannot choose a port.
+        runtime = getattr(getattr(scope.get("app"), "state", None), "runtime", None)
+        port = runtime.settings.port if runtime is not None else self.port
+        hosts = {f"127.0.0.1:{port}", f"localhost:{port}", f"[::1]:{port}"}
         headers = {}
         for key, value in scope["headers"]:
             headers.setdefault(key.lower(), []).append(value.decode("latin-1"))
@@ -213,7 +218,7 @@ class LocalBoundaryMiddleware:
         async def reject(status, message):
             await JSONResponse({"error": message}, status_code=status)(scope, receive, secured_send)
 
-        if len(host) != 1 or host[0] not in self.hosts:
+        if len(host) != 1 or host[0] not in hosts:
             await reject(400, "untrusted Host; use the configured loopback address")
             return
         expected_origin = f"{scope['scheme']}://{host[0]}"

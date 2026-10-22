@@ -13,11 +13,12 @@ EVIL_ATTR = '<img src=x onerror="alert(2)">'
 def test_sessions_page_escapes_the_question(fake_client):
     """H4: the question is user input interpolated straight into HTML. Harmless
     on localhost, stored XSS the moment this is deployed."""
-    import app as mod
-    from app import app as api
+    from tests.conftest import runtime as mod
+    from tests.conftest import runtime
+    api = runtime.app
 
-    mod.db_begin_session("xss-1", EVIL)
-    mod.db_save_session("xss-1", EVIL, "clean intent", ["sage"], 1.0, 1)
+    mod.store.db_begin_session("xss-1", EVIL)
+    mod.store.db_save_session("xss-1", EVIL, "clean intent", ["sage"], 1.0, 1)
 
     with authorized_client(api) as client:
         html = client.get("/sessions").text
@@ -28,11 +29,12 @@ def test_sessions_page_escapes_the_question(fake_client):
 
 def test_sessions_page_escapes_model_generated_intent(fake_client):
     """`intent` comes from the classifier LLM, so it is untrusted input too."""
-    import app as mod
-    from app import app as api
+    from tests.conftest import runtime as mod
+    from tests.conftest import runtime
+    api = runtime.app
 
-    mod.db_begin_session("xss-2", "harmless")
-    mod.db_save_session("xss-2", "harmless", EVIL_ATTR, ["sage"], 1.0, 1)
+    mod.store.db_begin_session("xss-2", "harmless")
+    mod.store.db_save_session("xss-2", "harmless", EVIL_ATTR, ["sage"], 1.0, 1)
 
     with authorized_client(api) as client:
         page = client.get("/sessions").text
@@ -46,9 +48,9 @@ def test_sessions_page_escapes_model_generated_intent(fake_client):
 
 def test_session_lookup_indexes_exist(fake_client, tmp_db):
     """M7: responses/votes were scanned by session_id on every page view."""
-    import app as mod
+    from tests.conftest import runtime as mod
 
-    conn = mod.get_conn()
+    conn = mod.store.get_conn()
     try:
         names = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='index'")}
@@ -62,7 +64,8 @@ def test_session_lookup_indexes_exist(fake_client, tmp_db):
 
 def test_unknown_template_returns_400_not_200(fake_client):
     """M11: error payloads were returned with a 200 status."""
-    from app import app as api
+    from tests.conftest import runtime
+    api = runtime.app
 
     with authorized_client(api) as client:
         r = client.post("/api/council/from-template",
@@ -73,7 +76,8 @@ def test_unknown_template_returns_400_not_200(fake_client):
 
 
 def test_template_without_question_returns_422(fake_client):
-    from app import app as api
+    from tests.conftest import runtime
+    api = runtime.app
 
     with authorized_client(api) as client:
         r = client.post("/api/council/from-template", json={"template": "research"})
@@ -82,7 +86,8 @@ def test_template_without_question_returns_422(fake_client):
 
 
 def test_council_without_question_returns_422(fake_client):
-    from app import app as api
+    from tests.conftest import runtime
+    api = runtime.app
 
     with authorized_client(api) as client:
         r = client.post("/api/council", json={})
@@ -91,7 +96,8 @@ def test_council_without_question_returns_422(fake_client):
 
 
 def test_unknown_template_returns_400_in_the_async_path(fake_client):
-    from app import app as api
+    from tests.conftest import runtime
+    api = runtime.app
 
     with authorized_client(api) as client:
         r = client.post("/api/council/async",
@@ -101,7 +107,8 @@ def test_unknown_template_returns_400_in_the_async_path(fake_client):
 
 
 def test_from_template_still_streams_on_success(fake_client):
-    from app import app as api
+    from tests.conftest import runtime
+    api = runtime.app
 
     with authorized_client(api) as client:
         r = client.post("/api/council/from-template",

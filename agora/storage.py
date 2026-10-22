@@ -1,0 +1,377 @@
+"""SQLite persistence. Constructing a Store never opens its database."""
+import time
+import json
+import sqlite3
+from pathlib import Path
+from typing import Optional
+from agora.outcomes import MemberOutcome, RunOutcome, TERMINAL_STATUSES
+from agora.voting import normalize_ballot, aggregate_rankings
+from agora.catalog import COUNCIL_BY_ID
+
+
+class BallotError(Exception):
+    """A persisted ballot violates the current session's voting rules."""
+    def __init__(self, status_code, detail):
+        super().__init__(detail)
+        self.status_code, self.detail = status_code, detail
+        self.headers = None
+
+
+class Store:
+    def __init__(self, path):
+        self.DB_PATH = Path(path)
+
+    def get_conn(self) -> sqlite3.Connection:
+        """Open a SQLite connection with the pragmas EVERY call site needs.
+
+        These are per-connection settings (not stored in the database header), so
+        applying them once in db_init() is not enough — a bare sqlite3.connect()
+        elsewhere silently loses them. Hence one helper, used everywhere:
+          * journal_mode=WAL   idempotent; lets readers run during a write
+          * busy_timeout=5000  wait for a lock instead of raising SQLITE_BUSY
+          * synchronous=NORMAL WAL-safe durability/speed tradeoff
+          * foreign_keys=ON    OFF by default in SQLite; the schema declares FKs
+                               that were previously decorative
+        """
+        conn = sqlite3.connect(self.DB_PATH)
+        conn.row_factory = sqlite3.Row
+        conn.execute('PRAGMA journal_mode=WAL')
+        conn.execute('PRAGMA busy_timeout=5000')
+        conn.execute('PRAGMA synchronous=NORMAL')
+        conn.execute('PRAGMA foreign_keys=ON')
+        return conn
+
+    def db_init(self):
+        """Create tables and additive migrations at explicit application startup."""
+        conn = self.get_conn()
+        conn.execute('\n        CREATE TABLE IF NOT EXISTS sessions (\n            id TEXT PRIMARY KEY,\n            question TEXT NOT NULL,\n            intent TEXT,\n            route TEXT,\n            created_at REAL NOT NULL,\n            elapsed_total REAL,\n            total_tokens INTEGER,\n            agreement_before REAL,\n            agreement_after REAL,\n            fault_line TEXT\n        )\n    ')
+        conn.execute('\n        CREATE TABLE IF NOT EXISTS responses (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            session_id TEXT NOT NULL,\n            member_id TEXT NOT NULL,\n            member_name TEXT NOT NULL,\n            round INTEGER NOT NULL,\n            text TEXT NOT NULL,\n            elapsed REAL,\n            tokens INTEGER,\n            reasoning_tokens INTEGER,\n            FOREIGN KEY (session_id) REFERENCES sessions(id)\n        )\n    ')
+        conn.execute('\n        CREATE TABLE IF NOT EXISTS votes (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            session_id TEXT NOT NULL,\n            voter_id TEXT NOT NULL,\n            voted_for_id TEXT NOT NULL,\n            reason TEXT,\n            created_at REAL NOT NULL,\n            ranking TEXT,\n            FOREIGN KEY (session_id) REFERENCES sessions(id)\n        )\n    ')
+        cols = {r['name'] for r in conn.execute('PRAGMA table_info(responses)')}
+        if 'tokens_estimated' not in cols:
+            conn.execute('ALTER TABLE responses ADD COLUMN tokens_estimated INTEGER DEFAULT 1')
+        vcols = {r['name'] for r in conn.execute('PRAGMA table_info(votes)')}
+        if 'ranking' not in vcols:
+            conn.execute('ALTER TABLE votes ADD COLUMN ranking TEXT')
+        if 'ballot_version' not in vcols:
+            conn.execute('ALTER TABLE votes ADD COLUMN ballot_version INTEGER NOT NULL DEFAULT 0')
+        conn.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_canonical_ballot ON votes(session_id, voter_id) WHERE ballot_version=1')
+        scols = {r['name'] for r in conn.execute('PRAGMA table_info(sessions)')}
+        for (col, decl) in (('agreement_before', 'REAL'), ('agreement_after', 'REAL'), ('fault_line', 'TEXT')):
+            if col not in scols:
+                conn.execute(f'ALTER TABLE sessions ADD COLUMN {col} {decl}')
+        for (col, decl) in (('status', "TEXT NOT NULL DEFAULT 'legacy_unverified'"), ('template_id', 'TEXT'), ('mode', 'TEXT'), ('options', 'TEXT'), ('started_at', 'REAL'), ('finished_at', 'REAL'), ('error_code', 'TEXT'), ('outcome_version', 'INTEGER DEFAULT 0'), ('metric_status', "TEXT NOT NULL DEFAULT 'unavailable'"), ('eligible_candidate_ids', 'TEXT'), ('ballot_names', 'TEXT'), ('ballot_version', 'INTEGER NOT NULL DEFAULT 0')):
+            if col not in scols:
+                conn.execute(f'ALTER TABLE sessions ADD COLUMN {col} {decl}')
+        for (col, decl) in (('status', "TEXT NOT NULL DEFAULT 'legacy_unverified'"), ('answer_kind', "TEXT NOT NULL DEFAULT 'unverified'"), ('finish_reason', 'TEXT'), ('error_code', 'TEXT')):
+            if col not in cols:
+                conn.execute(f'ALTER TABLE responses ADD COLUMN {col} {decl}')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_responses_session ON responses(session_id)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_responses_round ON responses(session_id, round)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_votes_session ON votes(session_id)')
+        conn.execute('\n        CREATE TABLE IF NOT EXISTS usage (\n            id INTEGER PRIMARY KEY AUTOINCREMENT,\n            model TEXT NOT NULL,\n            day TEXT NOT NULL,\n            tokens INTEGER NOT NULL DEFAULT 0,\n            created_at REAL NOT NULL\n        )\n    ')
+        usage_columns = {row[1] for row in conn.execute('PRAGMA table_info(usage)')}
+        for (column, declaration) in {'session_id': 'TEXT', 'phase': 'TEXT', 'member_id': 'TEXT', 'provider': 'TEXT', 'attempt': 'INTEGER', 'outcome': 'TEXT', 'started_at': 'REAL', 'finished_at': 'REAL', 'prompt_tokens': 'INTEGER', 'completion_tokens': 'INTEGER', 'total_tokens': 'INTEGER', 'usage_source': "TEXT NOT NULL DEFAULT 'legacy_unattributed'"}.items():
+            if column not in usage_columns:
+                conn.execute(f'ALTER TABLE usage ADD COLUMN {column} {declaration}')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_usage_session ON usage(session_id)')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day, model)')
+        conn.commit()
+        conn.close()
+
+    def db_begin_session(self, session_id: str, question: str, *, status: str='running', template_id: Optional[str]=None, mode: str='foreground', options: Optional[dict]=None):
+        """Admit a durable parent before scheduling or any child writes."""
+        if status not in {'queued', 'running'}:
+            raise ValueError('invalid admission state')
+        options = options or {}
+        now = time.time()
+        conn = self.get_conn()
+        try:
+            conn.execute('INSERT INTO sessions (id, question, created_at, status, template_id, mode, options, started_at, outcome_version, metric_status) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?) ON CONFLICT(id) DO NOTHING', (session_id, question, now, status, template_id, mode, json.dumps(options), now if status == 'running' else None, 'not_requested' if options.get('skip_round2') else 'pending'))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_start_session(self, session_id: str):
+        conn = self.get_conn()
+        try:
+            changed = conn.execute("UPDATE sessions SET status='running', started_at=? WHERE id=? AND status='queued'", (time.time(), session_id)).rowcount
+            conn.commit()
+            if changed != 1:
+                raise ValueError('session is not queued')
+        finally:
+            conn.close()
+
+    def _close_running_members(self, conn, session_id: Optional[str]=None):
+        """Repair child state in the SAME transaction as the terminal parent."""
+        terminals = tuple(sorted(TERMINAL_STATUSES))
+        placeholders = ','.join(('?' for _ in terminals))
+        conn.execute(f"UPDATE responses AS r SET status=CASE WHEN (SELECT status FROM sessions WHERE id=r.session_id)='legacy_unverified' THEN 'legacy_unverified' WHEN (SELECT status FROM sessions WHERE id=r.session_id) IN ('cancelled','interrupted') THEN 'cancelled' WHEN TRIM(COALESCE(text,''))<>'' THEN 'partial' ELSE 'failed' END, answer_kind=CASE WHEN (SELECT status FROM sessions WHERE id=r.session_id)='legacy_unverified' THEN 'unverified' WHEN TRIM(COALESCE(text,''))<>'' THEN 'visible' ELSE 'no_visible_answer' END, error_code=CASE (SELECT status FROM sessions WHERE id=r.session_id) WHEN 'interrupted' THEN 'process_interrupted' WHEN 'cancelled' THEN 'cancelled' ELSE 'member_outcome_unavailable' END WHERE r.status='running' AND r.session_id IN (SELECT id FROM sessions WHERE status IN ({placeholders})) AND (? IS NULL OR r.session_id=?)", terminals + (session_id, session_id))
+
+    def db_finalize_session(self, session_id: str, status: str, *, error_code: Optional[str]=None, run: Optional[RunOutcome]=None):
+        """Compare-and-set: a terminal row cannot accidentally become completed."""
+        if status not in TERMINAL_STATUSES - {'legacy_unverified'}:
+            raise ValueError('invalid terminal state')
+        conn = self.get_conn()
+        try:
+            row = conn.execute('SELECT status, started_at, metric_status FROM sessions WHERE id=?', (session_id,)).fetchone()
+            if row is None:
+                raise ValueError('unknown session')
+            stranded = conn.execute("SELECT 1 FROM responses WHERE session_id=? AND status='running' LIMIT 1", (session_id,)).fetchone()
+            if stranded and row['status'] in {'queued', 'running'} and (status in {'completed', 'failed'}):
+                useful = conn.execute("SELECT 1 FROM responses WHERE session_id=? AND TRIM(COALESCE(text,''))<>'' LIMIT 1", (session_id,)).fetchone()
+                status = 'partial' if useful else 'failed'
+                error_code = error_code or 'member_outcome_unavailable'
+            now = time.time()
+            elapsed = now - row['started_at'] if row['started_at'] is not None else None
+            metric_status = run.metric_status if run else row['metric_status']
+            if metric_status == 'pending':
+                metric_status = 'unavailable'
+            if run:
+                conn.execute("UPDATE sessions SET intent=?, route=?, total_tokens=? WHERE id=? AND status IN ('queued','running')", (run.intent, json.dumps(run.route), run.total_tokens, session_id))
+            conn.execute("UPDATE sessions SET status=?, error_code=?, finished_at=?, elapsed_total=?, metric_status=? WHERE id=? AND status IN ('queued','running')", (status, error_code, now, elapsed, metric_status, session_id))
+            self._close_running_members(conn, session_id)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def recover_interrupted_sessions(self):
+        """Only the single-process startup invokes this; never on a poll or import."""
+        conn = self.get_conn()
+        try:
+            now = time.time()
+            conn.execute("UPDATE sessions SET status='interrupted', error_code='process_interrupted', finished_at=?, elapsed_total=NULL, metric_status=CASE WHEN metric_status='pending' THEN 'unavailable' ELSE metric_status END WHERE status IN ('queued','running')", (now,))
+            self._close_running_members(conn)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_save_session(self, session_id: str, question: str, intent: str, route: list, elapsed_total: float, total_tokens: int):
+        """Legacy fixture/import upsert; never certifies a run outcome.
+
+        New production runs use db_begin_session/db_finalize_session instead.
+
+        Deliberately NOT "INSERT OR REPLACE": REPLACE deletes the conflicting parent
+        row first, which with foreign_keys=ON would orphan (and now, correctly,
+        reject) the child responses already written under this session.
+        """
+        conn = self.get_conn()
+        try:
+            conn.execute('INSERT INTO sessions (id, question, intent, route, created_at, elapsed_total, total_tokens) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET   question=excluded.question, intent=excluded.intent, route=excluded.route,   elapsed_total=excluded.elapsed_total, total_tokens=excluded.total_tokens', (session_id, question, intent, json.dumps(route), time.time(), elapsed_total, total_tokens))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_save_response(self, session_id: str, member_id: str, member_name: str, round_num: int, text: str, elapsed: float, tokens: int, reasoning_tokens: int, tokens_estimated: int=1):
+        """Legacy fixture/import write; new runs must use db_save_member_outcome.
+
+        Omitted outcome fields deliberately remain legacy_unverified/unverified.
+        tokens_estimated defaults to 1 rather than claiming observed usage.
+        """
+        conn = self.get_conn()
+        try:
+            conn.execute('INSERT INTO responses (session_id, member_id, member_name, round, text, elapsed, tokens, reasoning_tokens, tokens_estimated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', (session_id, member_id, member_name, round_num, text, elapsed, tokens, reasoning_tokens, tokens_estimated))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_get_session(self, session_id: str) -> Optional[dict]:
+        conn = self.get_conn()
+        try:
+            session = conn.execute('SELECT * FROM sessions WHERE id = ?', (session_id,)).fetchone()
+            if not session:
+                return None
+            responses = conn.execute('SELECT * FROM responses WHERE session_id = ? ORDER BY round, id', (session_id,)).fetchall()
+        finally:
+            conn.close()
+        return {'id': session['id'], 'question': session['question'], 'intent': session['intent'], 'route': json.loads(session['route']) if session['route'] else [], 'created_at': session['created_at'], 'elapsed_total': session['elapsed_total'], 'total_tokens': session['total_tokens'], 'agreement_before': session['agreement_before'], 'agreement_after': session['agreement_after'], 'fault_line': session['fault_line'], 'status': session['status'], 'template_id': session['template_id'], 'mode': session['mode'], 'options': json.loads(session['options']) if session['options'] else {}, 'started_at': session['started_at'], 'finished_at': session['finished_at'], 'error_code': session['error_code'], 'outcome_version': session['outcome_version'], 'metric_status': session['metric_status'], 'eligible_candidate_ids': json.loads(session['eligible_candidate_ids']) if session['eligible_candidate_ids'] is not None else None, 'ballot_version': session['ballot_version'], 'responses': [dict(r) for r in responses], 'usage': self.db_call_usage(session_id)}
+
+    def db_save_vote(self, session_id: str, voter_id: str, voted_for_id: str, reason: str='', ranking: str=''):
+        conn = self.get_conn()
+        try:
+            conn.execute('INSERT INTO votes (session_id, voter_id, voted_for_id, reason, created_at, ranking) VALUES (?, ?, ?, ?, ?, ?)', (session_id, voter_id, voted_for_id, reason, time.time(), ranking))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_store_eligibility(self, session_id: str):
+        """Freeze completed visible R1 candidates once; never infer legacy success."""
+        conn = self.get_conn()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            session = conn.execute('SELECT status, outcome_version, ballot_version FROM sessions WHERE id=?', (session_id,)).fetchone()
+            if not session or session['status'] != 'running' or session['outcome_version'] != 1:
+                raise ValueError('eligibility requires an active verified run')
+            if session['ballot_version'] == 0:
+                rows = conn.execute('SELECT member_id, member_name, text, status, answer_kind FROM responses WHERE session_id=? AND round=1 ORDER BY id', (session_id,)).fetchall()
+                names = {r['member_id']: r['member_name'] for r in rows if r['member_id'] in COUNCIL_BY_ID and r['status'] == 'completed' and (r['answer_kind'] == 'visible') and r['text'].strip()}
+                conn.execute('UPDATE sessions SET eligible_candidate_ids=?, ballot_names=?, ballot_version=1 WHERE id=?', (json.dumps(sorted(names)), json.dumps(names), session_id))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_save_ballot(self, session_id: str, voter_id: str, payload: dict):
+        """One canonical ballot per voter, replaced atomically under the frozen set.
+
+        Peer ballots are run-owned and cannot arrive after terminalization. Human
+        replacement is intentional local feedback, stored separately from peers.
+        """
+        conn = self.get_conn()
+        try:
+            conn.execute('BEGIN IMMEDIATE')
+            session = conn.execute('SELECT status, ballot_version, eligible_candidate_ids FROM sessions WHERE id=?', (session_id,)).fetchone()
+            if session is None:
+                raise BallotError(404, 'session not found')
+            if session['ballot_version'] != 1:
+                raise BallotError(409, 'ballot eligibility unavailable or unverified')
+            valid = json.loads(session['eligible_candidate_ids'])
+            if voter_id != 'human' and (session['status'] != 'running' or voter_id not in valid):
+                raise BallotError(409, 'peer voter is not active and eligible')
+            try:
+                ballot = normalize_ballot(payload, voter_id, valid)
+            except ValueError as exc:
+                raise BallotError(422, 'invalid ballot fields') from exc
+            if not ballot['ranking']:
+                raise BallotError(422, 'no eligible answer ranked')
+            conn.execute('INSERT INTO votes (session_id,voter_id,voted_for_id,reason,created_at,ranking,ballot_version) VALUES (?,?,?,?,?,?,1) ON CONFLICT(session_id,voter_id) WHERE ballot_version=1 DO UPDATE SET voted_for_id=excluded.voted_for_id,reason=excluded.reason,created_at=excluded.created_at,ranking=excluded.ranking', (session_id, voter_id, ballot['ranking'][0], ballot['reason'], time.time(), json.dumps(ballot['ranking'])))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_vote_summary(self, session_id: str) -> Optional[dict]:
+        """One consistent read snapshot and one scoring owner for all projections."""
+        conn = self.get_conn()
+        try:
+            conn.execute('BEGIN')
+            session = conn.execute('SELECT eligible_candidate_ids,ballot_names,ballot_version,options FROM sessions WHERE id=?', (session_id,)).fetchone()
+            if session is None:
+                return None
+            rows = [dict(r) for r in conn.execute('SELECT voter_id,voted_for_id,reason,created_at,ranking,ballot_version FROM votes WHERE session_id=? ORDER BY created_at,id', (session_id,))]
+        finally:
+            conn.close()
+        verified = session['ballot_version'] == 1
+        valid = json.loads(session['eligible_candidate_ids']) if verified else []
+        names = json.loads(session['ballot_names']) if verified else {}
+        options = json.loads(session['options'] or '{}') if verified else {}
+        (ballots, human) = ({}, None)
+        for row in rows:
+            if row['ballot_version'] != 1 or not verified:
+                continue
+            voter = row['voter_id']
+            if voter != 'human' and voter not in valid:
+                continue
+            try:
+                ballot = normalize_ballot({'ranking': json.loads(row['ranking']), 'reason': row['reason']}, voter, valid)
+            except (ValueError, TypeError):
+                continue
+            if not ballot['ranking']:
+                continue
+            row = {**row, 'voted_for_id': ballot['ranking'][0], 'ranking': json.dumps(ballot['ranking']), 'reason': ballot['reason']}
+            if voter == 'human':
+                human = row
+            else:
+                ballots[voter] = row
+        agg = aggregate_rankings({voter: json.loads(row['ranking']) for (voter, row) in ballots.items()}, valid)
+        return {'session_id': session_id, **agg, 'tally': agg['plurality'], 'names': names, 'eligible_candidate_ids': valid, 'ballot_version': session['ballot_version'], 'ballot_status': 'verified' if verified else 'unverified', 'unavailable_voter_ids': [v for v in valid if v != 'arbiter' and v not in ballots] if verified and (not options.get('skip_vote')) else [], 'votes': list(ballots.values()) + ([human] if human else []), 'human_vote': human, 'legacy_votes': [row for row in rows if row['ballot_version'] != 1]}
+
+    def db_save_consensus(self, session_id: str, before, after, fault_line: str):
+        """Store the convergence measurement on the session row."""
+        conn = self.get_conn()
+        try:
+            conn.execute('UPDATE sessions SET agreement_before = ?, agreement_after = ?, fault_line = ? WHERE id = ?', (before, after, fault_line, session_id))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_get_votes(self, session_id: str) -> list:
+        conn = self.get_conn()
+        try:
+            rows = conn.execute('SELECT voter_id, voted_for_id, reason, created_at, ranking, ballot_version FROM votes WHERE session_id = ? ORDER BY created_at, id', (session_id,)).fetchall()
+        finally:
+            conn.close()
+        return [dict(r) for r in rows]
+
+    def db_call_usage(self, session_id: Optional[str]) -> dict:
+        conn = self.get_conn()
+        try:
+            rows = conn.execute('SELECT * FROM usage WHERE session_id=? ORDER BY id', (session_id,)).fetchall()
+        finally:
+            conn.close()
+        return {'calls': len(rows), 'total_tokens': sum((row['total_tokens'] or 0 for row in rows)), 'estimated_calls': sum((row['usage_source'] == 'estimated' for row in rows)), 'unknown_calls': sum((row['usage_source'] == 'unknown' for row in rows)), 'ledger': [dict(row) for row in rows]}
+
+    def db_record_usage(self, model: str, tokens: int) -> None:
+        """Append one LLM call to today's ledger."""
+        conn = self.get_conn()
+        try:
+            conn.execute('INSERT INTO usage (model, day, tokens, created_at) VALUES (?, ?, ?, ?)', (model, time.strftime('%Y-%m-%d'), int(tokens or 0), time.time()))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def db_quota_today(self) -> dict:
+        """Per-model call/token totals for today."""
+        conn = self.get_conn()
+        today = time.strftime('%Y-%m-%d')
+        try:
+            rows = conn.execute("SELECT model, COUNT(*) AS calls, COALESCE(SUM(tokens), 0) AS tokens, SUM(usage_source='estimated') AS estimated_calls, SUM(usage_source='unknown') AS unknown_calls, SUM(usage_source='legacy_unattributed') AS legacy_calls FROM usage WHERE day = ? GROUP BY model ORDER BY calls DESC", (today,)).fetchall()
+        finally:
+            conn.close()
+        by_model = [dict(r) for r in rows]
+        return {'day': today, 'by_model': by_model, 'total_calls': sum((r['calls'] for r in by_model)), 'total_tokens': sum((r['tokens'] for r in by_model)), 'estimated_calls': sum((r['estimated_calls'] for r in by_model)), 'unknown_calls': sum((r['unknown_calls'] for r in by_model)), 'legacy_calls': sum((r['legacy_calls'] for r in by_model))}
+
+    def db_list_sessions(self, limit: int=50) -> list:
+        conn = self.get_conn()
+        try:
+            rows = conn.execute('SELECT id, question, intent, created_at, elapsed_total, total_tokens, status, template_id, mode, metric_status FROM sessions ORDER BY created_at DESC LIMIT ?', (limit,)).fetchall()
+        finally:
+            conn.close()
+        return [dict(r) for r in rows]
+
+    def db_stats(self) -> dict:
+        """Aggregate stats for the metrics dashboard."""
+        conn = self.get_conn()
+        try:
+            total_sessions = conn.execute('SELECT COUNT(*) FROM sessions').fetchone()[0]
+            total_responses = conn.execute('SELECT COUNT(*) FROM responses').fetchone()[0]
+            by_member = conn.execute('SELECT member_id, member_name, COUNT(*) as calls, SUM(CASE WHEN COALESCE(tokens_estimated,1)=0 THEN tokens END) as tokens, SUM(reasoning_tokens) as reasoning_tokens, AVG(elapsed) as avg_elapsed FROM responses GROUP BY member_id ORDER BY calls DESC').fetchall()
+            estimated_responses = conn.execute('SELECT COUNT(*) FROM responses WHERE COALESCE(tokens_estimated,1)=1').fetchone()[0]
+        finally:
+            conn.close()
+        return {'total_sessions': total_sessions, 'total_responses': total_responses, 'estimated_responses': estimated_responses, 'by_member': [{'id': r[0], 'name': r[1], 'calls': r[2], 'tokens': r[3] or 0, 'reasoning_tokens': r[4] or 0, 'avg_elapsed': round(r[5] or 0, 2)} for r in by_member]}
+
+    def db_save_member_outcome(self, session_id: str, round_num: int, outcome: MemberOutcome, response_id: Optional[int]=None) -> Optional[int]:
+        """One canonical response row; checkpoints update it, never duplicate text."""
+        conn = self.get_conn()
+        try:
+            values = (outcome.text, outcome.elapsed, outcome.tokens, outcome.reasoning_tokens, int(outcome.tokens_estimated), outcome.status, outcome.answer_kind, outcome.finish_reason, outcome.error_code)
+            if response_id is None:
+                cursor = conn.execute("INSERT INTO responses (text,elapsed,tokens,reasoning_tokens,tokens_estimated,status,answer_kind,finish_reason,error_code,session_id,member_id,member_name,round) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM sessions WHERE id=? AND status='running')", values + (session_id, outcome.member_id, outcome.member_name, round_num, session_id))
+                response_id = cursor.lastrowid if cursor.rowcount == 1 else None
+            else:
+                conn.execute("UPDATE responses SET text=?,elapsed=?,tokens=?,reasoning_tokens=?,tokens_estimated=?,status=?,answer_kind=?,finish_reason=?,error_code=? WHERE id=? AND session_id=? AND EXISTS (SELECT 1 FROM sessions WHERE sessions.id=responses.session_id AND sessions.status='running')", values + (response_id, session_id))
+            conn.commit()
+            return response_id
+        finally:
+            conn.close()
+
+    def db_checkpoint_run(self, run: RunOutcome):
+        conn = self.get_conn()
+        try:
+            conn.execute("UPDATE sessions SET intent=?, route=?, total_tokens=?, metric_status=? WHERE id=? AND status='running'", (run.intent, json.dumps(run.route), run.total_tokens, run.metric_status, run.session_id))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def record_call(self, *, session_id, phase, member_id, model, provider, entry):
+        values = dict(model=model, day=time.strftime("%Y-%m-%d"),
+                      tokens=entry["total_tokens"] or 0, created_at=time.time(),
+                      session_id=session_id, phase=phase, member_id=member_id,
+                      provider=provider, **entry)
+        conn = self.get_conn()
+        try:
+            columns = ",".join(values)
+            placeholders = ",".join("?" for _ in values)
+            conn.execute(f"INSERT INTO usage ({columns}) VALUES ({placeholders})", tuple(values.values()))
+            conn.commit()
+        finally:
+            conn.close()

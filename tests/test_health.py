@@ -3,7 +3,8 @@ from tests.conftest import authorized_client
 
 
 def test_health_ok(fake_client):
-    from app import app
+    from tests.conftest import runtime
+    app = runtime.app
 
     with authorized_client(app) as client:
         r = client.get("/health")
@@ -15,7 +16,8 @@ def test_health_ok(fake_client):
 
 
 def test_index_serves_the_council_ui_with_its_sanitizer(fake_client):
-    from app import app
+    from tests.conftest import runtime
+    app = runtime.app
 
     with authorized_client(app) as client:
         r = client.get("/")
@@ -27,7 +29,8 @@ def test_index_serves_the_council_ui_with_its_sanitizer(fake_client):
 
 
 def test_sessions_and_stats_pages_render(fake_client):
-    from app import app
+    from tests.conftest import runtime
+    app = runtime.app
 
     with authorized_client(app) as client:
         sessions = client.get("/sessions")
@@ -44,7 +47,8 @@ def test_sessions_and_stats_pages_render(fake_client):
 
 
 def test_unknown_session_is_404(fake_client):
-    from app import app
+    from tests.conftest import runtime
+    app = runtime.app
 
     with authorized_client(app) as client:
         r = client.get("/api/sessions/does-not-exist")
