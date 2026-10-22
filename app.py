@@ -2336,8 +2336,14 @@ async def classify(question: str) -> dict:
         db_record_usage("gpt-oss:20b-cloud", _usage)
         data = json.loads(text)
         raw_route = data.get("route") or data.get("members") or []
-        valid = {m["id"] for m in COUNCIL}
-        route = [r for r in raw_route if r in valid]
+        valid = {m["id"] for m in COUNCIL if m["id"] != "herald"}
+        if not isinstance(raw_route, list):
+            raise ValueError("classifier route must be an array")
+        # Model output is untrusted. Ignore malformed entries and run each
+        # speaking member once, preserving the classifier's original order.
+        route = list(dict.fromkeys(
+            r for r in raw_route if isinstance(r, str) and r in valid
+        ))
         if "arbiter" not in route:
             route.append("arbiter")
         if not route or route == ["arbiter"]:
