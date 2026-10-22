@@ -15,6 +15,7 @@ import time
 import json
 import html
 import asyncio
+import anyio
 import sqlite3
 import traceback
 import uuid
@@ -24,6 +25,7 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import AsyncGenerator, Optional
 from agora.llm import CallGateway, CallResult, no_permit
+from agora.runner import SessionScheduler, QueueFull, heartbeat_events, provider_slot
 from agora.outcomes import MemberOutcome, RunOutcome, TERMINAL_STATUSES
 from agora.voting import normalize_ballot, aggregate_rankings, ANSWER_EXCERPT_CHARS
 
@@ -60,8 +62,14 @@ INCLUDE_USAGE = True
 # Kept at module scope so tests can shrink the backoff instead of sleeping.
 RETRY_BASE_DELAY = 2.0
 RETRY_ATTEMPTS = 4
-CALL_TIMEOUT = 120.0
-PROVIDER_PERMIT_FACTORY = no_permit
+CALL_TIMEOUT = float(os.getenv("AGORA_CALL_TIMEOUT", "180"))
+SESSION_TIMEOUT = float(os.getenv("AGORA_SESSION_TIMEOUT", "900"))
+HEARTBEAT_INTERVAL = float(os.getenv("AGORA_HEARTBEAT_INTERVAL", "10"))
+if min(CALL_TIMEOUT, SESSION_TIMEOUT, HEARTBEAT_INTERVAL) <= 0:
+    raise ValueError("Agora timeouts and heartbeat interval must be positive")
+SCHEDULER = SessionScheduler(max_active=int(os.getenv("AGORA_MAX_ACTIVE", "2")),
+                             max_queued=int(os.getenv("AGORA_MAX_QUEUED", "4")))
+PROVIDER_PERMIT_FACTORY = provider_slot
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 # Reasoning-heavy tags burn the visible-content budget on chain-of-thought.
 REASONING_MODELS = {"nemotron-3-super", "nemotron-3-ultra", "nemotron-3-nano:30b-cloud"}
@@ -698,7 +706,9 @@ def _background_finished(session_id: str, task: asyncio.Task):
         if not task.cancelled():
             task.exception()  # retrieve failures without logging provider secrets
     finally:
-        ASYNC_TASKS.pop(session_id, None)
+        entry = ASYNC_TASKS.pop(session_id, None)
+        if entry and entry.get("admission") is not None:
+            entry["admission"].release()
 
 
 async def _run_async_council(session_id: str, question: str, **kwargs):
@@ -960,7 +970,7 @@ tr:last-child td { border-bottom: 0; }
   <input type="file" id="img" accept="image/png,image/jpeg,image/webp" style="display:none">
   <button id="imgBtn" class="alt">Add image</button>
   <span id="imgStatus" class="footnote" style="margin:0"></span>
-  <input type="number" id="budget" placeholder="Token budget (0 = ∞)" min="0" step="500" style="width:168px">
+  <input type="number" id="budget" placeholder="Soft token threshold (0 = off)" title="In-flight calls may overshoot; unknown usage is not a hard billing cap" min="0" step="500" style="width:168px">
   <select id="template" title="Curated council">
     <option value="">Council: auto-routed</option>
   </select>
@@ -1524,7 +1534,7 @@ function pollBackground(sid, generation = ++displayGeneration) {
       const status = s.status;
       if (status === "queued" || status === "running") {
         const secs = s.started_at ? Math.max(0, Math.round(Date.now() / 1000 - s.started_at)) : 0;
-        setPhase("background · " + status + (secs ? " " + secs + "s" : ""));
+        setPhase("background · " + status + (s.queue_position ? " · position " + s.queue_position : "") + (secs ? " " + secs + "s" : ""));
         setTimeout(tick, POLL_INTERVAL_MS);
         return;
       }
@@ -1571,6 +1581,13 @@ async function loadFinishedSession(sid, pollStatus, generation = displayGenerati
   try { votes = await (await agoraFetch("/api/sessions/" + sid + "/votes")).json(); } catch (e) { /* optional */ }
   if (generation !== displayGeneration) return;
   renderSession(session, votes, pollStatus, pollOutcome);
+}
+
+function usageCaveat(usage) {
+  let label = "";
+  if (usage.estimated_calls) label += " · " + usage.estimated_calls + " estimated calls";
+  if (usage.unknown_calls) label += " · " + usage.unknown_calls + " unknown usage calls";
+  return label;
 }
 
 function renderSession(session, votes, pollStatus, pollOutcome = null) {
@@ -1631,8 +1648,15 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
   let tokensLabel = "tokens unknown";
   if (session.total_tokens != null) tokensLabel = session.total_tokens.toLocaleString() + " tokens";
   else if (window._sessTokens > 0) tokensLabel = window._sessTokens.toLocaleString() + " tokens (response sum)";
+  const hasLedger = session.usage && session.usage.calls > 0;
+  if (hasLedger) {
+    window._sessCalls = session.usage.calls;
+    window._sessTokens = session.usage.total_tokens;
+  }
   const elapsedLabel = session.elapsed_total != null ? " · " + session.elapsed_total.toFixed(0) + "s" : " · elapsed unknown";
-  let fp = "background run · " + window._sessCalls + " calls · " + tokensLabel + elapsedLabel;
+  const callsLabel = hasLedger ? window._sessCalls + " calls" : "calls unavailable (legacy/unrecorded)";
+  let fp = "background run · " + callsLabel + " · " + tokensLabel + elapsedLabel;
+  if (session.usage) fp += usageCaveat(session.usage);
   if (!complete) fp += " · " + status;
   const errorCode = session.error_code || pollError;
   if (errorCode) fp += " · " + errorCode;
@@ -1806,7 +1830,12 @@ function handleEvent(evt) {
   }
   if (evt.type === "budget_exceeded") {
     const detail = document.getElementById("vote-detail") || document.getElementById("voting-panel");
-    detail.innerHTML += `<div style="color:var(--warn);margin-top:8px">Budget exceeded: ${evt.tokens_used}/${evt.limit} tokens</div>`;
+    detail.innerHTML += `<div style="color:var(--warn);margin-top:8px">Soft threshold reached: ${evt.tokens_used}/${evt.limit} recorded tokens; in-flight calls may overshoot</div>`;
+    return;
+  }
+  if (evt.type === "queued") {
+    rememberSession(evt.session_id);
+    setPhase("queued · position " + evt.queue_position);
     return;
   }
   if (evt.type === "session") {
@@ -1822,6 +1851,11 @@ function handleEvent(evt) {
     const st = evt.status || "unknown";
     setPhase(st === "completed" ? "complete" : st);
     let fp = "session " + st;
+    if (evt.usage) {
+      window._sessTokens = evt.usage.total_tokens;
+      window._sessCalls = evt.usage.calls;
+      fp += " · " + evt.usage.calls + " calls" + usageCaveat(evt.usage);
+    }
     if (evt.total_tokens != null) fp += " · " + evt.total_tokens.toLocaleString() + " tokens";
     else fp += " · tokens unknown";
     if (evt.elapsed != null) fp += " · " + evt.elapsed.toFixed(1) + "s";
@@ -2022,7 +2056,7 @@ STATS_HTML = _page(
     '</div>\n'
     '<h3>By member</h3>\n'
     '<table>\n'
-    '  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning tokens</th><th>Avg latency</th></tr>\n'
+    '  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning chunks</th><th>Avg latency</th></tr>\n'
     '  {member_rows}\n'
     '</table>\n'
     '<h3>Today — per model</h3>\n'
@@ -2265,14 +2299,12 @@ async def council_from_template(request: Request):
     else:
         route = list(member_overrides.keys())
 
-    return StreamingResponse(
-        stream_council(question, force_all, skip_round2, skip_vote,
-                       image_data_url=image_data_url,
-                       max_session_tokens=max_session_tokens,
-                       member_overrides=member_overrides, template_id=template_id),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no", "Retry-After": "3"},
-    )
+    if request.headers.get("last-event-id"):
+        raise HTTPException(400, "Last-Event-ID replay is unsupported; inspect the stored session")
+    return foreground_response(question, force_all, skip_round2, skip_vote,
+                       image_data_url=image_data_url, max_session_tokens=max_session_tokens,
+                       member_overrides=member_overrides, template_id=template_id)
+
 
 
 # --- Phase 6: async background deliberation ---
@@ -2301,24 +2333,30 @@ async def council_async(request: Request):
                 {"error": f"unknown template '{template_id}'"}, status_code=400)
         member_overrides = {ov["id"]: ov for ov in overrides_list if "id" in ov}
 
-    db_begin_session(session_id, question, status="queued", template_id=template_id,
-                     mode="background", options={
-                         "force_all": force_all, "skip_round2": skip_round2,
-                         "skip_vote": skip_vote, "max_session_tokens": max_session_tokens,
-                         "image_present": image_data_url is not None,
-                     })
-    job = asyncio.create_task(_run_async_council(
-        session_id, question, force_all=force_all, skip_round2=skip_round2,
-        skip_vote=skip_vote, image_data_url=image_data_url,
-        max_session_tokens=max_session_tokens, member_overrides=member_overrides,
-        template_id=template_id,
-    ))
-    ASYNC_TASKS[session_id] = {"task": job}
-    job.add_done_callback(lambda task: _background_finished(session_id, task))
+    ticket = _reserve_session(session_id)
+    queue_position = ticket.queue_position
+    try:
+        db_begin_session(session_id, question, status="queued", template_id=template_id,
+                         mode="background", options={
+                             "force_all": force_all, "skip_round2": skip_round2,
+                             "skip_vote": skip_vote, "max_session_tokens": max_session_tokens,
+                             "image_present": image_data_url is not None,
+                         })
+        job = asyncio.create_task(_run_async_council(
+            session_id, question, force_all=force_all, skip_round2=skip_round2,
+            skip_vote=skip_vote, image_data_url=image_data_url,
+            max_session_tokens=max_session_tokens, member_overrides=member_overrides,
+            template_id=template_id, _admission=ticket,
+        ))
+        ASYNC_TASKS[session_id] = {"task": job, "admission": ticket}
+        job.add_done_callback(lambda task: _background_finished(session_id, task))
+    except BaseException:
+        ticket.release()
+        raise
 
     return {
         "session_id": session_id,
-        "status": "queued",
+        "status": "queued", "queue_position": queue_position,
         "poll_url": f"/api/council/async/{session_id}",
         "export_url": f"/api/sessions/{session_id}/export.md",
     }
@@ -2331,11 +2369,14 @@ async def get_async_status(session_id: str):
     if not session:
         return JSONResponse({"error": "unknown session_id", "session_id": session_id}, status_code=404)
     return {
+        "queue_position": (ASYNC_TASKS[session_id]["admission"].queue_position
+                           if session_id in ASYNC_TASKS and ASYNC_TASKS[session_id].get("admission") else 0),
         "session_id": session_id, "status": session["status"],
         "question": session["question"], "started_at": session["started_at"],
         "finished_at": session["finished_at"], "total_tokens": session["total_tokens"],
         "elapsed": session["elapsed_total"], "error_code": session["error_code"],
         "metric_status": session["metric_status"], "template_id": session["template_id"],
+        "usage": {k: v for k, v in session["usage"].items() if k != "ledger"},
     }
 
 
@@ -2720,14 +2761,129 @@ def db_checkpoint_run(run: RunOutcome):
         conn.close()
 
 
+def _reserve_session(session_id):
+    try:
+        ticket = SCHEDULER.reserve(session_id)
+    except QueueFull:
+        raise HTTPException(429, {"error": "Council queue is full; try again shortly",
+                                  "error_code": "queue_full"}, headers={"Retry-After": "5"})
+    ticket.deadline = time.monotonic() + SESSION_TIMEOUT
+    return ticket
+
+
+class CouncilStreamingResponse(StreamingResponse):
+    """Release admission even when transport never starts the body iterator."""
+    def __init__(self, *args, admission, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.admission = admission
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            try:
+                close = getattr(self.body_iterator, "aclose", None)
+                if close:
+                    with anyio.CancelScope(shield=True):
+                        await close()
+            finally:
+                self.admission.release()
+
+
+def terminal_sse(session_id):
+    session = db_get_session(session_id)
+    event = {"type": "session_end", "session_id": session_id,
+             "status": session["status"], "error_code": session["error_code"],
+             "total_tokens": session["total_tokens"], "elapsed": session["elapsed_total"],
+             "metric_status": session["metric_status"],
+             "usage": {k: v for k, v in session["usage"].items() if k != "ledger"}}
+    return "data: " + json.dumps(event) + "\n\n"
+
+
+def foreground_response(question, force_all, skip_round2, skip_vote=False, **kwargs):
+    sid = str(uuid.uuid4())[:12]
+    ticket = _reserve_session(sid)
+    try:
+        source = stream_council(question, force_all, skip_round2, skip_vote,
+                                session_id=sid, _admission=ticket, **kwargs)
+        return CouncilStreamingResponse(
+            heartbeat_events(source, interval=HEARTBEAT_INTERVAL, deadline=ticket.deadline,
+                             terminal_on_timeout=lambda: terminal_sse(sid)), admission=ticket,
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    except BaseException:
+        ticket.release()
+        raise
+
+
 async def stream_council(question: str, force_all: bool, skip_round2: bool,
+                         skip_vote: bool = False, image_data_url: Optional[str] = None,
+                         max_session_tokens: int = 0, member_overrides: Optional[dict] = None,
+                         session_id: Optional[str] = None, last_event_id: str = '',
+                         template_id: Optional[str] = None, mode: str = "foreground",
+                         _admission=None) -> AsyncGenerator[str, None]:
+    """Bound queued and active sessions; SQLite remains authoritative."""
+    session_id = session_id or str(uuid.uuid4())[:12]
+    ticket = _admission or _reserve_session(session_id)
+    source = None
+    try:
+        if db_get_session(session_id) is None:
+            db_begin_session(session_id, question, status="queued", template_id=template_id,
+                             mode=mode, options={"force_all": force_all, "skip_round2": skip_round2,
+                             "skip_vote": skip_vote, "max_session_tokens": max_session_tokens,
+                             "image_present": image_data_url is not None})
+        if ticket.queue_position:
+            yield "data: " + json.dumps({"type": "queued", "session_id": session_id,
+                                          "queue_position": ticket.queue_position}) + "\n\n"
+        try:
+            await asyncio.wait_for(ticket.wait(), max(0, ticket.deadline - time.monotonic()))
+        except TimeoutError:
+            db_finalize_session(session_id, "failed", error_code="deadline_exceeded")
+            yield "data: " + json.dumps({"type": "session_end", "session_id": session_id,
+                    "status": "failed", "error_code": "deadline_exceeded", "total_tokens": 0,
+                    "elapsed": None, "metric_status": "unavailable"}) + "\n\n"
+            return
+        source = _execute_council(question, force_all, skip_round2, skip_vote,
+                    image_data_url, max_session_tokens, member_overrides, session_id,
+                    last_event_id, template_id, mode,
+                    _deadline=ticket.deadline)
+        async for chunk in source:
+            yield chunk
+    except (asyncio.CancelledError, GeneratorExit):
+        if source is None and db_get_session(session_id) is not None:
+            expired = time.monotonic() >= ticket.deadline
+            db_finalize_session(session_id, "failed" if expired else "cancelled",
+                                error_code="deadline_exceeded" if expired else "cancelled")
+        raise
+    finally:
+        try:
+            if source is not None:
+                await source.aclose()
+        finally:
+            ticket.release()
+
+
+async def _next_council_event(source, timeout):
+    """Drain a cancelled child before its ledger and terminal state diverge."""
+    task = asyncio.create_task(anext(source), name="agora-council-next")
+    try:
+        return await asyncio.wait_for(asyncio.shield(task), timeout)
+    except BaseException:
+        task.cancel()
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(task, return_exceptions=True)
+        raise
+
+
+async def _execute_council(question: str, force_all: bool, skip_round2: bool,
                          skip_vote: bool = False,
                          image_data_url: Optional[str] = None,
                          max_session_tokens: int = 0,
                          member_overrides: Optional[dict] = None,
                          session_id: Optional[str] = None,
                          last_event_id: str = '', template_id: Optional[str] = None,
-                         mode: str = "foreground") -> AsyncGenerator[str, None]:
+                         mode: str = "foreground",
+                         _deadline: Optional[float] = None) -> AsyncGenerator[str, None]:
     """Own lifecycle and terminal persistence independently of transport EOF."""
     session_id = session_id or str(uuid.uuid4())[:12]
     options = {"force_all": force_all, "skip_round2": skip_round2,
@@ -2744,7 +2900,13 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     status, error_code, event_id = None, None, 0
     checkpoint = None
     try:
-        async for chunk in gen:
+        deadline = _deadline if _deadline is not None else time.monotonic() + SESSION_TIMEOUT
+        while True:
+            try:
+                remaining = max(0, deadline - asyncio.get_running_loop().time())
+                chunk = await _next_council_event(gen, remaining)
+            except StopAsyncIteration:
+                break
             if chunk.startswith("id: "):
                 event_id = int(chunk.split("\n", 1)[0][4:])
             current = (run.intent, tuple(run.route), run.total_tokens, run.metric_status)
@@ -2752,21 +2914,33 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
                 db_checkpoint_run(run)
                 checkpoint = current
             yield chunk
+    except TimeoutError:
+        run.issues.add("deadline_exceeded")
+        error_code = "deadline_exceeded"
     except (asyncio.CancelledError, GeneratorExit):
-        status, error_code = "cancelled", "cancelled"
+        if asyncio.get_running_loop().time() >= deadline:
+            run.issues.add("deadline_exceeded")
+            error_code = "deadline_exceeded"
+        else:
+            status, error_code = "cancelled", "cancelled"
         raise
     except Exception:
         run.issues.add("orchestration_failed")
         error_code = "orchestration_failed"
     finally:
         try:
-            try:
-                await gen.aclose()
-            finally:
-                if run.active_member is not None:
-                    await run.active_member.aclose()
+            with anyio.CancelScope(shield=True):
+                try:
+                    await gen.aclose()
+                finally:
+                    if run.active_member is not None:
+                        await run.active_member.aclose()
         except (asyncio.CancelledError, GeneratorExit):
-            status, error_code = "cancelled", "cancelled"
+            if error_code == "deadline_exceeded" or asyncio.get_running_loop().time() >= deadline:
+                run.issues.add("deadline_exceeded")
+                error_code = "deadline_exceeded"
+            else:
+                status, error_code = "cancelled", "cancelled"
             raise
         except Exception:
             run.issues.add("cleanup_failed")
@@ -2806,8 +2980,7 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
     # Create the session row before ANY child write so foreign-key enforcement
     # holds even if the client disconnects mid-deliberation.
     event_id = 0
-    if last_event_id:
-        print(f"[SSE reconnect] client sent Last-Event-ID: {last_event_id}", file=sys.stderr)
+
     event_id += 1
     yield f"id: {event_id}\nretry: 3000\n\n"
     event_id += 1
@@ -3180,15 +3353,12 @@ async def council(request: Request):
     image_data_url, max_session_tokens = body.image_data_url, body.max_session_tokens
     if not question:
         return JSONResponse({"error": "question is required"}, status_code=400)
-    return StreamingResponse(
-        stream_council(question, force_all, skip_round2, skip_vote,
-                       image_data_url=image_data_url,
-                       max_session_tokens=max_session_tokens,
-                       last_event_id=last_event_id, template_id=template_id,
-                       member_overrides=member_overrides),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
+    if last_event_id:
+        raise HTTPException(400, "Last-Event-ID replay is unsupported; inspect the stored session")
+    return foreground_response(question, force_all, skip_round2, skip_vote,
+                       image_data_url=image_data_url, max_session_tokens=max_session_tokens,
+                       template_id=template_id, member_overrides=member_overrides)
+
 
 
 @app.post("/api/sessions/{session_id}/vote")

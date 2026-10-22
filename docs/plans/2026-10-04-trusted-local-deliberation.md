@@ -2,6 +2,13 @@
 
 Created 2026-10-04 JST. **M1.1–M1.2 merged through PR #1 at `0f92322b619cfb3fe315f4995edda1f811c85ab2` and freshly smoke-tested. M1.3 implemented and review findings reconciled on `fix/agora-m1-3-ballot-parity`: 336 tests, 49 HTTP checks, 24 actual Chrome checks. See the M1.3 implementation report; shipping authorized, with fresh merged-main verification required. M1.4–M1.6 not started. No deployment or live migration.**
 
+**Local update 2026-10-22:** route de-duplication, M1.4 call/usage/budget policy,
+and M1.5 bounded scheduling/deadlines/heartbeat integration are implemented on
+`feat/agora-reliability-integration` with offline regression coverage. The dated
+status below is historical. M1.6 remains outstanding; no live database migration,
+provider calls, GitHub CI execution, push, merge or deployment is established by
+this local implementation. See README for current limits and behavior.
+
 Full review baseline `599c4e6eb9ca0110995550830f0886e937c42c73`; 93 tests pass. Companion [review](../reviews/2026-10-04-codebase-review.md) contains evidence and current line references; [milestone](../milestones/2026-10-04-trusted-local-deliberation.md) defines completion gates.
 
 ## 1. Scope and decisions proposed

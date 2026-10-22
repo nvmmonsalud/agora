@@ -6,6 +6,7 @@ is held across application work. Futures belong to their waiting event loop,
 so the scheduler may be reused by successive TestClients or asyncio.run calls.
 """
 import asyncio
+import anyio
 from collections import deque
 from contextlib import asynccontextmanager
 import threading
@@ -94,7 +95,12 @@ class SessionScheduler:
     def _wake(self, admission):
         for loop, future in admission._waiters:
             if not loop.is_closed():
-                loop.call_soon_threadsafe(_resolve, future)
+                try:
+                    loop.call_soon_threadsafe(_resolve, future)
+                except RuntimeError:
+                    # A TestClient loop can finish between the check and wake.
+                    if not loop.is_closed():
+                        raise
         admission._waiters.clear()
 
     def _release(self, admission):
@@ -150,7 +156,8 @@ async def overall_deadline(seconds=None):
 
 
 async def heartbeat_events(source: AsyncIterator[str], interval=10.0,
-                           max_queue=8, heartbeat=": heartbeat\n\n"):
+                           max_queue=8, heartbeat=": heartbeat\n\n",
+                           deadline=None, terminal_on_timeout=None):
     """Yield periodic SSE comments even when a model has stopped sending data.
 
     The bounded producer applies backpressure. Closing a foreground subscriber
@@ -163,19 +170,34 @@ async def heartbeat_events(source: AsyncIterator[str], interval=10.0,
     queue = asyncio.Queue(maxsize=max_queue)
 
     async def produce():
+        timed_out, error = False, None
         try:
-            async for event in source:
-                await queue.put(("event", event))
+            # This coroutine owns the deadline, including backpressure waits.
+            # No timeout context crosses a yield into the HTTP consumer.
+            async with asyncio.timeout_at(deadline):
+                async for event in source:
+                    await queue.put(("event", event))
         except asyncio.CancelledError:
             raise
+        except TimeoutError:
+            timed_out = True
         except Exception as exc:
-            await queue.put(("error", exc))
-        else:
-            await queue.put(("done", None))
+            error = exc
         finally:
             close = getattr(source, "aclose", None)
             if close is not None:
-                await close()
+                with anyio.CancelScope(shield=True):
+                    await close()
+        # Resource cleanup and terminal persistence happen before waiting for
+        # the subscriber again; a paused reader cannot retain provider permits.
+        if timed_out:
+            if terminal_on_timeout is not None:
+                await queue.put(("event", terminal_on_timeout()))
+            else:
+                await queue.put(("error", TimeoutError("Stream deadline exceeded")))
+        elif error is not None:
+            await queue.put(("error", error))
+        await queue.put(("done", None))
 
     producer = asyncio.create_task(produce(), name="agora-sse-producer")
     try:
@@ -192,4 +214,5 @@ async def heartbeat_events(source: AsyncIterator[str], interval=10.0,
             yield value
     finally:
         producer.cancel()
-        await asyncio.gather(producer, return_exceptions=True)
+        with anyio.CancelScope(shield=True):
+            await asyncio.gather(producer, return_exceptions=True)

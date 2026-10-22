@@ -9,6 +9,8 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+import anyio
+
 
 class BudgetExceeded(Exception):
     """No new provider attempt may start after the recorded soft threshold."""
@@ -121,10 +123,14 @@ class CallGateway:
                         if stream is not None:
                             close = getattr(stream, "close", None) or getattr(stream, "aclose", None)
                             if close:
-                                try:
-                                    await self._await(close(), asyncio.get_running_loop().time() + self.cleanup_timeout)
-                                except Exception:
-                                    pass
+                                # Starlette disconnects cancel an AnyIO scope at
+                                # every await. Shield the bounded close so usage
+                                # reaches the ledger before session finalization.
+                                with anyio.CancelScope(shield=True):
+                                    try:
+                                        await self._await(close(), asyncio.get_running_loop().time() + self.cleanup_timeout)
+                                    except Exception:
+                                        pass
             except (asyncio.CancelledError, GeneratorExit):
                 raise
             except Exception as exc:

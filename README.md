@@ -79,7 +79,7 @@ capability to a redirected target.
   questions now return **422**, not the older 400. Unknown template IDs remain 400.
 - Raw write bodies: **7,100,000 bytes**, including chunked requests. Question:
   **10,000 characters**; vote reason: **2,000**; budget: integer **0–1,000,000**
-  (0 still means unlimited; phase-wide budget correctness is not fixed by M1.1).
+  (0 means no user token threshold; admission and time limits still apply).
 - Images: single-frame **PNG/JPEG/WebP** only; **5 MiB** before and after
   normalization, **16 million pixels**, and **8,192 px** per dimension. Strict
   base64, MIME/format verification and full pixel decoding apply both to upload
@@ -90,8 +90,9 @@ capability to a redirected target.
   **403**; body/image size **413**; media type **415**; payload/image shape **422**.
   Public `/health` no longer discloses the DB path. API docs UI is disabled.
 
-The CDN asset/CSP and notification privacy hardening, workload scheduling,
-and full usage-accounting corrections remain subsequent M1 work packages. Voting invariants are covered by M1.3 below.
+CDN asset/CSP and notification privacy hardening remain M1.6 work. Usage accounting
+and bounded scheduling are implemented locally in M1.4–M1.5 below. Voting invariants
+are covered by M1.3 below.
 
 ### Durable outcomes and background mode (M1.2)
 
@@ -125,7 +126,7 @@ an unavailable requested metric makes an otherwise usable run partial.
 
 Partial and legacy exports work with missing duration/usage, explicitly labeled
 **unavailable**. Null is not an observed zero. Counts remain **recorded subtotals**,
-not a billing guarantee: complete every-call usage is still M1.4 work. Vote/tally
+not a billing guarantee: unknown spend and output-only estimates remain explicit. Vote/tally
 parity is covered by M1.3. Background notifications use the persisted outcome, not a generic
 "done" message; privacy/opt-in notification changes are deferred to M1.6.
 
@@ -135,6 +136,49 @@ unverified. Before upgrading a live database, stop the old server and use SQLite
 Backup/restore and migration were exercised on an old-schema **scratch** copy;
 no live database migration was performed during verification. M1.2 evidence is in
 [`captures/m1-2-outcomes-2026-10-04`](captures/m1-2-outcomes-2026-10-04).
+
+### Usage, budgets and scheduling (M1.4–M1.5)
+
+All classifier, member, voter and judge calls use `agora/llm.py`. Usage is recorded
+before output parsing, including empty/invalid responses, retries, failures and
+cancellation. Session JSON exposes an attempt ledger with session, phase, member,
+model, provider hostname, outcome and usage source. Provider-reported usage,
+output/reasoning character estimates, unknown usage and legacy unattributed rows
+stay distinguishable. The UI uses ledger call counts and labels estimated/unknown
+usage. Existing database rows are preserved by additive migration.
+
+`max_session_tokens` is a **soft threshold**: once known recorded spend reaches
+it, no further provider attempt starts, including the judge. An in-flight call can
+overshoot; missing provider usage and output-only estimates cannot establish a
+maximum bill. Zero disables this user threshold, not scheduler limits.
+
+All three launch routes share bounded admission: by default **2 active sessions
+and 4 waiting sessions**, with **one provider call at a time** across them. A full
+queue returns **429** with `Retry-After`, before creating a session or model task.
+Waiting position is available in SSE/background polling. The provider permit is
+held through stream consumption and bounded close (up to one second cleanup
+grace); retries release it during
+backoff, honor numeric `Retry-After`, add jitter and stop at the call deadline.
+SDK automatic retries are disabled. Partial streams are never silently restarted.
+
+| Environment variable | Default | Meaning |
+|---|---|---|
+| `AGORA_MAX_ACTIVE` | `2` | Admitted sessions |
+| `AGORA_MAX_QUEUED` | `4` | Waiting sessions; zero disables waiting |
+| `AGORA_CALL_TIMEOUT` | `180` | Seconds including provider wait/retries/streaming |
+| `AGORA_SESSION_TIMEOUT` | `900` | Seconds including session queue time |
+| `AGORA_HEARTBEAT_INTERVAL` | `10` | Seconds between SSE comments while idle |
+
+Timeouts preserve visible prefixes and persist partial/failed terminal outcomes.
+Closing a foreground connection cancels its run and frees admission/provider
+resources; background jobs continue independently. Finished background task
+handles are removed immediately; stored outcomes remain available in SQLite.
+Restart still marks unfinished work interrupted. `Last-Event-ID` replay is
+unsupported: foreground launch routes reject that header; inspect a stored session instead.
+
+Offline CI requires Python and Node checks without skipped tests. These changes
+have local fake-provider/temporary-database and Node behavior coverage; they do
+not establish live provider connectivity or actual browser/network behavior.
 
 ## How a deliberation runs
 
@@ -333,12 +377,13 @@ mid-deliberation leaves a valid session rather than orphaned responses.
   many there are, instead of averaging two different scales together.
 - **`/api/quota`** reports recorded daily call/token subtotals, not complete
   every-call billing or a guarantee the next request will avoid 429. Failed or
-  invalid parse calls can be missing before M1.4; phase-wide budgets remain soft.
+  invalid parse calls are recorded for new runs. Legacy usage remains unattributed;
+  unknown usage is not an observed zero. Session budgets remain soft thresholds.
 
 ## Tests
 
 ```bash
-./.venv/bin/python -m pytest -o addopts='' -q  # 336 offline tests after M1.3 review reconciliation
+./.venv/bin/python -m pytest -o addopts='' -q  # 384 offline tests after M1.4–M1.5 integration
 ```
 
 The suite makes **zero network calls** and **never opens the live database**: it
