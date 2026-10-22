@@ -19,10 +19,11 @@ import sqlite3
 import traceback
 import uuid
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from typing import AsyncGenerator, Optional
+from agora.llm import CallGateway, CallResult, no_permit
 from agora.outcomes import MemberOutcome, RunOutcome, TERMINAL_STATUSES
 from agora.voting import normalize_ballot, aggregate_rankings, ANSWER_EXCERPT_CHARS
 
@@ -47,7 +48,7 @@ if not API_KEY:
     print("OLLAMA_API_KEY missing", file=sys.stderr)
     sys.exit(1)
 
-client = AsyncOpenAI(api_key=API_KEY, base_url=BASE_URL)
+client = AsyncOpenAI(api_key=API_KEY, base_url=BASE_URL, max_retries=0)
 
 # --- Token accounting + retry tunables (probe-verified 2026-10-03) ---
 # Ollama Cloud DOES honour stream_options={"include_usage": true}: it closes the
@@ -59,6 +60,8 @@ INCLUDE_USAGE = True
 # Kept at module scope so tests can shrink the backoff instead of sleeping.
 RETRY_BASE_DELAY = 2.0
 RETRY_ATTEMPTS = 4
+CALL_TIMEOUT = 120.0
+PROVIDER_PERMIT_FACTORY = no_permit
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 # Reasoning-heavy tags burn the visible-content budget on chain-of-thought.
 REASONING_MODELS = {"nemotron-3-super", "nemotron-3-ultra", "nemotron-3-nano:30b-cloud"}
@@ -210,6 +213,17 @@ def db_init():
             created_at REAL NOT NULL
         )
     """)
+    usage_columns = {row[1] for row in conn.execute("PRAGMA table_info(usage)")}
+    for column, declaration in {
+        "session_id": "TEXT", "phase": "TEXT", "member_id": "TEXT", "provider": "TEXT",
+        "attempt": "INTEGER", "outcome": "TEXT", "started_at": "REAL",
+        "finished_at": "REAL", "prompt_tokens": "INTEGER",
+        "completion_tokens": "INTEGER", "total_tokens": "INTEGER",
+        "usage_source": "TEXT NOT NULL DEFAULT 'legacy_unattributed'",
+    }.items():
+        if column not in usage_columns:
+            conn.execute(f"ALTER TABLE usage ADD COLUMN {column} {declaration}")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_session ON usage(session_id)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day, model)")
     conn.commit()
     conn.close()
@@ -406,6 +420,7 @@ def db_get_session(session_id: str) -> Optional[dict]:
         "eligible_candidate_ids": json.loads(session["eligible_candidate_ids"]) if session["eligible_candidate_ids"] is not None else None,
         "ballot_version": session["ballot_version"],
         "responses": [dict(r) for r in responses],
+        "usage": db_call_usage(session_id),
     }
 
 
@@ -544,6 +559,46 @@ def db_get_votes(session_id: str) -> list:
         conn.close()
     return [dict(r) for r in rows]
 
+def db_call_usage(session_id: Optional[str]) -> dict:
+    conn = get_conn()
+    try:
+        rows = conn.execute("SELECT * FROM usage WHERE session_id=? ORDER BY id", (session_id,)).fetchall()
+    finally:
+        conn.close()
+    return {"calls": len(rows), "total_tokens": sum(row["total_tokens"] or 0 for row in rows),
+            "estimated_calls": sum(row["usage_source"] == "estimated" for row in rows),
+            "unknown_calls": sum(row["usage_source"] == "unknown" for row in rows),
+            "ledger": [dict(row) for row in rows]}
+
+
+def _gateway(run=None, phase="member", member_id=None, model=None):
+    def record(entry):
+        conn = get_conn()
+        try:
+            values = dict(model=model, day=time.strftime("%Y-%m-%d"),
+                          tokens=entry["total_tokens"] or 0, created_at=time.time(),
+                          session_id=run.session_id if run else None,
+                          phase=phase, member_id=member_id,
+                          provider=urlsplit(BASE_URL).hostname or "openai-compatible", **entry)
+            columns = ",".join(values)
+            conn.execute(f"INSERT INTO usage ({columns}) VALUES ({','.join('?' for _ in values)})", tuple(values.values()))
+            conn.commit()
+        finally:
+            conn.close()
+        if run is not None:
+            run.total_tokens += entry["total_tokens"] or 0
+    def budget_check():
+        if run is None:
+            return False
+        session = db_get_session(run.session_id)
+        limit = (session or {}).get("options", {}).get("max_session_tokens", 0)
+        return limit > 0 and run.total_tokens >= limit
+    return CallGateway(lambda: client, record, permit_factory=PROVIDER_PERMIT_FACTORY,
+                       attempts=RETRY_ATTEMPTS, base_delay=RETRY_BASE_DELAY,
+                       retryable=RETRYABLE_STATUS, timeout=CALL_TIMEOUT,
+                       budget_check=budget_check)
+
+
 def db_record_usage(model: str, tokens: int) -> None:
     """Append one LLM call to today's ledger."""
     conn = get_conn()
@@ -563,7 +618,10 @@ def db_quota_today() -> dict:
     today = time.strftime("%Y-%m-%d")
     try:
         rows = conn.execute(
-            "SELECT model, COUNT(*) AS calls, COALESCE(SUM(tokens), 0) AS tokens "
+            "SELECT model, COUNT(*) AS calls, COALESCE(SUM(tokens), 0) AS tokens, "
+            "SUM(usage_source='estimated') AS estimated_calls, "
+            "SUM(usage_source='unknown') AS unknown_calls, "
+            "SUM(usage_source='legacy_unattributed') AS legacy_calls "
             "FROM usage WHERE day = ? GROUP BY model ORDER BY calls DESC",
             (today,),
         ).fetchall()
@@ -575,6 +633,9 @@ def db_quota_today() -> dict:
         "by_model": by_model,
         "total_calls": sum(r["calls"] for r in by_model),
         "total_tokens": sum(r["tokens"] for r in by_model),
+        "estimated_calls": sum(r["estimated_calls"] for r in by_model),
+        "unknown_calls": sum(r["unknown_calls"] for r in by_model),
+        "legacy_calls": sum(r["legacy_calls"] for r in by_model),
     }
 
 
@@ -1969,7 +2030,7 @@ STATS_HTML = _page(
     '  <tr><th>Model</th><th>Calls</th><th>Tokens</th></tr>\n'
     '  {today_rows}\n'
     '</table>\n'
-    '<p class="note">Provider-reported usage. The free tier allows one concurrent request '
+    '<p class="note">Recorded token subtotal; estimates and unknown usage are labeled in session JSON. The free tier allows one concurrent request '
     'and resets every 5h / 7d; a single deliberation is 8+ calls.</p>',
 )
 
@@ -2137,9 +2198,10 @@ async def stats_json():
 
 @app.get("/api/quota")
 async def api_quota():
-    """Per-model LLM usage for today. Tokens are real (see item 1), so this is a
-    measured figure — the free tier allows 1 concurrent request and resets
-    every 5h/7d, and a single deliberation is 8+ calls."""
+    """Today's recorded subtotal plus estimated/unknown/legacy call counts.
+
+    This is not a provider billing balance: missing usage may be billable.
+    """
     return db_quota_today()
 
 
@@ -2314,10 +2376,11 @@ FOLLOWUP: <one sharp question>
 """
 
 
-async def classify(question: str) -> dict:
+async def classify(question: str, run=None) -> dict:
     prompt = CLASSIFIER_PROMPT.replace("{question}", question)
+    _usage = 0
     try:
-        resp = await client.chat.completions.create(
+        result = await _gateway(run, "classifier", "herald", "gpt-oss:20b-cloud").complete(
             model="gpt-oss:20b-cloud",
             messages=[
                 {"role": "system", "content": "You output strict JSON only. No prose."},
@@ -2326,14 +2389,14 @@ async def classify(question: str) -> dict:
             max_tokens=600,
             temperature=0.1,
         )
-        text = resp.choices[0].message.content.strip()
+        resp = result.response
+        _usage = result.total_tokens or 0
+        text = (resp.choices[0].message.content or "").strip()
         if text.startswith("```"):
             text = text.split("```", 2)[1]
             if text.startswith("json"):
                 text = text[4:]
             text = text.strip()
-        _usage = getattr(getattr(resp, "usage", None), "total_tokens", 0) or 0
-        db_record_usage("gpt-oss:20b-cloud", _usage)
         data = json.loads(text)
         raw_route = data.get("route") or data.get("members") or []
         valid = {m["id"] for m in COUNCIL if m["id"] != "herald"}
@@ -2351,7 +2414,7 @@ async def classify(question: str) -> dict:
         return {"intent": data.get("intent", ""), "route": route, "tokens": _usage}
     except Exception as e:
         return {"intent": "(classifier fallback)", "route": ["sage", "arbiter"],
-                "tokens": 0, "error_code": "classifier_unavailable"}
+                "tokens": _usage, "error_code": "classifier_unavailable"}
 
 
 # The judge runs on the Herald (gpt-oss:20b-cloud) because it is the only
@@ -2411,7 +2474,7 @@ def extract_json_object(text: str) -> Optional[dict]:
     return None
 
 
-async def judge_convergence(question: str, round1: dict, round2: dict) -> Optional[dict]:
+async def judge_convergence(question: str, round1: dict, round2: dict, run=None) -> Optional[dict]:
     """Measure agreement before and after round 2 with one cheap call.
 
     Deliberately a SEPARATE judge rather than asking the moderator or arbiter to
@@ -2431,7 +2494,7 @@ async def judge_convergence(question: str, round1: dict, round2: dict) -> Option
               .replace("{round1}", _block(round1))
               .replace("{round2}", _block(round2)))
     try:
-        resp = await client.chat.completions.create(
+        result = await _gateway(run, "judge", "herald", JUDGE_MODEL).complete(
             model=JUDGE_MODEL,
             messages=[
                 {"role": "system", "content": "You output strict JSON only. No prose."},
@@ -2440,9 +2503,9 @@ async def judge_convergence(question: str, round1: dict, round2: dict) -> Option
             max_tokens=JUDGE_MAX_TOKENS,
             temperature=0.0,
         )
+        resp = result.response
         msg = resp.choices[0].message
-        judge_tokens = getattr(getattr(resp, "usage", None), "total_tokens", 0) or 0
-        db_record_usage(JUDGE_MODEL, judge_tokens)
+        judge_tokens = result.total_tokens or 0
         text = (msg.content or "").strip()
         if not text:
             # Reasoning models can spend the whole budget on CoT and return no
@@ -2470,7 +2533,7 @@ async def judge_convergence(question: str, round1: dict, round2: dict) -> Option
 
 async def call_member(
     member: dict, messages: list, max_tokens: Optional[int] = None,
-    image_data_url: Optional[str] = None,
+    image_data_url: Optional[str] = None, run=None, phase="member",
 ) -> AsyncGenerator[dict, None]:
     """Yield exactly one typed terminal member outcome, never done after error."""
     if max_tokens is None:
@@ -2492,57 +2555,38 @@ async def call_member(
                          max_tokens=max_tokens, temperature=0.7, stream=True)
     if INCLUDE_USAGE:
         create_kwargs["stream_options"] = {"include_usage": True}
-    delay = RETRY_BASE_DELAY
+    result = CallResult()
+    events = _gateway(run, phase, member["id"], member["model"]).events(result, **create_kwargs)
     try:
-        for attempt in range(1, RETRY_ATTEMPTS + 1):
-            try:
-                stream = await client.chat.completions.create(**create_kwargs)
-                break
-            except Exception as exc:
-                code = getattr(exc, "status_code", None)
-                if code not in RETRYABLE_STATUS or attempt == RETRY_ATTEMPTS:
-                    error_code = "provider_error"
-                    safe_code = f" (HTTP {code})" if isinstance(code, int) else ""
-                    yield {"type": "error", "member": member["id"],
-                           "error": "Provider request failed" + safe_code,
-                           "error_code": error_code}
-                    break
-                yield {"type": "waiting", "member": member["id"], "attempt": attempt,
-                       "retry_in": delay,
-                       "reason": "rate_limited" if code == 429 else "transient"}
-                await asyncio.sleep(delay)
-                delay *= 2
-        if stream is not None:
-            async for chunk in stream:
-                if getattr(chunk, "usage", None):
-                    usage_tokens = chunk.usage.total_tokens
-                if not chunk.choices:
-                    continue
-                reason = getattr(chunk.choices[0], "finish_reason", None)
-                if isinstance(reason, str):
-                    finish_reason = reason
-                delta = chunk.choices[0].delta
-                if getattr(delta, "content", None):
-                    text_chunks.append(delta.content)
-                    yield {"type": "delta", "member": member["id"], "text": delta.content}
-                if getattr(delta, "reasoning", None):
-                    reasoning_chunks.append(delta.reasoning)
-                    yield {"type": "thinking", "member": member["id"], "text": delta.reasoning}
+        async for packet in events:
+            if "chunk" not in packet:
+                yield {**packet, "member": member["id"]}
+                continue
+            chunk = packet["chunk"]
+            if getattr(chunk, "usage", None):
+                usage_tokens = chunk.usage.total_tokens
+            if not chunk.choices:
+                continue
+            reason = getattr(chunk.choices[0], "finish_reason", None)
+            if isinstance(reason, str):
+                finish_reason = reason
+            delta = chunk.choices[0].delta
+            if getattr(delta, "content", None):
+                text_chunks.append(delta.content)
+                yield {"type": "delta", "member": member["id"], "text": delta.content}
+            if getattr(delta, "reasoning", None):
+                reasoning_chunks.append(delta.reasoning)
+                yield {"type": "thinking", "member": member["id"], "text": delta.reasoning}
     except (asyncio.CancelledError, GeneratorExit):
         raise
-    except Exception:
-        error_code = "provider_stream_error"
+    except Exception as exc:
+        error_code = "provider_deadline" if isinstance(exc, TimeoutError) else "provider_stream_error"
+        code = getattr(exc, "status_code", None)
+        safe_code = f" (HTTP {code})" if isinstance(code, int) else ""
         yield {"type": "error", "member": member["id"],
-               "error": "Provider stream failed", "error_code": error_code}
+               "error": "Provider request failed" + safe_code, "error_code": error_code}
     finally:
-        # Both OpenAI AsyncStream.close and async-generator.aclose are async.
-        if stream is not None:
-            close = getattr(stream, "close", None) or getattr(stream, "aclose", None)
-            if close:
-                try:
-                    await close()
-                except Exception:
-                    pass
+        await events.aclose()
     text = "".join(text_chunks)
     if finish_reason in {"length", "content_filter", "error"} and not error_code:
         error_code = "output_truncated" if finish_reason == "length" else "output_unavailable"
@@ -2554,13 +2598,9 @@ async def call_member(
             error_code = "no_visible_answer"
     # No raw reasoning is promoted to an answer. Usage remains explicitly an
     # estimate if absent; a failed request with no output has unknown usage.
-    tokens = usage_tokens
-    if tokens is None and (text.strip() or reasoning_chunks):
-        tokens = estimate_tokens(text or "".join(reasoning_chunks))
-    if tokens is not None:
-        db_record_usage(member["model"], tokens)
+    tokens = result.total_tokens
     outcome = MemberOutcome(member["id"], member["name"], status, text,
-                            time.time() - t0, tokens, usage_tokens is None,
+                            time.time() - t0, tokens, result.usage_source != "provider",
                             len(reasoning_chunks), finish_reason, error_code)
     yield outcome.event()
 
@@ -2596,7 +2636,7 @@ def saved_member(run: RunOutcome, member: dict, messages: list, round_num: int, 
     async def generate():
         response_id = None
         outcome = MemberOutcome(member["id"], member["name"], "running")
-        gen = call_member(member, messages, **kwargs)
+        gen = call_member(member, messages, run=run, phase=f"round{round_num}", **kwargs)
         terminal = False
         persisted = None
         t0 = time.time()
@@ -2742,7 +2782,7 @@ async def stream_council(question: str, force_all: bool, skip_round2: bool,
     terminal = {"type": "session_end", "session_id": session_id,
                 "status": session["status"], "error_code": session["error_code"],
                 "total_tokens": session["total_tokens"], "elapsed": session["elapsed_total"],
-                "metric_status": session["metric_status"]}
+                "metric_status": session["metric_status"], "usage": {k: v for k, v in session["usage"].items() if k != "ledger"}}
     yield f"id: {event_id + 1}\ndata: {json.dumps(terminal)}\n\n"
 
 
@@ -2783,7 +2823,7 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
             "route": list(overrides.keys()),
         }
     else:
-        classification = await classify(question)
+        classification = await classify(question, run)
     event_id += 1
     # Full display info, not just names: switching council is the point of a
     # template, so the cards must visibly change persona, not just label.
@@ -2813,22 +2853,14 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
 
     run.route = route
 
-    # Token budget tracking
-    tokens_used = 0
+    # The gateway accounts every attempt before callers interpret output.
     over_budget = False
 
     def budget_check():
-        return max_session_tokens > 0 and tokens_used >= max_session_tokens
+        return max_session_tokens > 0 and run.total_tokens >= max_session_tokens
 
-    # Round 1
     round1_members = [COUNCIL_BY_ID[r] for r in route if r not in ("herald", "arbiter")]
     round1_voices = {}
-    # The router call is part of this session's spend; count it so the session
-    # total and the usage ledger tell the same story. (Both counters must exist
-    # before this runs — they are initialised just above.)
-    _router_tokens = classification.get("tokens", 0)
-    tokens_used += _router_tokens
-    run.total_tokens += _router_tokens
     for member in round1_members:
         # Apply template override (Phase 6: templates marketplace)
         ov = overrides.get(member["id"])
@@ -2852,9 +2884,6 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
             event["round"] = 1
             if event["type"] == "delta":
                 full_text += event["text"]
-            if event["type"] in {"done", "member_end"}:
-                tokens_used += event["tokens"] or 0
-                run.total_tokens += event["tokens"] or 0
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
         round1_voices[member["id"]] = full_text.strip()
@@ -2889,9 +2918,6 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
                 event["round"] = 1
                 if event["type"] == "delta":
                     full_text += event["text"]
-                if event["type"] in {"done", "member_end"}:
-                    tokens_used += event["tokens"] or 0
-                    run.total_tokens += event["tokens"] or 0
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
             arbiter_r1_text = full_text
@@ -2932,12 +2958,13 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_start','voter':voter['id']})}\n\n"
             try:
-                resp = await client.chat.completions.create(
+                result = await _gateway(run, "vote", voter["id"], voter["model"]).complete(
                     model=voter["model"],
                     messages=messages,
                     max_tokens=600,
                     temperature=0.2,
                 )
+                resp = result.response
                 vote_text = resp.choices[0].message.content.strip() if resp.choices[0].message.content else ""
                 if vote_text.startswith("```"):
                     vote_text = vote_text.split("```", 2)[1]
@@ -2974,14 +3001,6 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
                     run.issues.add("vote_unavailable")
                     event_id += 1
                     yield f"id: {event_id}\ndata: {json.dumps({'type':'vote_invalid','voter':voter['id'],'raw':vote_text[:200],'reason':'no eligible member ranked'})}\n\n"
-                # Count usage on the SAME scale as call_member, so session
-                # totals stay coherent (this used to be real while member
-                # responses were chunk counts: 799 vs 3493 in the live DB).
-                _real = getattr(getattr(resp, "usage", None), "total_tokens", None)
-                _used = _real if _real is not None else estimate_tokens(vote_text)
-                tokens_used += _used
-                run.total_tokens += _used
-                db_record_usage(voter["model"], _used)
             except Exception:
                 run.issues.add("vote_unavailable")
                 event_id += 1
@@ -3027,9 +3046,6 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
                 event["round"] = 2
                 if event["type"] == "delta":
                     mod_text += event["text"]
-                if event["type"] in {"done", "member_end"}:
-                    tokens_used += event["tokens"] or 0
-                    run.total_tokens += event["tokens"] or 0
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
             if "FOLLOWUP:" in mod_text:
@@ -3071,9 +3087,6 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
             event["round"] = 2
             if event["type"] == "delta":
                 full_text += event["text"]
-            if event["type"] in {"done", "member_end"}:
-                tokens_used += event["tokens"] or 0
-                run.total_tokens += event["tokens"] or 0
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
         round2_voices[member["id"]] = full_text.strip()
@@ -3108,9 +3121,6 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
                 event["round"] = 2
                 if event["type"] == "delta":
                     full_text += event["text"]
-                if event["type"] in {"done", "member_end"}:
-                    tokens_used += event["tokens"] or 0
-                    run.total_tokens += event["tokens"] or 0
                 event_id += 1
                 yield f"id: {event_id}\ndata: {json.dumps({k:v for k,v in event.items() if not k.startswith('_')})}\n\n"
 
@@ -3118,11 +3128,14 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
     # Only meaningful when round 2 actually ran: the whole point is the delta
     # between the two rounds, and a single-model chatbot cannot produce it.
     if round2_voices:
-        consensus = await judge_convergence(question, round1_voices, round2_voices)
+        if budget_check():
+            over_budget = True
+            run.issues.add("session_token_budget")
+            consensus = None
+        else:
+            consensus = await judge_convergence(question, round1_voices, round2_voices, run)
         if consensus:
             run.metric_status = "available"
-            tokens_used += consensus["tokens"]
-            run.total_tokens += consensus["tokens"]
             db_save_consensus(session_id, consensus["agreement_before"],
                               consensus["agreement_after"], consensus["fault_line"])
             event_id += 1
@@ -3136,7 +3149,7 @@ async def _council_events(question: str, force_all: bool, skip_round2: bool,
 
     if over_budget:
         event_id += 1
-        yield f"id: {event_id}\ndata: {json.dumps({'type':'budget_exceeded','tokens_used':tokens_used,'limit':max_session_tokens})}\n\n"
+        yield f"id: {event_id}\ndata: {json.dumps({'type':'budget_exceeded','tokens_used':run.total_tokens,'limit':max_session_tokens})}\n\n"
 
     event_id += 1
     yield f"id: {event_id}\n: heartbeat\n\n"  # Final keepalive before session save
