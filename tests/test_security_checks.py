@@ -20,13 +20,13 @@ def load_script(name):
 def test_secret_scan_allows_only_reviewed_exact_finding(monkeypatch, tmp_path, capsys):
     scanner = load_script("check_security")
     monkeypatch.chdir(tmp_path)
-    entry = {"type": "Secret Keyword", "hashed_secret": "reviewed", "line_number": 1}
+    entry = {"type": "Secret Keyword", "hashed_secret": "reviewed", "line_number": 1}  # pragma: allowlist secret (synthetic scanner fixture)
     allow = [{"filename": "fake.py", **entry, "reason": "Synthetic key"}]
     Path(".secrets-allowlist.json").write_text(json.dumps(allow))
     result = SimpleNamespace(returncode=0, stdout=json.dumps({"results": {"fake.py": [entry]}}))
     monkeypatch.setattr(scanner.subprocess, "run", lambda *args, **kwargs: result)
     assert scanner.main() == 0
-    entry["hashed_secret"] = "new-finding"
+    entry["hashed_secret"] = "new-finding"  # pragma: allowlist secret (synthetic scanner fixture)
     result.stdout = json.dumps({"results": {"fake.py": [entry]}})
     assert scanner.main() == 1
     output = capsys.readouterr().out
