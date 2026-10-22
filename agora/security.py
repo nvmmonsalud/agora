@@ -19,6 +19,7 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 from starlette.responses import JSONResponse
 from templates import TEMPLATES
+from agora.browser import PUBLIC_ASSET_PATHS
 from agora.voting import MAX_REASON_CHARS, MAX_MEMBER_ID_CHARS
 
 MAX_BODY_BYTES = 7_100_000
@@ -29,7 +30,7 @@ MAX_QUESTION_CHARS = 10_000
 MAX_SESSION_TOKENS = 1_000_000
 IMAGE_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
 COOKIE_NAME = "agora_local_read"
-PUBLIC_PATHS = {"/", "/health", "/api/templates", "/api/local-capability"}
+PUBLIC_PATHS = {"/", "/health", "/api/templates", "/api/local-capability"} | PUBLIC_ASSET_PATHS
 
 
 def validate_image(data_url: str) -> tuple[str, int]:

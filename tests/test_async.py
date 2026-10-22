@@ -97,8 +97,8 @@ def test_client_posts_to_the_async_endpoint_and_polls():
 
     import app
 
-    js = max(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", app.HTML, re.S),
-             key=len)
+    from tests.test_client_js import _inline_script
+    js = _inline_script()
     assert "/api/council/async" in js, "the control must actually use the async endpoint"
     assert "poll" in js.lower()
     assert "setTimeout(" in js or "setInterval(" in js
@@ -111,8 +111,8 @@ def test_client_can_render_a_finished_session():
 
     import app
 
-    js = max(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", app.HTML, re.S),
-             key=len)
+    from tests.test_client_js import _inline_script
+    js = _inline_script()
     assert "renderSession" in js
     for field in ("responses", "agreement_before", "plurality"):
         assert field in js, f"renderSession ignores {field}"
