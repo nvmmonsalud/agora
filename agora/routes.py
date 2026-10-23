@@ -10,6 +10,7 @@ from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from agora.catalog import COUNCIL
+from agora.citations import markdown_report
 from agora.security import (
     COOKIE_NAME,
     CouncilRequest,
@@ -294,6 +295,7 @@ def register_routes(app, runtime):
                 if r["error_code"]:
                     md.append(f"Outcome code: {r['error_code']}\n")
                 md.append(r["text"])
+                md.extend(markdown_report(r["citations"], session_id))
                 md.append("\n")
         if (
             data.get("agreement_before") is not None

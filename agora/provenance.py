@@ -8,7 +8,7 @@ from importlib.metadata import version
 from urllib.parse import urlsplit
 
 SCHEMA_VERSION = 1
-ENGINE_VERSION = "agora-m3.1"
+ENGINE_VERSION = "agora-m3.2"
 REQUEST_FIELDS = frozenset(
     {
         "model",

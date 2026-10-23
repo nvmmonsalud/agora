@@ -11,6 +11,7 @@ from pydantic import Field
 from agora.retention import POLICY, RetentionError
 from agora.security import StrictRequest, parse_request
 from agora.ui import _page
+from agora.citations import passage_url, resolve_span
 
 
 def escape(value):
@@ -29,6 +30,48 @@ def json_details(label, value):
         + pre(json.dumps(value, ensure_ascii=False, indent=2))
         + "</details>"
     )
+
+
+def citation_html(report, session_id):
+    body = (
+        '<div class="citation-check"><p>Citation check: <strong>'
+        + escape(report["status"])
+        + "</strong> · "
+        + str(report["resolved_count"])
+        + " resolved · "
+        + str(report["invalid_count"])
+        + " invalid</p>"
+    )
+    body += "<p>Mechanical passage resolution only. Claim support, citation coverage and factual truth are unchecked.</p>"
+    for item in report["items"]:
+        if item["status"] == "resolved":
+            body += (
+                '<details><summary><a class="source-reference" href="'
+                + escape(passage_url(session_id, item))
+                + '">'
+                + escape(item["source_name"])
+                + " L"
+                + str(item["start_line"])
+                + "–L"
+                + str(item["end_line"])
+                + "</a> · resolved</summary>"
+            )
+            body += (
+                pre(item["quote"])
+                + "<p>SHA256: "
+                + item["source_sha256"]
+                + "</p></details>"
+            )
+        else:
+            body += (
+                "<p>Invalid reference: "
+                + escape(item["status"])
+                + "</p>"
+                + pre(item["marker"])
+            )
+    if report["limit_exceeded"]:
+        body += "<p>Reference limit exceeded; additional markers were not checked.</p>"
+    return body + "</div>"
 
 
 def evidence_html(data, summary):
@@ -98,6 +141,7 @@ def evidence_html(data, summary):
             + pre(response["text"] or "[No visible answer recorded]")
             + "</blockquote></section>"
         )
+        body += citation_html(response["citations"], data["id"])
     if not data["responses"]:
         body += "<p>No member responses recorded.</p>"
     body += "<h2>Model interpretation &amp; disagreement</h2>"
@@ -174,6 +218,54 @@ class RetentionRequest(StrictRequest):
 
 
 def register_record_routes(app, runtime):
+    @app.get("/sessions/{session_id}/sources/{source_id}", response_class=HTMLResponse)
+    async def source_passage(
+        session_id: str,
+        source_id: str,
+        start: int = Query(..., ge=1, le=16385),
+        end: int = Query(..., ge=1, le=16385),
+    ):
+        data = runtime.store.db_get_session(session_id)
+        if data is None:
+            raise HTTPException(404, "session not found")
+        if data["source_status"] != "captured":
+            raise HTTPException(409, "source record unavailable")
+        span = resolve_span(data["sources"], source_id, start, end)
+        if span["status"] != "resolved":
+            raise HTTPException(
+                404 if span["status"] == "unknown_source" else 422, span["status"]
+            )
+        body = (
+            '<a href="/sessions/'
+            + quote(session_id, safe="")
+            + "/record#"
+            + source_id
+            + '">Full source in decision record</a>'
+        )
+        body += (
+            "<h2>"
+            + escape(span["source_name"])
+            + " · L"
+            + str(start)
+            + "–L"
+            + str(end)
+            + "</h2>"
+        )
+        body += "<p>Exact normalized source passage. Existence is checked; claim support and factual truth are unchecked.</p>"
+        body += '<ol start="' + str(start) + '" class="source-lines">'
+        for line in span["quote"].split("\n"):
+            body += "<li><pre>" + escape(line) + "</pre></li>"
+        body += (
+            "</ol><p>Source ID: "
+            + source_id
+            + "</p><p>SHA256: "
+            + span["source_sha256"]
+            + "</p>"
+        )
+        return _page(
+            "Agora — Source passage", "Source reference", "Source passage", body
+        )
+
     @app.exception_handler(RetentionError)
     async def retention_error(request: Request, exc: RetentionError):
 

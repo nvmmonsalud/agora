@@ -55,6 +55,7 @@ class RunOutcome:
     # aclose explicitly closes the currently suspended member wrapper. Merely
     # breaking an async-for loop does NOT close its asynchronous generator.
     active_member: object | None = None
+    citation_requested: bool = False
 
     def terminal_status(self) -> RunStatus:
         useful = any(member.text.strip() for member in self.members)

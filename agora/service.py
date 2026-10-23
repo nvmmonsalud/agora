@@ -13,6 +13,7 @@ import anyio
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+from agora.citations import CITATION_POLICY
 from agora.sources import (
     prepare_sources,
     source_context,
@@ -218,6 +219,8 @@ class Runtime:
         )
         snapshot["sources"] = source_metadata(frozen_sources)
         snapshot["source_policy"] = {**SOURCE_POLICY, "instruction": SOURCE_INSTRUCTION}
+        if frozen_sources:
+            snapshot["citation_policy"] = dict(CITATION_POLICY)
         self.store.db_begin_session(
             session_id, question, provenance=snapshot, sources=frozen_sources, **kwargs
         )
@@ -227,6 +230,21 @@ class Runtime:
         if session and session["source_status"] not in {"captured", "unavailable"}:
             raise ValueError("source_record_invalid")
         context = source_context(session["sources"]) if session else ""
+        policy = (
+            session["provenance"].get("snapshot", {}).get("citation_policy")
+            if session
+            else None
+        )
+        has_policy = bool(
+            session and "citation_policy" in session["provenance"].get("snapshot", {})
+        )
+        if has_policy and policy != CITATION_POLICY:
+            raise ValueError("citation_policy_unavailable")
+        answer_instruction = (
+            policy["instruction"]
+            if context and policy and phase in {"round1", "round2", "member"}
+            else ""
+        )
 
         def record(entry):
             self.store.record_call(
@@ -257,6 +275,7 @@ class Runtime:
             timeout=self.CALL_TIMEOUT,
             budget_check=budget_check,
             source_context=context,
+            answer_instruction=answer_instruction,
         )
 
     def _format_tokens(self, value):
@@ -614,6 +633,10 @@ class Runtime:
                         outcome = event["_outcome"]
                         terminal = True
                         run.members.append(outcome)
+                        if run.citation_requested:
+                            event["citations"] = self.store.db_citation_report(
+                                run.session_id, outcome.text, outcome.status
+                            )
                     if outcome != persisted:
                         response_id = self.store.db_save_member_outcome(
                             run.session_id, round_num, outcome, response_id
@@ -675,11 +698,10 @@ class Runtime:
         ticket.deadline = time.monotonic() + self.SESSION_TIMEOUT
         return ticket
 
-    def terminal_sse(self, session_id):
-        session = self.store.db_get_session(session_id)
+    def _terminal_event(self, session):
         event = {
             "type": "session_end",
-            "session_id": session_id,
+            "session_id": session["id"],
             "status": session["status"],
             "error_code": session["error_code"],
             "total_tokens": session["total_tokens"],
@@ -687,7 +709,35 @@ class Runtime:
             "metric_status": session["metric_status"],
             "usage": {k: v for (k, v) in session["usage"].items() if k != "ledger"},
         }
-        return "data: " + json.dumps(event) + "\n\n"
+        if any(
+            response["citations"]["status"] not in {"not_requested", "not_applicable"}
+            for response in session["responses"]
+        ):
+            event["citation_responses"] = [
+                {
+                    key: response[key]
+                    for key in (
+                        "member_id",
+                        "round",
+                        "text",
+                        "status",
+                        "answer_kind",
+                        "elapsed",
+                        "tokens",
+                        "error_code",
+                        "citations",
+                    )
+                }
+                for response in session["responses"]
+            ]
+        return event
+
+    def terminal_sse(self, session_id):
+        return (
+            "data: "
+            + json.dumps(self._terminal_event(self.store.db_get_session(session_id)))
+            + "\n\n"
+        )
 
     def foreground_response(
         self, question, force_all, skip_round2, skip_vote=False, **kwargs
@@ -879,6 +929,11 @@ class Runtime:
         run = RunOutcome(
             session_id, metric_status="not_requested" if skip_round2 else "pending"
         )
+        source_record = self.store.db_source_record(session_id)
+        run.citation_requested = bool(
+            source_record
+            and "citation_policy" in source_record["provenance"].get("snapshot", {})
+        )
         gen = self._council_events(
             question,
             force_all,
@@ -960,16 +1015,7 @@ class Runtime:
                     session_id, status, error_code=error_code, run=run
                 )
         session = self.store.db_get_session(session_id)
-        terminal = {
-            "type": "session_end",
-            "session_id": session_id,
-            "status": session["status"],
-            "error_code": session["error_code"],
-            "total_tokens": session["total_tokens"],
-            "elapsed": session["elapsed_total"],
-            "metric_status": session["metric_status"],
-            "usage": {k: v for (k, v) in session["usage"].items() if k != "ledger"},
-        }
+        terminal = self._terminal_event(session)
         yield f"id: {event_id + 1}\ndata: {json.dumps(terminal)}\n\n"
 
     async def _council_events(

@@ -4,6 +4,8 @@ import io
 import os
 from pathlib import Path
 
+import pytest
+
 from PIL import Image
 
 from tests.browser.conftest import open_council
@@ -294,3 +296,167 @@ def test_background_source_record_survives_observer_close(browser_page):
     assert "BACKGROUND_SOURCE" in restored.locator("#source-run-items pre").text_content()
     assert probe.app.runtime.store.db_get_session(sid)["source_status"] == "captured"
     assert not probe.external
+
+
+@pytest.mark.parametrize("background", [False, True])
+def test_citation_reports_replay_and_open_exact_private_passages(
+    browser_page, background
+):
+    from agora.sources import prepare_sources
+
+    probe = browser_page
+    source = prepare_sources(
+        [
+            {
+                "name": "Notes <script>",
+                "text": "Price: 12 credits.\n<img src=https://privacy.invalid/pixel onerror=window.pwn=1>",
+            }
+        ]
+    )[0]
+    marker = f"[{source['id']}:L1-L2]"
+    probe.app.fake.chat.completions.stream_text = (
+        "Source-based statement: Price is 12 credits. "
+        + marker
+        + "\nInvalid [src_0000000000000000:L1-L1]\nInterpretation: candidate plan.\nUncertainty: other terms unknown."
+    )
+    open_council(probe)
+    page = probe.page
+    page.locator("#source-inputs summary").click()
+    page.locator("#source-name").fill(source["name"])
+    page.locator("#source-text").fill(source["text"])
+    page.locator("#template").select_option("research")
+    if background:
+        page.locator("#bgRun").check()
+    page.locator("#q").fill("Compare the quoted price")
+    page.locator("#skipR2").click()
+    page.wait_for_function(
+        "() => document.getElementById('citations-scholar').textContent.includes('Citation check: issues')"
+    )
+    sid = page.evaluate("() => window._currentSessionId")
+    citation_box = page.locator("#citations-scholar")
+    assert citation_box.locator("a").count() == 1
+    assert "1 resolved · 1 invalid" in citation_box.inner_text()
+    assert "Claim support and coverage unchecked" in citation_box.inner_text()
+    live_href = citation_box.locator("a").get_attribute("href")
+    # Exported source text/quotes remain literal Markdown code blocks.
+    unsafe_export_images = page.evaluate(
+        """async sid => {
+      const text = await (await agoraFetch('/api/sessions/' + sid + '/export.md')).text();
+      return new DOMParser().parseFromString(marked.parse(text), 'text/html').querySelectorAll('img').length;
+    }""",
+        sid,
+    )
+    assert unsafe_export_images == 0
+    stored = probe.app.runtime.store.db_get_session(sid)
+    assert stored["responses"][0]["citations"]["status"] == "issues"
+    if not background and os.getenv("AGORA_CITATION_SCREENSHOT"):
+        page.screenshot(path=os.environ["AGORA_CITATION_SCREENSHOT"], full_page=True)
+    page.goto(probe.app.url + "/?session=" + sid)
+    page.wait_for_function(
+        "() => document.getElementById('citations-scholar').textContent.includes('Citation check: issues')"
+    )
+    assert page.locator("#citations-scholar a").get_attribute("href") == live_href
+    page.locator("#citations-scholar a").click()
+    page.get_by_role("heading", name="Source passage", exact=True).wait_for()
+    assert page.locator(".source-lines li").count() == 2
+    assert (
+        page.locator(".source-lines li").nth(1).inner_text()
+        == source["text"].split("\n")[1]
+    )
+    assert page.locator(".source-lines img").count() == 0
+    assert page.evaluate("() => window.pwn") is None
+    assert (
+        "claim support and factual truth are unchecked"
+        in page.locator("body").inner_text()
+    )
+    if not background and os.getenv("AGORA_PASSAGE_SCREENSHOT"):
+        page.screenshot(path=os.environ["AGORA_PASSAGE_SCREENSHOT"], full_page=True)
+    page.get_by_role("link", name="Full source in decision record").click()
+    assert page.locator("a.source-reference").first.get_attribute("href") == live_href
+    assert "Invalid reference: unknown_source" in page.locator("body").inner_text()
+    assert not probe.errors and not probe.external
+    assert page.evaluate("() => window.__cspViolations") == []
+
+
+def test_model_authored_citation_links_cannot_replace_validated_controls(browser_page):
+    probe = browser_page
+    probe.app.fake.chat.completions.stream_text = "[src_0000000000000000:L1-L1](https://privacy.invalid/fake) [generic](https://example.com/docs)"
+    open_council(probe)
+    page = probe.page
+    page.locator("#template").select_option("research")
+    page.locator("#skipR2").click()
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    assert page.locator('.card .body a[href*="privacy.invalid"]').count() == 0
+    assert page.locator('.card .body a[href="https://example.com/docs"]').count() > 0
+    assert page.locator(".citations .source-reference").count() == 0
+    assert not probe.external and not probe.errors
+
+
+def test_deadline_updates_live_partial_citation_badge_from_terminal_projection(
+    browser_page,
+):
+    import asyncio
+    from agora.sources import prepare_sources
+    from tests.conftest import _Chunk
+
+    probe = browser_page
+    source = prepare_sources([{"name": "Note", "text": "Retained evidence."}])[0]
+    original = probe.app.fake.chat.completions.create
+
+    async def stalled():
+        yield _Chunk(content=f"Retained [{source['id']}:L1-L1]")
+        await asyncio.Event().wait()
+
+    async def create(**kwargs):
+        return stalled() if kwargs.get("stream") else await original(**kwargs)
+
+    probe.app.fake.chat.completions.create = create
+    probe.app.runtime.SESSION_TIMEOUT = 0.4
+    probe.app.runtime.HEARTBEAT_INTERVAL = 0.02
+    open_council(probe)
+    page = probe.page
+    page.locator("#source-inputs summary").click()
+    page.locator("#source-text").fill(source["text"])
+    page.locator("#template").select_option("research")
+    page.locator("#skipR2").click()
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    assert "Citation check: checked" in page.locator("#citations-scholar").inner_text()
+    assert "cancelled" in page.locator("#status-scholar").text_content()
+    assert "Retained" in page.locator("#body-scholar").inner_text()
+    assert page.locator("#citations-scholar a").count() == 1
+    sid = page.evaluate("() => window._currentSessionId")
+    page.goto(probe.app.url + "/?session=" + sid)
+    page.wait_for_function(
+        "() => document.getElementById('citations-scholar').textContent.includes('Citation check: checked')"
+    )
+    assert page.locator("#citations-scholar a").count() == 1
+    assert not probe.errors and not probe.external
+
+
+def test_skipped_round2_keeps_round1_answer_and_matching_references(browser_page):
+    from agora.sources import prepare_sources
+
+    probe = browser_page
+    source = prepare_sources([{"name": "Note", "text": "Retained evidence."}])[0]
+    probe.app.fake.chat.completions.stream_text = (
+        f"Round one evidence [{source['id']}:L1-L1]"
+    )
+    open_council(probe)
+    page = probe.page
+    page.locator("#source-inputs summary").click()
+    page.locator("#source-text").fill(source["text"])
+    page.locator("#budget").fill("25")
+    # 7 classifier + 3*5 round1 + 5 moderator reaches 27; round2 is skipped.
+    page.locator("#skipVote").click()
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    sid = page.evaluate("() => window._currentSessionId")
+    saved = probe.app.runtime.store.db_get_session(sid)
+    assert any(r["round"] == 2 and r["status"] == "skipped" for r in saved["responses"])
+    assert "Round one evidence" in page.locator("#body-sage").inner_text()
+    assert page.locator("#citations-sage a").count() == 1
+    page.goto(probe.app.url + "/?session=" + sid)
+    page.wait_for_function(
+        "() => document.getElementById('citations-sage').textContent.includes('Citation check: checked')"
+    )
+    assert "Round one evidence" in page.locator("#body-sage").inner_text()
+    assert page.locator("#citations-sage a").count() == 1

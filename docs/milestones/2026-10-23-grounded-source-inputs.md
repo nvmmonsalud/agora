@@ -1,5 +1,8 @@
 # M3.1 — Bounded source inputs and evaluation foundation
 
+**Delivered:** PR #7 merged to main at `eedecc8` on 2026-10-23. Its core, browser
+and security CI passed. M3.2 builds on that merged source contract.
+
 ## Scope
 
 Accept optional pasted text and UTF-8 `.txt`/`.md` file contents on all three

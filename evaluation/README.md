@@ -13,7 +13,7 @@ Run the offline fixture validator:
 ./.venv/bin/python -m pytest tests/test_evaluation_foundation.py
 ```
 
-The validator verifies source limits/identities, categories and exact reference
+The validator uses the application's M3.2 resolver to verify source limits/identities, categories and exact reference
 spans. `model_runs: 0` and `quality_evaluated: false` are intentional. Required
 points/forbidden strings are review criteria, not an implemented semantic grader.
 

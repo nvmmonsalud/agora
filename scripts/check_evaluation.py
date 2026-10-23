@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from agora.sources import prepare_sources, source_metadata
+from agora.citations import resolve_span
 
 CORPUS = Path(__file__).resolve().parents[1] / "evaluation" / "source_cases.json"
 
@@ -51,11 +52,8 @@ def validate_corpus(data):
                 type(value) is not int for value in (index, start, end)
             ) or not 0 <= index < len(sources):
                 raise ValueError("invalid reference source")
-            lines = sources[index]["text"].split("\n")
-            if (
-                not 1 <= start <= end <= len(lines)
-                or "\n".join(lines[start - 1 : end]) != span["quote"]
-            ):
+            resolved = resolve_span(sources, sources[index]["id"], start, end)
+            if resolved["status"] != "resolved" or resolved["quote"] != span["quote"]:
                 raise ValueError("reference span does not match normalized source")
         manifest.append(
             {
