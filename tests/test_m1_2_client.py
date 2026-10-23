@@ -188,6 +188,8 @@ def test_background_reopens_from_session_url(ui_script):
     "checked_options_single_launch", "answer_replay_uses_arbiter_and_citations",
     "answer_unavailable_does_not_promote_peer_on_partial",
     "foreground_stop_during_source_read_does_not_post",
+    "unsourced_terminal_keeps_completed_answer", "partial_run_preserves_completed_answer_status",
+    "unsourced_skipped_round_retains_answer", "background_results_failure_visible",
 ])
 def test_review_ui_regressions(ui_script, scenario):
     _assert_scenario(scenario, ui_script)

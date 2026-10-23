@@ -548,6 +548,65 @@ const SCENARIOS = [
     },
   },
   {
+    name: "unsourced_terminal_keeps_completed_answer",
+    cfg: () => ({}),
+    async run(ctx, fail) {
+      vm.runInContext(`
+        handleEvent({type:'start',member:'arbiter',round:1});
+        handleEvent({type:'delta',member:'arbiter',round:1,text:'Useful source-free synthesis'});
+        handleEvent({type:'done',member:'arbiter',round:1,status:'completed'});
+        handleEvent({type:'session_end',session_id:'plain',status:'completed'});
+      `, ctx.context);
+      const label = ctx.document.getElementById("answer-status").textContent;
+      fail.unless(ctx.document.getElementById("answer-content").textContent.includes("Useful source-free"), "streamed synthesis lost");
+      fail.unless(label.includes("Completed") && label.includes("answer completed") && !label.includes("unavailable"), "wrong unsourced outcome: " + label);
+    },
+  },
+  {
+    name: "partial_run_preserves_completed_answer_status",
+    cfg: () => ({}),
+    async run(ctx, fail) {
+      const row = {member_id:"arbiter",round:1,status:"completed",text:"Completed member answer"};
+      vm.runInContext("renderSession(" + JSON.stringify({id:"mixed",status:"partial",responses:[row]}) + ",null,'partial')", ctx.context);
+      const replay = ctx.document.getElementById("answer-status").textContent;
+      fail.unless(replay.includes("Session partial") && replay.includes("answer completed"), "replay conflated statuses: " + replay);
+      vm.runInContext("handleEvent(" + JSON.stringify({type:"session_end",session_id:"mixed",status:"partial",citation_responses:[row]}) + ")", ctx.context);
+      const live = ctx.document.getElementById("answer-status").textContent;
+      fail.unless(live === replay, "live/replay summary diverged: " + live);
+    },
+  },
+  {
+    name: "unsourced_skipped_round_retains_answer",
+    cfg: () => ({}),
+    async run(ctx, fail) {
+      vm.runInContext(`
+        handleEvent({type:'start',member:'arbiter',round:1});
+        handleEvent({type:'delta',member:'arbiter',round:1,text:'Round one retained'});
+        handleEvent({type:'done',member:'arbiter',round:1,status:'completed'});
+        handleEvent({type:'skip',member:'arbiter',phase:'vote'});
+        handleEvent({type:'skip',member:'arbiter',round:2});
+        handleEvent({type:'session_end',session_id:'retained',status:'partial'});
+      `, ctx.context);
+      const label = ctx.document.getElementById("answer-status").textContent;
+      fail.unless(ctx.document.getElementById("answer-content").textContent.includes("Round one retained"), "answer erased by skip");
+      fail.unless(label.includes("round 1 answer completed") && label.includes("round two skipped"), "retained outcome missing: " + label);
+    },
+  },
+  {
+    name: "background_results_failure_visible",
+    cfg: () => {
+      const base = apiRouter({pollSeq:[{status:"completed"}]});
+      return {background:true,route:(path,method,requests) => path === "/api/sessions/" + SID
+        ? makeResponse(503,{error:"stored results unavailable"}) : base(path,method,requests)};
+    },
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("run-feedback").textContent.includes("Saved results could not be loaded"), "saved-result error hidden");
+      fail.unless(ctx.document.getElementById("answer-status").textContent.includes("results unavailable"), "answer status still waiting");
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls not restored");
+    },
+  },
+  {
     name: "checked_options_single_launch",
     cfg: () => ({skipR2:true, skipVote:true, forceAll:true, route:apiRouter({
       pollSeq:[{status:"completed"}], session:COMPLETED,
@@ -764,6 +823,8 @@ const SCENARIOS = [
         "poll HTTP failures must be bounded at 3, saw " + polls);
       fail.unless(String(ctx.document.getElementById("footprint").textContent).includes("poll boom"),
         "poll failure message lost: " + ctx.document.getElementById("footprint").textContent);
+      fail.unless(ctx.document.getElementById("run-feedback").textContent.includes("poll boom"), "persistent poll error missing");
+      fail.unless(ctx.document.getElementById("answer-status").textContent.includes("results unavailable"), "poll error leaves answer waiting");
       fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/" + SID,
         "session link must survive poll failures");
       fail.unless(ctx.document.getElementById("go").disabled === false,

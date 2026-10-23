@@ -132,6 +132,23 @@ def test_question_shortcut_and_detail_shortcuts(browser_page):
     assert_local_page(probe)
 
 
+def test_default_unsourced_run_keeps_completed_council_answer(browser_page):
+    probe = browser_page
+    page = probe.page
+    open_council(probe)
+    probe.app.fake.chat.completions.stream_text = "A useful council synthesis without sources."
+    page.locator("#go").click()
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    assert "useful council synthesis" in page.locator("#answer-content").inner_text()
+    label = page.locator("#answer-status").inner_text()
+    assert "Completed" in label and "answer completed" in label
+    assert "unavailable" not in label
+    assert page.locator("#record-link").get_attribute("target") is None
+    page.locator("#record-link").click()
+    assert page.get_by_role("heading", name="Evidence & dissent").is_visible()
+    assert_local_page(probe)
+
+
 def test_workspace_and_secondary_shells_at_two_hundred_percent_zoom(browser_page):
     probe = browser_page
     page = probe.page

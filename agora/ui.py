@@ -148,7 +148,7 @@ HTML = """<!DOCTYPE html>
   <footer class="footer" id="footer" style="display:none">
     <a id="export-link" target="_blank" rel="noopener noreferrer">Export markdown</a>
     <a id="session-link" target="_blank" rel="noopener noreferrer">Session JSON</a>
-    <a id="record-link" target="_blank" rel="noopener noreferrer">Evidence &amp; dissent</a>
+    <a id="record-link">Evidence &amp; dissent</a>
     <a href="/retention">Retention &amp; trash</a>
     <span id="footprint" class="footnote" style="margin:0"></span>
     <span class="session-id" id="session-id"></span>

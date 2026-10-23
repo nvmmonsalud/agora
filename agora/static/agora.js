@@ -206,6 +206,7 @@ function reset() {
   if (answerCitations) answerCitations.innerHTML = "";
   const dissent = document.getElementById("answer-dissent");
   if (dissent) dissent.textContent = "";
+  arbiterResponses = [];
   setPhase("idle");
   const selectedTemplate = (window._templateMap || {})[document.getElementById("template").value];
   if (selectedTemplate) applyCouncilSkin(selectedTemplate);
@@ -293,6 +294,40 @@ function answerFor(memberId, text, citations, sessionId, state = "available") {
   if (box) renderCitationReport(box, citations, sessionId);
 }
 
+// Unsourced terminal events have no citation projection. Keep the streamed
+// Arbiter rounds independently; a supplied terminal projection replaces them.
+let arbiterResponses = [];
+function rememberArbiterResponse(response) {
+  if (response.member_id !== "arbiter") return;
+  const previous = arbiterResponses.find(row => row.round === response.round) || {};
+  arbiterResponses = arbiterResponses.filter(row => row.round !== response.round);
+  arbiterResponses.push({...previous, ...response});
+}
+
+function renderAnswerOutcome(sessionStatus, responses, sessionId) {
+  const rows = responses.filter(row => row.member_id === "arbiter")
+    .slice().sort((left, right) => left.round - right.round);
+  const answer = rows.filter(row => row.text && row.text.trim()).slice(-1)[0];
+  const latest = rows.slice(-1)[0];
+  answerFor("arbiter", answer ? answer.text : "", answer && answer.citations, sessionId);
+  const status = document.getElementById("answer-status");
+  if (!status) return;
+  const run = sessionStatus === "completed" ? "Completed" : "Session " + sessionStatus;
+  if (!answer) {
+    status.textContent = run + " · final answer unavailable; review member responses below";
+    return;
+  }
+  const outcome = answer.status === "running"
+    ? "unfinished; terminal member status unavailable" : (answer.status || "status unknown");
+  let retained = "";
+  if (latest.round > answer.round) {
+    retained = latest.round === 2 && latest.status === "skipped"
+      ? " retained; round two skipped"
+      : " retained; round " + latest.round + " " + (latest.status || "status unknown");
+  }
+  status.textContent = run + " · Arbiter round " + answer.round + " answer " + outcome + retained;
+}
+
 async function collectSources() {
   const sources = [];
   const text = document.getElementById("source-text").value || "";
@@ -346,6 +381,12 @@ function compactAcceptedSetup() {
     const details = document.getElementById(id);
     if (details) details.open = false;
   });
+}
+
+function showObservationFailure(message, status = "Session status unknown") {
+  setFeedback(message);
+  const answerStatus = document.getElementById("answer-status");
+  if (answerStatus) answerStatus.textContent = status + " · results unavailable; reopen the session to retry.";
 }
 
 function setFeedback(message) {
@@ -770,6 +811,7 @@ function pollBackground(sid, generation = ++displayGeneration) {
           document.getElementById("footprint").textContent =
             (s && (s.error || s.detail)) ||
             "polling failed (HTTP " + (resp ? resp.status : "network error") + ")";
+          showObservationFailure(document.getElementById("footprint").textContent);
           return resolve();
         }
         setPhase("background poll retrying (" + httpFailures + "/" + POLL_MAX_HTTP_FAILURES + ")");
@@ -789,6 +831,7 @@ function pollBackground(sid, generation = ++displayGeneration) {
         setPhase("unknown background status: " + status);
         document.getElementById("footprint").textContent =
           "poll returned unrecognized status '" + status + "'; stopped polling.";
+        showObservationFailure(document.getElementById("footprint").textContent);
         return resolve();
       }
       // Terminal outcome from the authoritative poll endpoint. Render stored
@@ -802,6 +845,7 @@ function pollBackground(sid, generation = ++displayGeneration) {
         document.getElementById("footprint").textContent =
           status + (s.error_code ? " · " + s.error_code : "") +
           " · results unavailable: " + ((e && e.message) || e);
+        showObservationFailure(document.getElementById("footprint").textContent, "Session " + status);
       }
       return resolve();
     };
@@ -821,6 +865,7 @@ async function loadFinishedSession(sid, pollStatus, generation = displayGenerati
   if (generation !== displayGeneration) return;
   if (!session) {
     setPhase((pollStatus || "session") + " — results unavailable");
+    showObservationFailure("Saved results could not be loaded. Reopen this session to retry.", "Session " + (pollStatus || "status unknown"));
     return;
   }
   let votes = null;
@@ -894,7 +939,6 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
     c.buffer = r.text || "";
     c.meta.textContent = "R" + r.round + " · " + elapsedTxt + " · " + tokensTxt;
     renderCitations(r.member_id, r.citations, session.id);
-    if (r.member_id === "arbiter" && r.text) answerFor(r.member_id, r.text, r.citations, session.id, r.status === "completed" ? "available" : r.status);
   });
 
   rememberSession(session.id);
@@ -932,22 +976,9 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
     fp += " · convergence metric " + metric;
   }
   document.getElementById("footprint").textContent = fp;
-  const answerRows = (session.responses || []).filter(r => r.member_id === "arbiter");
-  const finalAnswer = answerRows.filter(r => r.text).slice(-1)[0];
-  if (!finalAnswer) {
-    const answerContent = document.getElementById("answer-content");
-    if (answerContent) answerContent.textContent = "";
-    answerFor("arbiter", "", null, session.id, "Final answer unavailable. Review member responses below.");
-  }
+  renderAnswerOutcome(status, session.responses || [], session.id);
   if (status !== "completed") setFeedback("Session " + status + (errorCode ? " · " + errorCode : "") + ". Review partial results below.");
   else setFeedback("");
-  const answerStatus = document.getElementById("answer-status");
-  if (answerStatus) {
-    const skippedR2 = answerRows.some(r => r.round === 2 && r.status === "skipped") && finalAnswer && finalAnswer.round === 1;
-    answerStatus.textContent = finalAnswer
-      ? (status === "completed" ? "Completed · " : status + " · partial ") + "Arbiter round " + finalAnswer.round + " synthesis" + (skippedR2 ? " retained; round two skipped" : "")
-      : status + " · final answer unavailable; review member responses below";
-  }
 }
 
 function handleEvent(evt) {
@@ -1080,6 +1111,7 @@ function handleEvent(evt) {
     return;
   }
   if (evt.type === "skip" && cards[evt.member]) {
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:"skipped", text:""});
     const c = cards[evt.member];
     c.status.textContent = "skipped";
     c.status.className = "status skip";
@@ -1160,14 +1192,7 @@ function handleEvent(evt) {
     const st = evt.status || "unknown";
     const answerJump = document.getElementById("read-answer");
     if (answerJump) answerJump.hidden = false;
-    const answerRow = (evt.citation_responses || []).filter(row => row.member_id === "arbiter" && row.text).slice(-1)[0];
-    if (answerRow) answerFor("arbiter", answerRow.text, answerRow.citations, evt.session_id, answerRow.status === "completed" ? "available" : answerRow.status);
-    const answerStatus = document.getElementById("answer-status");
-    const arbiterRows = (evt.citation_responses || []).filter(response => response.member_id === "arbiter");
-    const skippedRoundTwo = arbiterRows.some(response => response.round === 2 && response.status === "skipped") && answerRow && answerRow.round === 1;
-    if (answerStatus) answerStatus.textContent = st === "completed" && answerRow
-      ? "Completed · Arbiter round " + answerRow.round + " synthesis" + (skippedRoundTwo ? " retained; round two skipped" : "")
-      : "Session " + st + " · " + (answerRow ? "partial Arbiter response" : "final answer unavailable; review member responses below");
+    renderAnswerOutcome(st, evt.citation_responses || arbiterResponses, evt.session_id);
     setRunning(false);
     setFeedback(st === "completed" ? "" : "Session " + st + (evt.error_code ? " · " + evt.error_code : "") + ". Partial output is shown where available.");
     setPhase(st === "completed" ? "complete" : st);
@@ -1221,6 +1246,7 @@ function handleEvent(evt) {
       mElapsed + " · " + mTokens + (evt.error_code ? " · " + evt.error_code : "");
     if (evt.tokens != null) window._sessTokens = (window._sessTokens || 0) + evt.tokens;
     renderCitations(evt.member, evt.citations, window._currentSessionId);
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:mst, text:mtext, citations:evt.citations});
     answerFor(evt.member, mtext, evt.citations, window._currentSessionId, mst);
     return;
   }
@@ -1240,6 +1266,7 @@ function handleEvent(evt) {
   const c = cards[evt.member];
   if (!c) return;
   if (evt.type === "start") {
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:"running", text:"", citations:null});
     renderCitations(evt.member, window._sourceCount ? {status:"pending", resolved_count:0, invalid_count:0, items:[]} : null, window._currentSessionId);
     c.status.textContent = evt.round === 2 ? "round 2..." : "speaking...";
     c.status.className = evt.round === 2 ? "status live-r2" : "status live";
@@ -1261,6 +1288,7 @@ function handleEvent(evt) {
     }
     // Accumulate raw markdown and re-render (Phase 6: streaming markdown)
     c.buffer = (c.buffer || "") + evt.text;
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:"running", text:c.buffer});
     try {
       c.body.innerHTML = renderMarkdown(c.buffer);
       highlightMarkdown(c.body);
@@ -1286,6 +1314,7 @@ function handleEvent(evt) {
     const dTokens = evt.tokens != null ? evt.tokens + " tokens" : "tokens unknown";
     c.meta.textContent = `R${evt.round} · ${dElapsed} · ${dTokens}${ttft}`;
     c.card.classList.remove("active");
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:evt.status || "completed", text:c.buffer, citations:evt.citations});
     answerFor(evt.member, c.buffer, evt.citations, window._currentSessionId, dStatus === "done" ? "available" : dStatus);
   } else if (evt.type === "error") {
     c.body.textContent = evt.error;
