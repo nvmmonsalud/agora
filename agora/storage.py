@@ -14,6 +14,7 @@ from agora.provenance import (
     read_request_snapshot,
 )
 from agora.retention import RetentionError, preview, validate_preview
+from agora.sources import read_bound_sources
 from agora.catalog import COUNCIL_BY_ID
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
 from agora.voting import aggregate_rankings, normalize_ballot
@@ -134,6 +135,7 @@ class Store:
             ("notification_status", "TEXT NOT NULL DEFAULT 'unverified'"),
             ("provenance_json", "TEXT"),
             ("provenance_sha256", "TEXT"),
+            ("sources_json", "TEXT"),
             ("trashed_at", "REAL"),
             ("retention_version", "INTEGER NOT NULL DEFAULT 0"),
             ("eligible_candidate_ids", "TEXT"),
@@ -207,6 +209,7 @@ class Store:
         mode: str = "foreground",
         options: Optional[dict] = None,
         provenance: Optional[dict] = None,
+        sources: Optional[list] = None,
     ):
         """Admit a durable parent before scheduling or any child writes."""
         if status not in {"queued", "running"}:
@@ -218,8 +221,8 @@ class Store:
             conn.execute(
                 (
                     "INSERT INTO sessions (id, question, created_at, status, template_id, mode, "
-                    "options, started_at, outcome_version, metric_status, notification_status, provenance_json, provenance_sha256) VALUES (?, ?, ?, ?, ?, ?,"
-                    " ?, ?, 1, ?, 'not_requested', ?, ?) ON CONFLICT(id) DO NOTHING"
+                    "options, started_at, outcome_version, metric_status, notification_status, provenance_json, provenance_sha256, sources_json) VALUES (?, ?, ?, ?, ?, ?,"
+                    " ?, ?, 1, ?, 'not_requested', ?, ?, ?) ON CONFLICT(id) DO NOTHING"
                 ),
                 (
                     session_id,
@@ -233,6 +236,7 @@ class Store:
                     "not_requested" if options.get("skip_round2") else "pending",
                     canonical(provenance) if provenance is not None else None,
                     content_hash(provenance) if provenance is not None else None,
+                    canonical(sources) if sources is not None else None,
                 ),
             )
             conn.commit()
@@ -446,10 +450,14 @@ class Store:
             ).fetchall()
         finally:
             conn.close()
+        provenance = read_snapshot(
+            session["provenance_json"], session["provenance_sha256"]
+        )
+        sources = read_bound_sources(session["sources_json"], provenance)
         return {
-            "provenance": read_snapshot(
-                session["provenance_json"], session["provenance_sha256"]
-            ),
+            "sources": sources["items"],
+            "source_status": sources["status"],
+            "provenance": provenance,
             "id": session["id"],
             "question": session["question"],
             "intent": session["intent"],
@@ -476,6 +484,23 @@ class Store:
             "ballot_version": session["ballot_version"],
             "responses": [dict(r) for r in responses],
             "usage": self.db_call_usage(session_id),
+        }
+
+    def db_source_record(self, session_id):
+        """Read only frozen inputs; avoid reparsing the growing per-call ledger."""
+        with closing(self.get_conn()) as conn:
+            row = conn.execute(
+                "SELECT sources_json,provenance_json,provenance_sha256 FROM sessions WHERE id=? AND trashed_at IS NULL",
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        provenance = read_snapshot(row["provenance_json"], row["provenance_sha256"])
+        sources = read_bound_sources(row["sources_json"], provenance)
+        return {
+            "sources": sources["items"],
+            "source_status": sources["status"],
+            "provenance": provenance,
         }
 
     def db_save_vote(

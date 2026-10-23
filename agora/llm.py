@@ -5,6 +5,7 @@ Absent provider usage is an output-only estimate or explicitly unknown.
 """
 
 from agora.provenance import request_snapshot
+from agora.sources import attach_context
 import asyncio
 import random
 import time
@@ -56,6 +57,7 @@ class CallGateway:
         timeout=120.0,
         cleanup_timeout=1.0,
         budget_check=lambda: False,
+        source_context="",
     ):
         self.client, self.record = client, record
         self.permit_factory = permit_factory
@@ -63,6 +65,7 @@ class CallGateway:
         self.retryable, self.timeout = retryable, timeout
         self.budget_check = budget_check
         self.cleanup_timeout = cleanup_timeout
+        self.source_context = source_context
 
     async def _await(self, awaitable, deadline):
         # Timeout scopes never span a yield into a consumer task.
@@ -97,11 +100,13 @@ class CallGateway:
                 async with self._slot(deadline):
                     if self.budget_check():
                         raise BudgetExceeded()
-                    request_json, request_sha256 = request_snapshot(kwargs)
+                    submitted_kwargs = attach_context(kwargs, self.source_context)
+                    request_json, request_sha256 = request_snapshot(submitted_kwargs)
                     started = time.time()
                     try:
                         response = await self._await(
-                            self.client().chat.completions.create(**kwargs), deadline
+                            self.client().chat.completions.create(**submitted_kwargs),
+                            deadline,
                         )
                         acquired = True
                         if kwargs.get("stream"):

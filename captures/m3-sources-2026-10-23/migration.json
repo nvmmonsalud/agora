@@ -1,0 +1,1 @@
+{"integrity": ["ok", "ok"], "live_writes": false, "migration_idempotent": true, "original_columns_preserved": true, "restored_logical_content_matches": true, "row_counts": {"responses": 142, "sessions": 26, "usage": 159, "votes": 46}, "status": "passed"}

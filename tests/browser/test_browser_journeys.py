@@ -219,3 +219,78 @@ def test_retention_preview_cancel_trash_restore_and_record(browser_page):
     assert not probe.errors and not probe.external
     assert page.evaluate("() => window.__cspViolations") == []
     assert probe.app.fake.chat.completions.calls == []
+
+
+def test_pasted_and_file_sources_persist_replay_and_render_safely(browser_page):
+    probe = browser_page
+    open_council(probe)
+    page = probe.page
+    page.locator("#source-inputs summary").click()
+    page.locator("#source-name").fill("Pasted brief")
+    page.locator("#source-text").fill("\ufeff\ufeffSOURCE_PASTED: Cedar has eight seats.")
+    page.locator("#source-files").set_input_files({"name":"notes.md", "mimeType":"text/markdown", "buffer":b"\xef\xbb\xbf\xef\xbb\xbfSOURCE_FILE: Willow has five seats.\r\n<script>window.sourcePwned=1</script>"})
+    page.locator("#template").select_option("research")
+    page.locator("#q").fill("Compare source plans")
+    page.locator("#skipR2").click()
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    sid = page.evaluate("() => window._currentSessionId")
+    data = probe.app.runtime.store.db_get_session(sid)
+    assert data["status"] == "completed" and len(data["sources"]) == 2
+    assert data["sources"][1]["filename"] == "notes.md"
+    assert "\r" not in data["sources"][1]["text"]
+    assert all(not source["text"].startswith("\ufeff") for source in data["sources"])
+    for call in data["usage"]["ledger"]:
+        assert sum("SOURCE_FILE:" in str(message["content"]) for message in call["request"]["messages"]) == 1
+    page.goto(probe.app.url + "/?session=" + sid)
+    page.wait_for_function("() => !document.getElementById('source-run').hidden")
+    assert data["sources"][0]["id"] in page.locator("#source-run-items").inner_text()
+    assert page.locator("#source-run script").count() == 0
+    assert page.evaluate("() => window.sourcePwned") is None
+    page.goto(probe.app.url + "/sessions/" + sid + "/record")
+    assert page.get_by_role("heading", name="Attached sources").is_visible()
+    assert data["sources"][0]["sha256"] in page.locator("body").inner_text()
+    if os.getenv("AGORA_SOURCES_SCREENSHOT"):
+        page.screenshot(path=os.environ["AGORA_SOURCES_SCREENSHOT"], full_page=True)
+    assert not probe.external and not probe.errors
+    assert page.evaluate("() => window.__cspViolations") == []
+
+
+def test_bad_source_file_is_rejected_before_launch_and_controls_recover(browser_page):
+    probe = browser_page
+    open_council(probe)
+    page = probe.page
+    page.locator("#source-inputs summary").click()
+    page.locator("#source-files").set_input_files({"name":"invalid.txt", "mimeType":"text/plain", "buffer":b"\xff\xfe\x00"})
+    page.locator("#go").click()
+    page.wait_for_function("() => document.getElementById('phase').textContent === 'sources rejected'")
+    assert "UTF-8" in page.locator("#source-status").inner_text()
+    assert page.locator("#go").is_enabled()
+    assert probe.app.runtime.store.db_list_sessions() == []
+    assert probe.app.fake.chat.completions.calls == []
+    page.get_by_role("button", name="Clear sources").click()
+    assert page.locator("#source-files").input_value() == ""
+    page.locator("#source-text").fill("invalid\u0085control")
+    page.locator("#go").click()
+    page.wait_for_function("() => document.getElementById('source-status').textContent.includes('control characters')")
+    assert probe.app.runtime.store.db_list_sessions() == []
+    assert probe.app.fake.chat.completions.calls == []
+    assert not probe.external and not probe.errors
+
+
+def test_background_source_record_survives_observer_close(browser_page):
+    probe = browser_page
+    open_council(probe)
+    page = probe.page
+    page.locator("#source-inputs summary").click()
+    page.locator("#source-text").fill("BACKGROUND_SOURCE: Cedar costs 12 credits.")
+    page.locator("#bgRun").check()
+    page.locator("#skipR2").click()
+    page.wait_for_function("() => Boolean(window._currentSessionId)")
+    sid = page.evaluate("() => window._currentSessionId")
+    page.close()
+    restored = probe.context.new_page()
+    restored.goto(probe.app.url + "/?session=" + sid)
+    restored.wait_for_function("() => !document.getElementById('source-run').hidden")
+    assert "BACKGROUND_SOURCE" in restored.locator("#source-run-items pre").text_content()
+    assert probe.app.runtime.store.db_get_session(sid)["source_status"] == "captured"
+    assert not probe.external

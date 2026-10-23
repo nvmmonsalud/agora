@@ -184,6 +184,7 @@ function reset() {
   document.getElementById("vote-status").textContent = "";
   setPhase("idle");
   applyCouncilSkin(null);
+  renderSources([], "not submitted");
   window._sessTokens = 0;
   window._sessCalls = 0;
   const fp = document.getElementById("footprint");
@@ -199,8 +200,56 @@ function reset() {
   RAIL.forEach(id => { const st = document.getElementById(id); if (st) st.classList.remove("on", "active", "past"); });
 }
 
+function renderSources(sources, status) {
+  const panel = document.getElementById("source-run");
+  const items = document.getElementById("source-run-items");
+  items.innerHTML = "";
+  panel.hidden = !sources.length;
+  document.getElementById("source-run-status").textContent = "Source state: " + status + ". Untrusted source material, not independently verified.";
+  sources.forEach(source => {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = source.name + (source.id ? " · " + source.id : "");
+    const text = document.createElement("pre");
+    text.textContent = source.text;
+    details.appendChild(summary); details.appendChild(text); items.appendChild(details);
+  });
+}
+
+async function collectSources() {
+  const sources = [];
+  const text = document.getElementById("source-text").value || "";
+  if (text.trim()) sources.push({name:document.getElementById("source-name").value, text});
+  const files = Array.from(document.getElementById("source-files").files || []);
+  if (sources.length + files.length > 4) throw new Error("At most four sources are allowed.");
+  for (const file of files) {
+    if (!/\.(txt|md)$/i.test(file.name)) throw new Error("Sources must be UTF-8 .txt or .md files.");
+    if (file.size > 32771) throw new Error("Source file is too large (16 KiB after newline normalization).");
+    let content;
+    try { content = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer()); }
+    catch (error) { throw new Error("Source file must be valid UTF-8 text."); }
+    sources.push({name:file.name, filename:file.name, text:content});
+  }
+  let total = 0;
+  for (const source of sources) {
+    source.text = source.text.replace(/^\uFEFF+/, "").replace(/\r\n?/g, "\n");
+    const bytes = new TextEncoder().encode(source.text).length;
+    if (!source.text.trim() || /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]/.test(source.text)) throw new Error("Sources must contain plain text without binary/control characters.");
+    if (bytes > 16384) throw new Error("Each source is limited to 16 KiB of UTF-8 text.");
+    total += bytes;
+  }
+  if (total > 32768) throw new Error("Combined source text exceeds 32 KiB.");
+  return sources;
+}
+
+document.getElementById("clear-sources").addEventListener("click", () => {
+  document.getElementById("source-text").value = "";
+  document.getElementById("source-files").value = "";
+  document.getElementById("source-status").textContent = "Sources cleared for the next run. Stored sessions are unchanged.";
+});
+
 function setControlsDisabled(state) {
-  ["go", "forceAll", "skipR2", "skipVote", "imgBtn", "bgRun"].forEach(id => {
+  ["go", "forceAll", "skipR2", "skipVote", "imgBtn", "bgRun", "source-name", "source-text", "source-files", "clear-sources"].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.disabled = state;
   });
@@ -227,6 +276,16 @@ async function convene(opts) {
     skip_vote: opts.skip_vote,
     max_session_tokens: budget,
   };
+  try {
+    body.sources = await collectSources();
+    renderSources(body.sources, "selected for submission; IDs appear in the stored record");
+    document.getElementById("source-status").textContent = body.sources.length + " sources selected.";
+  } catch (error) {
+    setPhase("sources rejected");
+    document.getElementById("source-status").textContent = error.message;
+    setControlsDisabled(false);
+    return;
+  }
   if (window._imageDataUrl) body.image_data_url = window._imageDataUrl;
 
   // A curated council replaces auto-routing, so foreground runs go to their
@@ -587,6 +646,7 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
   const pollError = pollOutcome && pollOutcome.error_code;
   const pollMetric = (pollOutcome && pollOutcome.metric_status) || "unavailable";
   reset();
+  renderSources(session.sources || [], session.source_status || "unavailable");
   // Only an explicit "completed" status reads as a complete run. Legacy rows
   // carry no status; trust the poll outcome that led us here, and label
   // anything else honestly.
