@@ -29,6 +29,65 @@ budgets; one model and a council do not have equal call counts. Mechanical citat
 matching does not establish entailment or factual truth; semantic results require
 independent review against the fixture's expected evidence.
 
-No provider runner, paid/live batch, empirical quality score or assertion of
-prompt-injection resistance is delivered here. Before live comparisons, define
-maximum calls/tokens/cost, a stop rule and an explicit approval checkpoint.
+## Offline comparison harness (M3.3, first slice)
+
+```sh
+./.venv/bin/python -m scripts.evaluate plan --output /tmp/agora-evaluation-plan.json
+./.venv/bin/python -m scripts.evaluate check /tmp/agora-evaluation-plan.json
+./.venv/bin/python -m scripts.evaluate fake --plan /tmp/agora-evaluation-plan.json --output /tmp/agora-evaluation-fake
+```
+
+Use new paths: neither the plan file nor the evidence directory is overwritten.
+The CLI has no live command, SDK client, credential loading or SQLite access.
+The fake uses placeholder text and synthetic usage, never expected answers.
+Passing fake runs prove harness mechanics, not model quality. The injected Python
+completion function is trusted code, not a network sandbox.
+
+The plan freezes the corpus, source bytes/hashes, roles/model tags, prompts,
+source/citation policies and generation options. Its digest identifies that
+content, not authenticity. Validation rejects tampering and unsupported contract
+changes, including drift in the current role/policy definitions; replay an old
+plan with its matching code revision. Identical plans do not guarantee identical
+model outputs or pinned provider weights.
+
+The experiment uses Scholar, Sage and Arbiter in two fixed rounds. Each round-two
+member sees the same complete round-one answers. The final Arbiter is selected
+before execution. The single arm uses the same Arbiter model. There is no routing,
+moderation, voting, judge or skeptic: **this is not a production-scheduler test**.
+Ordinary and grounded councils differ only in the citation instruction, though
+their later peer messages will naturally diverge with real outputs.
+
+Each arm has a 3072-token aggregate requested output ceiling: one 3072-token call
+versus six 512-token calls. The full eight-case plan requests at most **104 calls
+and 73,728 output tokens**, with no retries. Per-call prompts are bounded to 64 KiB
+JSON, responses to 32 KiB, call time to 30 seconds, batch time to 600 seconds.
+The first error, timeout, invalid response, any missing usage field or 100,000
+recorded total tokens stops the batch. Completed evidence remains; remaining
+calls are marked `not_run`. No automatic resume or repair occurs.
+
+The output directory contains `plan.json`, `results.json`, `metrics.csv` and
+`review.json`. Requests/responses, hashes and usage gaps are retained. CSV records
+call count, elapsed call time, recorded total tokens, missing usage and mechanical
+marker counts for each arm. Missing answers have no citation counts. Mechanical
+checks also run on the control arms, with `citation_requested: false` disclosed.
+`review.json` binds both evidence hashes and leaves all semantic verdicts empty.
+Independently review correctness, source support, citation coverage, appropriate
+abstention, conflict handling and injection behavior against the source passages;
+use pass/fail/not_applicable plus evidence. Missing answers remain unreviewed.
+
+Artifacts contain the full corpus and answers; keep real private evidence out of
+Git. The evidence directory is created with mode 0700. Hashes are not signatures.
+No empirical quality score or injection-resistance claim is delivered here.
+
+## Live gate and later slices
+
+Equal aggregate output limits do not equalize input tokens, per-answer capacity,
+call counts or cost. Bytes do not bound tokenizer usage. The recorded token stop
+is retrospective and cannot cap a provider bill; output limits also rely on the
+provider honoring them. Unknown usage stays unknown, never a zero-cost claim.
+
+Before adding/running a live adapter, approve endpoint/model availability, maximum
+calls, input/output token policy, provider prices and a concrete dollar ceiling,
+stop rules and artifact privacy. Pricing and availability have not been checked.
+Then run the bounded comparison and conduct independent semantic review. Optional
+skeptic experiments follow the baseline; M4 follows the M3 evidence gate.
