@@ -27,7 +27,7 @@ This branch depends on #8; it does not merge either PR or execute models.
 
 ## Validation
 
-- Core: **589 passed**, no skips, including 39 new harness tests.
+- Core: **591 passed**, no skips, including 41 new harness tests.
 - Chromium: **16 passed**, no skips. Initial sandbox setup failed at localhost
   bind; rerun with disposable loopback test servers passed.
 - Corpus checker: eight cases passed, `model_runs: 0`, no quality score.
@@ -55,7 +55,9 @@ and CSV escaping were reviewed. Independently ran 39 harness tests successfully.
 Independent review found no missing/incorrect requirements or scope creep in
 the offline slice. Checked plan freezing, control equality, predetermined answer
 selection, failure stops, private exports and unscored semantic review templates.
-Independently ran 44 harness/foundation tests successfully.
+Independently ran 44 harness/foundation tests successfully. Final recheck ran
+46 tests and confirmed the additional JSON-type tamper defense: explicit digest
+validation rejects Python equality aliases such as `0` and `False`.
 
 Remaining findings: Standards **0**; Spec **0**.
 

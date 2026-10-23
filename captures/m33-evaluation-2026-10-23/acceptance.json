@@ -3,7 +3,7 @@
   "results_sha256": "7afb8078a39da1fffb7cdb081f28dfec3a68c2756a3d6fe3b1591f6ad7a3616e",
   "checks": {
     "core": {
-      "tests": 589,
+      "tests": 591,
       "failures": 0,
       "errors": 0,
       "skipped": 0

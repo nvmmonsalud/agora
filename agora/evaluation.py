@@ -87,7 +87,9 @@ def validate_plan(envelope):
             plan["corpus"], call_timeout=plan["limits"]["call_timeout"],
             batch_timeout=plan["limits"]["batch_timeout"],
         )
-        if envelope != expected:
+        # Python considers 0 == False and 512 == 512.0; hashes must bind the
+        # actual JSON types too, rather than relying only on dict equality.
+        if envelope != expected or envelope["sha256"] != content_hash(plan):
             raise ValueError("changed or unsupported evaluation plan")
     except (KeyError, TypeError) as exc:
         raise ValueError("invalid evaluation plan") from exc

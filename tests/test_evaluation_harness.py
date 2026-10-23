@@ -46,6 +46,16 @@ def test_changed_plan_cannot_execute(plan, key, rehash):
         validate_plan(changed)
 
 
+@pytest.mark.parametrize("rehash", [False, True])
+def test_json_type_changes_cannot_bypass_plan_identity(plan, rehash):
+    changed = copy.deepcopy(plan)
+    changed["plan"]["protocol"]["temperature"] = False
+    if rehash:
+        changed["sha256"] = content_hash(changed["plan"])
+    with pytest.raises(ValueError):
+        validate_plan(changed)
+
+
 @pytest.mark.parametrize("value", [0, -1, True, float("inf"), float("nan"), 121])
 def test_invalid_timeout_rejected(value):
     with pytest.raises(ValueError):
