@@ -43,6 +43,8 @@ def test_foreground_curated_council_persists_and_replays(browser_page):
     assert session["template_id"] == "research"
     assert session["status"] == "completed"
     assert session["usage"]["calls"] > 0
+    assert session["provenance"]["status"] == "captured"
+    assert all(call["request_sha256"] for call in session["usage"]["ledger"])
     assert page.locator("#go").is_enabled()
     assert "calls" in page.locator("#footprint").inner_text()
     page.goto(probe.app.url + "/?session=" + sid)
@@ -128,3 +130,26 @@ def test_queue_rejection_restores_browser_controls(browser_page):
         assert "queue" in probe.page.locator("#footprint").inner_text().lower()
     finally:
         ticket.release()
+
+
+def test_history_search_form_and_pagination_work_under_csp(browser_page):
+    probe = browser_page
+    open_council(probe)
+    for sid, question in [('first', 'needle alpha'), ('second', 'needle beta'), ('third', 'other')]:
+        probe.app.runtime.store.db_begin_session(sid, question)
+    page = probe.page
+    page.goto(probe.app.url + '/sessions?limit=1')
+    page.locator('input[name="q"]').fill('needle')
+    page.get_by_role('button', name='Search', exact=True).click()
+    page.wait_for_url('**/sessions?*q=needle*')
+    assert '2 matching sessions' in page.locator('body').inner_text()
+    assert page.locator('td.q').count() == 1
+    before = page.locator('td.q').inner_text()
+    page.get_by_role('link', name='Next', exact=True).click()
+    page.wait_for_url('**offset=1')
+    assert page.locator('td.q').inner_text() != before
+    assert page.get_by_role('link', name='Previous', exact=True).is_visible()
+    if os.getenv("AGORA_HISTORY_SCREENSHOT"):
+        page.screenshot(path=os.environ["AGORA_HISTORY_SCREENSHOT"], full_page=True)
+    assert page.evaluate('window.__cspViolations') == []
+    assert probe.errors == [] and probe.external == []

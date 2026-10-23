@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from agora.provenance import canonical, content_hash, read_snapshot
 from agora.catalog import COUNCIL_BY_ID
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
 from agora.voting import aggregate_rankings, normalize_ballot
@@ -124,6 +125,8 @@ class Store:
             ("outcome_version", "INTEGER DEFAULT 0"),
             ("metric_status", "TEXT NOT NULL DEFAULT 'unavailable'"),
             ("notification_status", "TEXT NOT NULL DEFAULT 'unverified'"),
+            ("provenance_json", "TEXT"),
+            ("provenance_sha256", "TEXT"),
             ("eligible_candidate_ids", "TEXT"),
             ("ballot_names", "TEXT"),
             ("ballot_version", "INTEGER NOT NULL DEFAULT 0"),
@@ -170,6 +173,8 @@ class Store:
             "completion_tokens": "INTEGER",
             "total_tokens": "INTEGER",
             "usage_source": "TEXT NOT NULL DEFAULT 'legacy_unattributed'",
+            "request_json": "TEXT",
+            "request_sha256": "TEXT",
         }.items():
             if column not in usage_columns:
                 conn.execute(f"ALTER TABLE usage ADD COLUMN {column} {declaration}")
@@ -177,6 +182,9 @@ class Store:
             "CREATE INDEX IF NOT EXISTS idx_usage_session ON usage(session_id)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day, model)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_history ON sessions(created_at DESC,id DESC)"
+        )
         conn.commit()
         conn.close()
 
@@ -189,6 +197,7 @@ class Store:
         template_id: Optional[str] = None,
         mode: str = "foreground",
         options: Optional[dict] = None,
+        provenance: Optional[dict] = None,
     ):
         """Admit a durable parent before scheduling or any child writes."""
         if status not in {"queued", "running"}:
@@ -200,8 +209,8 @@ class Store:
             conn.execute(
                 (
                     "INSERT INTO sessions (id, question, created_at, status, template_id, mode, "
-                    "options, started_at, outcome_version, metric_status, notification_status) VALUES (?, ?, ?, ?, ?, ?,"
-                    " ?, ?, 1, ?, 'not_requested') ON CONFLICT(id) DO NOTHING"
+                    "options, started_at, outcome_version, metric_status, notification_status, provenance_json, provenance_sha256) VALUES (?, ?, ?, ?, ?, ?,"
+                    " ?, ?, 1, ?, 'not_requested', ?, ?) ON CONFLICT(id) DO NOTHING"
                 ),
                 (
                     session_id,
@@ -213,6 +222,8 @@ class Store:
                     json.dumps(options),
                     now if status == "running" else None,
                     "not_requested" if options.get("skip_round2") else "pending",
+                    canonical(provenance) if provenance is not None else None,
+                    content_hash(provenance) if provenance is not None else None,
                 ),
             )
             conn.commit()
@@ -426,6 +437,9 @@ class Store:
         finally:
             conn.close()
         return {
+            "provenance": read_snapshot(
+                session["provenance_json"], session["provenance_sha256"]
+            ),
             "id": session["id"],
             "question": session["question"],
             "intent": session["intent"],
@@ -680,7 +694,15 @@ class Store:
                 (row["usage_source"] == "estimated" for row in rows)
             ),
             "unknown_calls": sum((row["usage_source"] == "unknown" for row in rows)),
-            "ledger": [dict(row) for row in rows],
+            "ledger": [
+                {
+                    **{k: row[k] for k in row.keys() if k != "request_json"},
+                    "request": json.loads(row["request_json"])
+                    if row["request_json"]
+                    else None,
+                }
+                for row in rows
+            ],
         }
 
     def db_record_usage(self, model: str, tokens: int) -> None:
@@ -736,6 +758,60 @@ class Store:
         finally:
             conn.close()
         return [dict(r) for r in rows]
+
+    def db_search_sessions(
+        self, *, q="", status=None, template_id=None, limit=25, offset=0
+    ):
+        """Literal search with stable ties and bounded result pages."""
+        if not 1 <= limit <= 100 or not 0 <= offset <= 100000 or len(q) > 200:
+            raise ValueError("history query outside allowed bounds")
+        if status is not None and status not in TERMINAL_STATUSES | {
+            "queued",
+            "running",
+        }:
+            raise ValueError("invalid history status")
+        where, values = [], []
+        if q:
+            pattern = (
+                "%"
+                + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                + "%"
+            )
+            where.append(
+                "(s.question LIKE ? ESCAPE '\\' OR s.intent LIKE ? ESCAPE '\\' OR EXISTS "
+                "(SELECT 1 FROM responses r WHERE r.session_id=s.id AND r.text LIKE ? ESCAPE '\\'))"
+            )
+            values.extend([pattern, pattern, pattern])
+        if status is not None:
+            where.append("s.status=?")
+            values.append(status)
+        if template_id is not None:
+            where.append("s.template_id=?")
+            values.append(template_id)
+        suffix = " WHERE " + " AND ".join(where) if where else ""
+        conn = self.get_conn()
+        try:
+            conn.execute("BEGIN")
+            total = conn.execute(
+                "SELECT COUNT(*) FROM sessions s" + suffix, values
+            ).fetchone()[0]
+            rows = conn.execute(
+                "SELECT s.id,s.question,s.intent,s.created_at,s.elapsed_total,s.total_tokens,"
+                "s.status,s.template_id,s.mode,s.metric_status,s.notification_status FROM sessions s"
+                + suffix
+                + " ORDER BY s.created_at DESC,s.id DESC LIMIT ? OFFSET ?",
+                values + [limit, offset],
+            ).fetchall()
+        finally:
+            conn.close()
+        return {
+            "items": [dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(rows) < total and offset + limit <= 100000,
+            "truncated": offset + len(rows) < total and offset + limit > 100000,
+        }
 
     def db_stats(self) -> dict:
         """Aggregate stats for the metrics dashboard."""

@@ -14,6 +14,7 @@ from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
 from agora.catalog import COUNCIL, COUNCIL_BY_ID, REASONING_MODELS
+from agora.provenance import run_snapshot
 from agora.diagnostics import diagnostic
 from agora.llm import CallGateway, CallResult
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
@@ -180,6 +181,34 @@ class Runtime:
         """Fallback when the provider reports no usage. ~4 chars per token, never 0."""
         return max(1, len(text) // 4)
 
+    def begin_session(
+        self,
+        session_id,
+        question,
+        *,
+        member_overrides=None,
+        image_data_url=None,
+        **kwargs,
+    ):
+        """Freeze implementation inputs once, before any provider attempt."""
+        snapshot = run_snapshot(
+            self,
+            question=question,
+            image_data_url=image_data_url,
+            template_id=kwargs.get("template_id"),
+            mode=kwargs.get("mode", "foreground"),
+            options=kwargs.get("options"),
+            member_overrides=member_overrides,
+            prompts={
+                "classifier": CLASSIFIER_PROMPT,
+                "moderator": MODERATOR_SYNTHESIS_PROMPT,
+                "voting": VOTING_PROMPT,
+                "judge": CONVERGENCE_JUDGE_PROMPT,
+            },
+            models=COUNCIL_BY_ID,
+        )
+        self.store.db_begin_session(session_id, question, provenance=snapshot, **kwargs)
+
     def _gateway(self, run=None, phase="member", member_id=None, model=None):
 
         def record(entry):
@@ -270,7 +299,9 @@ class Runtime:
 
                 if not is_enabled():
                     notification_status = "disabled"
-                elif await asyncio.to_thread(notify_session, session_id, session["status"]):
+                elif await asyncio.to_thread(
+                    notify_session, session_id, session["status"]
+                ):
                     notification_status = "sent"
             elif await asyncio.to_thread(self._telegram_send, msg):
                 notification_status = "sent"
@@ -691,12 +722,14 @@ class Runtime:
         source = None
         try:
             if self.store.db_get_session(session_id) is None:
-                self.store.db_begin_session(
+                self.begin_session(
                     session_id,
                     question,
                     status="queued",
                     template_id=template_id,
                     mode=mode,
+                    member_overrides=member_overrides,
+                    image_data_url=image_data_url,
                     options={
                         "force_all": force_all,
                         "skip_round2": skip_round2,
@@ -809,12 +842,14 @@ class Runtime:
             "image_present": image_data_url is not None,
         }
         if self.store.db_get_session(session_id) is None:
-            self.store.db_begin_session(
+            self.begin_session(
                 session_id,
                 question,
                 status="queued",
                 template_id=template_id,
                 mode=mode,
+                member_overrides=member_overrides,
+                image_data_url=image_data_url,
                 options=options,
             )
         self.store.db_start_session(session_id)
