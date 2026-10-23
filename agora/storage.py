@@ -15,6 +15,7 @@ from agora.provenance import (
 )
 from agora.retention import RetentionError, preview, validate_preview
 from agora.sources import read_bound_sources
+from agora.citations import citation_report
 from agora.catalog import COUNCIL_BY_ID
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
 from agora.voting import aggregate_rankings, normalize_ballot
@@ -482,7 +483,19 @@ class Store:
             if session["eligible_candidate_ids"] is not None
             else None,
             "ballot_version": session["ballot_version"],
-            "responses": [dict(r) for r in responses],
+            "responses": [
+                {
+                    **dict(r),
+                    "citations": citation_report(
+                        r["text"],
+                        sources=sources["items"],
+                        source_status=sources["status"],
+                        provenance=provenance,
+                        response_status=r["status"],
+                    ),
+                }
+                for r in responses
+            ],
             "usage": self.db_call_usage(session_id),
         }
 
@@ -502,6 +515,16 @@ class Store:
             "source_status": sources["status"],
             "provenance": provenance,
         }
+
+    def db_citation_report(self, session_id, text, response_status):
+        record = self.db_source_record(session_id)
+        return citation_report(
+            text,
+            sources=record["sources"] if record else [],
+            source_status=record["source_status"] if record else "unavailable",
+            provenance=record["provenance"] if record else {"status": "unavailable"},
+            response_status=response_status,
+        )
 
     def db_save_vote(
         self,

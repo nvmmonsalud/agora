@@ -58,6 +58,7 @@ class CallGateway:
         cleanup_timeout=1.0,
         budget_check=lambda: False,
         source_context="",
+        answer_instruction="",
     ):
         self.client, self.record = client, record
         self.permit_factory = permit_factory
@@ -66,6 +67,7 @@ class CallGateway:
         self.budget_check = budget_check
         self.cleanup_timeout = cleanup_timeout
         self.source_context = source_context
+        self.answer_instruction = answer_instruction
 
     async def _await(self, awaitable, deadline):
         # Timeout scopes never span a yield into a consumer task.
@@ -100,7 +102,9 @@ class CallGateway:
                 async with self._slot(deadline):
                     if self.budget_check():
                         raise BudgetExceeded()
-                    submitted_kwargs = attach_context(kwargs, self.source_context)
+                    submitted_kwargs = attach_context(
+                        kwargs, self.source_context, self.answer_instruction
+                    )
                     request_json, request_sha256 = request_snapshot(submitted_kwargs)
                     started = time.time()
                     try:

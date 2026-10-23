@@ -169,3 +169,7 @@ tr:last-child td { border-bottom: 0; }
 .source-inputs textarea { margin-top:0; }
 .source-run pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; background:var(--s1); }
 .source-run summary { overflow-wrap:anywhere; padding:8px 0; }
+
+.citations { border-top:1px solid var(--line); padding:10px 16px; font-size:12px; color:var(--text-2); overflow-wrap:anywhere; }
+.citations p { margin:6px 0; }
+.citations .source-reference { display:block; margin:6px 0; }

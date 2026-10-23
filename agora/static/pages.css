@@ -53,3 +53,7 @@ button { font:inherit; color:var(--text-body); background:var(--s2); border:1px 
 button:disabled { opacity:.5; }
 #retention-preview { margin-top:24px; border-top:1px solid var(--line); }
 #retention-confirmation { min-width:300px; }
+
+.citation-check { margin:12px 0 28px; padding:12px; border:1px solid var(--line); border-radius:6px; overflow-wrap:anywhere; }
+.source-lines li::marker { color:var(--text-2); font-family:var(--mono); }
+.source-lines pre { margin:0; padding:8px; border-radius:0; min-height:2em; }

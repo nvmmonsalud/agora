@@ -53,6 +53,7 @@ DOMPurify.addHook('afterSanitizeAttributes', function(node) {
       safe = /^https?:$/.test(parsed.protocol) && !parsed.username && !parsed.password
         && !/[\u0000-\u0020\u007f]/.test(href);
     } catch (_) {}
+    if (/^\[?src_/i.test((node.textContent || '').trim())) safe = false;
     if (!safe) node.removeAttribute('href');
     node.setAttribute('target', '_blank');
     node.setAttribute('rel', 'noopener noreferrer');
@@ -102,6 +103,7 @@ council.forEach(m => {
     <div class="body empty" id="body-${m.id}" role="status" aria-live="polite" aria-atomic="false">awaiting...</div>
     <div class="thinking" id="think-${m.id}" style="display:none"></div>
     <div class="meta" id="meta-${m.id}"></div>
+    <div class="citations" id="citations-${m.id}" hidden></div>
   `;
   grid.appendChild(div);
   cards[m.id] = {
@@ -171,6 +173,7 @@ function reset() {
     c.status.textContent = "idle";
     c.status.className = "status";
     c.meta.textContent = "";
+    renderCitations(c.card.id.replace("card-", ""), null);
     c.think.style.display = "none";
     c.think.textContent = "";
     c.card.classList.remove("active","skipped","round2","done");
@@ -200,7 +203,37 @@ function reset() {
   RAIL.forEach(id => { const st = document.getElementById(id); if (st) st.classList.remove("on", "active", "past"); });
 }
 
+function renderCitations(memberId, report, sessionId) {
+  const box = document.getElementById("citations-" + memberId);
+  if (!box) return;
+  box.innerHTML = "";
+  box.hidden = !report || report.status === "not_applicable";
+  if (box.hidden) return;
+  const summary = document.createElement("p");
+  summary.textContent = "Citation check: " + report.status + " · " + report.resolved_count + " resolved · " + report.invalid_count + " invalid. Claim support and coverage unchecked.";
+  box.appendChild(summary);
+  (report.items || []).forEach(item => {
+    if (item.status === "resolved" && /^src_[0-9a-f]{16}$/.test(item.source_id) && Number.isInteger(item.start_line) && Number.isInteger(item.end_line) && sessionId) {
+      const link = document.createElement("a");
+      link.className = "source-reference";
+      link.textContent = item.source_name + " L" + item.start_line + "–L" + item.end_line;
+      link.href = "/sessions/" + encodeURIComponent(sessionId) + "/sources/" + item.source_id + "?start=" + item.start_line + "&end=" + item.end_line;
+      box.appendChild(link);
+    } else {
+      const invalid = document.createElement("p");
+      invalid.textContent = "Invalid reference: " + item.status + " · " + item.marker;
+      box.appendChild(invalid);
+    }
+  });
+  if (report.limit_exceeded) {
+    const warning = document.createElement("p");
+    warning.textContent = "Reference limit exceeded; additional markers were not checked.";
+    box.appendChild(warning);
+  }
+}
+
 function renderSources(sources, status) {
+  window._sourceCount = sources.length;
   const panel = document.getElementById("source-run");
   const items = document.getElementById("source-run-items");
   items.innerHTML = "";
@@ -660,6 +693,11 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
     window._sessCalls += 1;
     const c = cards[r.member_id];
     if (!c) return;
+    if (r.status === "skipped" && !r.text && c.buffer) {
+      c.status.textContent = "skipped";
+      c.meta.textContent = "R" + r.round + " skipped · previous answer retained";
+      return;
+    }
     const rStatus = r.status || "completed";
     const honest = rStatus !== "completed";
     c.status.textContent = honest ? rStatus : "done";
@@ -679,7 +717,9 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
     // absence instead of presenting a fabricated zero as observed usage.
     const elapsedTxt = r.elapsed != null ? r.elapsed.toFixed(1) + "s" : "elapsed unknown";
     const tokensTxt = r.tokens != null ? r.tokens + " tokens" : "tokens unknown";
+    c.buffer = r.text || "";
     c.meta.textContent = "R" + r.round + " · " + elapsedTxt + " · " + tokensTxt;
+    renderCitations(r.member_id, r.citations, session.id);
   });
 
   rememberSession(session.id);
@@ -900,6 +940,29 @@ function handleEvent(evt) {
     window._sessionEndSeen = true;
     if (evt.session_id) rememberSession(evt.session_id);
     if (evt.metric_status) window._metricStatus = evt.metric_status;
+    // Deadline/cleanup can persist a partial answer without a member-end event.
+    // Reconcile the authoritative saved projection, in round order like replay.
+    (evt.citation_responses || []).forEach(response => {
+      const card = cards[response.member_id];
+      if (!card) return;
+      if (response.status === "skipped" && !response.text && card.buffer) {
+        card.status.textContent = "skipped";
+        card.meta.textContent = "R" + response.round + " skipped · previous answer retained";
+        return;
+      }
+      card.status.textContent = response.status === "completed" ? "done" : response.status;
+      card.status.className = response.status === "completed" ? "status done" : "status skip";
+      card.card.dataset.finished = "1";
+      card.card.classList.remove("active");
+      card.buffer = response.text || "";
+      try { card.body.innerHTML = renderMarkdown(card.buffer); highlightMarkdown(card.body); }
+      catch (error) { card.body.textContent = card.buffer; }
+      if (!card.buffer) card.body.textContent = "(no visible answer)";
+      const elapsed = response.elapsed != null ? response.elapsed.toFixed(1) + "s" : "elapsed unknown";
+      const tokens = response.tokens != null ? response.tokens + " tokens" : "tokens unknown";
+      card.meta.textContent = "R" + response.round + " · " + response.status + " · " + elapsed + " · " + tokens;
+      renderCitations(response.member_id, response.citations, evt.session_id);
+    });
     const st = evt.status || "unknown";
     setPhase(st === "completed" ? "complete" : st);
     let fp = "session " + st;
@@ -951,6 +1014,7 @@ function handleEvent(evt) {
     cme.meta.textContent = "R" + (evt.round || 1) + " · " + mst + " · " +
       mElapsed + " · " + mTokens + (evt.error_code ? " · " + evt.error_code : "");
     if (evt.tokens != null) window._sessTokens = (window._sessTokens || 0) + evt.tokens;
+    renderCitations(evt.member, evt.citations, window._currentSessionId);
     return;
   }
   if (evt.type === "waiting") {
@@ -969,6 +1033,7 @@ function handleEvent(evt) {
   const c = cards[evt.member];
   if (!c) return;
   if (evt.type === "start") {
+    renderCitations(evt.member, window._sourceCount ? {status:"pending", resolved_count:0, invalid_count:0, items:[]} : null, window._currentSessionId);
     c.status.textContent = evt.round === 2 ? "round 2..." : "speaking...";
     c.status.className = evt.round === 2 ? "status live-r2" : "status live";
     c.body.className = "body";
@@ -999,6 +1064,7 @@ function handleEvent(evt) {
     c.think.style.display = "block";
     c.think.textContent += evt.text;
   } else if (evt.type === "done") {
+    renderCitations(evt.member, evt.citations, window._currentSessionId);
     const dStatus = evt.status && evt.status !== "completed" ? evt.status : "done";
     c.status.textContent = dStatus;
     c.status.className = evt.status && evt.status !== "completed" ? "status skip" : "status done";

@@ -158,7 +158,7 @@ def read_bound_sources(raw, provenance):
     return sources
 
 
-def attach_context(kwargs, context):
+def attach_context(kwargs, context, answer_instruction=""):
     if not context:
         return kwargs
     request = copy.deepcopy(kwargs)
@@ -168,6 +168,9 @@ def attach_context(kwargs, context):
         messages.insert(0, {"role": "system", "content": SOURCE_INSTRUCTION})
     else:
         first_system["content"] = SOURCE_INSTRUCTION + "\n\n" + first_system["content"]
+    if answer_instruction:
+        first_system = next(m for m in messages if m["role"] == "system")
+        first_system["content"] += "\n\n" + answer_instruction
     # Keep the original task last, and source bytes in a separate data message.
     position = max(
         (i for i, m in enumerate(messages) if m["role"] == "user"),

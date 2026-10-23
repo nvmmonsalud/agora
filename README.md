@@ -563,8 +563,45 @@ recorded per attempt, including retries. Source text therefore goes to the exist
 cloud provider and can recur across many billable calls. Existing output limits,
 soft token thresholds and unknown-usage caveats still apply; byte limits do not
 guarantee tokenizer fit or a maximum bill. Prompt instructions do not prove
-injection resistance or citation accuracy. Citation-aware answers are M3.2 work.
+injection resistance or citation accuracy. Citation handling is described below.
 
 The [offline evaluation foundation](evaluation/README.md) defines eight synthetic
 cases and future comparison criteria. Run `./.venv/bin/python -m scripts.check_evaluation`.
 It makes zero model calls and reports no empirical quality score.
+
+## Source citations (M3.2)
+
+New runs with attached sources request references such as
+`[src_0123456789abcdef:L2-L4]` beside source-based statements, with interpretation
+and uncertainty/conflicts distinguished. Use the actual source ID. Lines are
+one-based, inclusive, in the stored normalized text, including empty/trailing
+lines; a single line uses `L2-L2`. Routing, ballot JSON and convergence-judge JSON
+keep their existing formats. No extra model calls or citation-repair retries run.
+
+The admission snapshot records the versioned citation instruction and limits.
+Each answer checks at most 64 markers, with a maximum of 20 lines and 4096 UTF-8
+bytes per span. Exact known spans resolve; malformed/unknown/out-of-range,
+reversed, oversized and overflow references remain explicit. Running answers are
+`pending`. Finished answers are `checked`, `issues` or `no_citations`; historical
+M3.1 source runs remain `not_requested`. Missing/corrupt policy or sources have
+explicit unavailable states. Reports preserve partial/cancelled answer status.
+
+**These are mechanical checks.** A resolved span exists in the frozen source;
+claim support, citation coverage and factual truth remain unchecked. An answer
+with no markers may be a proper abstention. A marker in quoted/code text is still
+checked literally; the checker does not extract claims or certify grounding.
+Provider completion, peer consensus and citation state are separate concepts.
+
+Live/replayed cards offer validated **source reference** controls. Only these
+server-validated controls open exact same-origin passages; source-like links
+inside model Markdown are disabled. The decision record includes quoted passages
+and source hashes. JSON responses carry `citations` on each stored response;
+terminal SSE carries final response/report projections, including deadline partials.
+Markdown exports include the same check states and literal source excerpts.
+Passage reads require local authorization and disappear while a session is in
+trash; restoring it preserves reports derived from the unchanged stored data.
+Export passage links require the local app; excerpts remain in the downloaded file.
+
+The offline corpus checker uses the same source-span resolver. Its passing output
+establishes fixture integrity, not empirical model quality or injection resistance.
+Model comparisons and optional skeptic experiments remain M3.3 work.
