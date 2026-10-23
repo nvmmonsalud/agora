@@ -1,0 +1,49 @@
+{
+  "checks": {
+    "core": {
+      "tests": 638,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "browser": {
+      "tests": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "canary_preflight": {
+    "ready": false,
+    "blockers": [
+      "verification_missing",
+      "credit_pricing_account_unverified",
+      "insufficient_existing_credits",
+      "model_or_rates_unverified:nemotron-3-nano:30b-cloud",
+      "input_accounting_unverified:nemotron-3-nano:30b-cloud",
+      "reasoning_output_limit_unverified:nemotron-3-nano:30b-cloud",
+      "model_or_rates_unverified:gpt-oss:120b-cloud",
+      "input_accounting_unverified:gpt-oss:120b-cloud",
+      "reasoning_output_limit_unverified:gpt-oss:120b-cloud",
+      "model_or_rates_unverified:nemotron-3-ultra",
+      "input_accounting_unverified:nemotron-3-ultra",
+      "reasoning_output_limit_unverified:nemotron-3-ultra"
+    ],
+    "max_calls": 13,
+    "max_requested_output_tokens": 9216,
+    "conditional_max_cost_nusd": 28057600,
+    "allowance_nusd": 1000000000,
+    "model_calls": 0,
+    "account_accessed": false
+  },
+  "independent_code_reviews": {
+    "Standards": 0,
+    "Spec": 0
+  },
+  "live_inference_calls": 0,
+  "private_account_access": false,
+  "additional_purchases": 0,
+  "live_database_writes": false,
+  "semantic_quality_evaluated": false,
+  "provider_testing": "fake HTTP transports and synthetic input counters only"
+}
