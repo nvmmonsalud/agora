@@ -30,6 +30,10 @@ The corpus check submitted zero model calls and did not evaluate model quality.
 The test environment reports one existing Starlette/AnyIO deprecation warning.
 A concurrent duplicate core run hit the existing scheduler test's tight timing;
 the final acceptance run passed all tests without backend or scheduler-test edits.
+The first push-triggered CI browser run caught a test navigation race: an immediate
+visibility check ran before the record heading was ready. An explicit wait for
+the exact heading fixes the test without changing application behavior; the
+focused Chromium journey passed again after that correction.
 
 Fake providers and disposable loopback databases only. No live model calls,
 Telegram messages, live database writes, merges, or deployments. AGENTS.md,

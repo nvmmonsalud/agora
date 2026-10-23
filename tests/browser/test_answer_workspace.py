@@ -145,7 +145,7 @@ def test_default_unsourced_run_keeps_completed_council_answer(browser_page):
     assert "unavailable" not in label
     assert page.locator("#record-link").get_attribute("target") is None
     page.locator("#record-link").click()
-    assert page.get_by_role("heading", name="Evidence & dissent").is_visible()
+    page.get_by_role("heading", name="Evidence & dissent", exact=True).wait_for(state="visible")
     assert_local_page(probe)
 
 
