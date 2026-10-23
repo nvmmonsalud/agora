@@ -1,0 +1,31 @@
+{
+  "plan_sha256": "d5e75ee4b1905b25d940b93674f2bc2c45ed99d916f7f10927c07c41b6cf928e",
+  "results_sha256": "7afb8078a39da1fffb7cdb081f28dfec3a68c2756a3d6fe3b1591f6ad7a3616e",
+  "checks": {
+    "core": {
+      "tests": 591,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    "browser": {
+      "tests": 16,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "synthetic": true,
+  "synthetic_submitted_calls": 104,
+  "synthetic_recorded_tokens": 2080,
+  "planned_max_calls": 104,
+  "planned_max_requested_output_tokens": 73728,
+  "live_provider_calls": 0,
+  "live_database_writes": false,
+  "quality_evaluated": false,
+  "semantic_review": "unreviewed",
+  "independent_code_reviews": {
+    "Standards": 0,
+    "Spec": 0
+  }
+}

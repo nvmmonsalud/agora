@@ -20,6 +20,10 @@ never run it as an offline check. Never send live Telegram notices during tests.
 
 ## Ownership and lifecycle
 
+- `agora/evaluation.py` owns the offline M3.3 experiment protocol and evidence;
+  `evaluation_corpus.py` validates fixtures; `scripts/evaluate.py` exposes only
+  plan/check/fake commands. No live adapter or semantic grading is delivered.
+
 - `app.py` exports `create_app` and the ASGI app, and launches localhost Uvicorn.
 - `agora/application.py` composes the app. Explicit Settings/Runtime/Store injection
   avoids credential, network, database and exit effects during import.
