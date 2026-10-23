@@ -498,3 +498,33 @@ the remote GitHub workflow has executed.
 - **Image input only reaches the Seer** (`gemma4:31b`); the other members see text.
 - **Every council member is a cloud model.** There is no offline mode, and the
   free tier's single concurrent request is what forces the council to be serial.
+
+## Retention and decision records (M2)
+
+Open **Retention & trash** from History or the session footer. History is retained
+indefinitely by default. Filter finished sessions by minimum age to preview
+candidates; the filter never schedules deletion. Choose **Preview trash**, review
+the question and related row counts, and type the exact `TRASH <session-id>`
+confirmation. Previews expire after ten minutes and are invalidated by record
+changes. Active/queued sessions cannot be trashed. Use **Trash → Preview restore**
+and type `RESTORE <session-id>` to recover the complete record.
+
+Trash is reversible visibility management, **not secure erasure**. Session,
+response, ballot and usage records remain in SQLite; WAL files, backups and prior
+exports may contain them too. Replay, exports, votes, record views and ordinary
+history hide trashed sessions. Statistics and quota accounting continue to include
+them. There is no automatic cleanup or permanent-delete endpoint in this release.
+
+Choose **Record** in History or **Evidence & dissent** in a session footer for
+exact stored member quotes, judge-reported fault lines, peer ballot rationales,
+explicit uncertainty and expandable run/per-attempt provenance. All model text is
+unverified and displayed as escaped plain text, including Markdown. This view does
+not independently verify claims or invent external citations, and makes no model
+calls. Human feedback and unverified historical ballots remain separately labeled.
+Missing, invalid and hash-mismatched request snapshots have explicit states.
+
+API clients can read `GET /api/retention`, fetch
+`GET /api/sessions/<id>/retention-preview?action=trash` (or `restore`), then submit
+`POST /api/sessions/<id>/retention` with `action`, `preview_token` and the exact
+`confirmation` from that preview. The write requires the local capability header;
+a read cookie alone is insufficient. Re-preview after conflicts or process restart.

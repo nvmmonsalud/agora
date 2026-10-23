@@ -50,6 +50,20 @@ def test_foreground_curated_council_persists_and_replays(browser_page):
     page.goto(probe.app.url + "/?session=" + sid)
     page.wait_for_function("() => document.getElementById('phase').textContent.includes('(background)')")
     assert page.locator("#export-link").get_attribute("href").endswith("/export.md")
+    calls_before_record = len(probe.app.fake.chat.completions.calls)
+    record_url = page.locator("#record-link").get_attribute("href")
+    assert record_url == "/sessions/" + sid + "/record"
+    page.goto(probe.app.url + record_url)
+    assert page.get_by_role("heading", name="Evidence & dissent").is_visible()
+    assert "Snapshot state: captured" in page.locator("body").inner_text()
+    assert page.locator("blockquote").count() == len(session["responses"])
+    page.get_by_text("Admission snapshot and policy", exact=True).click()
+    assert '"engine_version"' in page.locator("details[open]").inner_text()
+    assert len(probe.app.fake.chat.completions.calls) == calls_before_record
+    screenshot = os.getenv("AGORA_PROVENANCE_SCREENSHOT")
+    if screenshot:
+        page.screenshot(path=screenshot, full_page=True)
+    assert page.evaluate("() => window.__cspViolations") == []
     assert probe.errors == [] and probe.external == []
 
 
@@ -153,3 +167,55 @@ def test_history_search_form_and_pagination_work_under_csp(browser_page):
         page.screenshot(path=os.environ["AGORA_HISTORY_SCREENSHOT"], full_page=True)
     assert page.evaluate('window.__cspViolations') == []
     assert probe.errors == [] and probe.external == []
+
+
+def test_retention_preview_cancel_trash_restore_and_record(browser_page):
+    """Real browser verifies explicit recovery controls without touching live history."""
+    from contextlib import closing
+    probe = browser_page
+    open_council(probe)
+    store = probe.app.runtime.store
+    sid = "browser-retention"
+    store.db_begin_session(sid, "Should we retain this synthetic decision?")
+    store.db_save_response(sid, "sage", "Sage", 1, "Exact quote <script>window.bad=1</script>", 1, 4, 0)
+    with closing(store.get_conn()) as conn, conn:
+        conn.execute("UPDATE sessions SET status='completed' WHERE id=?", (sid,))
+    page = probe.page
+    page.goto(probe.app.url + "/sessions")
+    page.get_by_role("link", name="Record", exact=True).click()
+    page.get_by_role("heading", name="Evidence & dissent").wait_for()
+    assert page.locator("blockquote").inner_text() == "Exact quote <script>window.bad=1</script>"
+    assert page.evaluate("() => window.bad") is None
+    assert page.locator("#response-1").count() == 1
+    page.get_by_role("link", name="Retention & trash").click()
+    page.get_by_role("button", name="Preview trash").click()
+    page.locator("#retention-preview:not([hidden])").wait_for()
+    assert store.db_get_session(sid) is not None
+    if os.getenv("AGORA_RETENTION_SCREENSHOT"):
+        page.screenshot(path=os.environ["AGORA_RETENTION_SCREENSHOT"], full_page=True)
+    page.get_by_role("button", name="Cancel", exact=True).click()
+    assert page.locator("#retention-preview").is_hidden()
+    assert store.db_get_session(sid) is not None
+    page.get_by_role("button", name="Preview trash").click()
+    page.locator("#retention-preview:not([hidden])").wait_for()
+    page.locator("#retention-confirmation").fill("yes")
+    page.get_by_role("button", name="Confirm change").click()
+    assert "exact confirmation" in page.locator("#retention-status").inner_text()
+    assert store.db_get_session(sid) is not None
+    page.locator("#retention-confirmation").fill("TRASH " + sid)
+    page.get_by_role("button", name="Confirm change").click()
+    page.wait_for_function("() => !document.querySelector('button[data-retention-id]')")
+    assert store.db_get_session(sid) is None
+    page.get_by_role("link", name="Trash", exact=True).click()
+    page.get_by_role("button", name="Preview restore").click()
+    page.locator("#retention-preview:not([hidden])").wait_for()
+    page.locator("#retention-confirmation").fill("RESTORE " + sid)
+    page.get_by_role("button", name="Confirm change").click()
+    page.wait_for_function("() => !document.querySelector('button[data-retention-id]')")
+    assert store.db_get_session(sid)["responses"][0]["text"].startswith("Exact quote")
+    page.goto(probe.app.url + "/sessions/" + sid + "/record")
+    if os.getenv("AGORA_RECORD_SCREENSHOT"):
+        page.screenshot(path=os.environ["AGORA_RECORD_SCREENSHOT"], full_page=True)
+    assert not probe.errors and not probe.external
+    assert page.evaluate("() => window.__cspViolations") == []
+    assert probe.app.fake.chat.completions.calls == []

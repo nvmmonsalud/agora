@@ -44,3 +44,12 @@ form input, form select, form button { font:inherit; color:var(--text-body); bac
   border:1px solid var(--line-2); border-radius:5px; padding:7px 10px; }
 form button { cursor:pointer; } form a { padding:7px 0; }
 form input[name="q"] { min-width:240px; }
+
+h2 { margin:32px 0 12px; font-size:17px; color:var(--text); }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; padding:14px; background:var(--s1); border:1px solid var(--line); border-radius:6px; }
+blockquote { margin:12px 0; border-left:3px solid var(--accent); padding-left:14px; }
+summary { cursor:pointer; padding:10px 0; color:var(--accent-2); overflow-wrap:anywhere; }
+button { font:inherit; color:var(--text-body); background:var(--s2); border:1px solid var(--line-2); border-radius:5px; padding:7px 10px; cursor:pointer; }
+button:disabled { opacity:.5; }
+#retention-preview { margin-top:24px; border-top:1px solid var(--line); }
+#retention-confirmation { min-width:300px; }

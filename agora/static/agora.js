@@ -492,6 +492,7 @@ function rememberSession(sid) {
   document.getElementById("session-id").textContent = "session: " + sid;
   document.getElementById("export-link").href = "/api/sessions/" + sid + "/export.md";
   document.getElementById("session-link").href = "/api/sessions/" + sid;
+  document.getElementById("record-link").href = "/sessions/" + encodeURIComponent(sid) + "/record";
 }
 
 function pollBackground(sid, generation = ++displayGeneration) {

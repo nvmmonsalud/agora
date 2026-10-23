@@ -17,11 +17,10 @@ retry inputs, queued image fingerprints, malformed metadata, escaped controls an
 capability checks. Actual Chromium exercises the search form/pagination under CSP
 and validates provenance through a completed curated council and replay.
 
-## Remaining M2 work
+## Second slice requirements (implemented below)
 
 - M2.3: explicit retention policy and manual delete/preview/confirmation controls.
-  No automatic removal of live history. Decide soft-delete versus permanent
-  deletion and backup semantics before implementing destructive paths.
+  No automatic removal of live history. Use recoverable trash with explicit backup semantics, as detailed below.
 - M2.4: dedicated evidence/dissent views and readable per-phase provenance UI.
   Distinguish quoted evidence, model interpretation, uncertainty and disagreement.
 
@@ -32,3 +31,18 @@ content but are not authenticity signatures. Stored prompts/messages and exports
 contain user information; image bytes are omitted and cannot be reconstructed.
 No RAG, new provider, reconnect execution resume, shared hosting or authentication
 redesign is part of this slice. Existing local trust boundaries remain mandatory.
+
+## Second slice: M2.3 / M2.4 implemented for review
+
+Retention is indefinite, manual and recoverable: a `trashed_at` marker hides
+finished sessions from ordinary reads; explicit restore recovers their data.
+No physical deletion or purge is implemented. SQLite, WAL, backups and exports
+retain content; accounting totals include trash. Age is a preview-only filter.
+Ten-minute HMAC previews bind the session/action and all related records; the
+confirmation is rechecked atomically against current state. Active runs are denied.
+
+The evidence/dissent page renders exact stored quotes separately from model
+interpretations, judge fault lines and peer preferences. Missing data is not
+inferred agreement. Expandable run and per-phase/per-attempt request records
+label capture/hash states; historical and malformed metadata remain explicit.
+No external evidence verification, new generation or inferred dissent is claimed.

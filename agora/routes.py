@@ -98,7 +98,7 @@ def register_routes(app, runtime):
                 "%Y-%m-%d %H:%M"
             )
             rows.append(
-                f"<tr><td><a href='/?session={quote(s['id'], safe='')}'>{html.escape(s['id'][:8])}</a></td><td class='q'>{html.escape(s['question'])}</td><td>{html.escape(s['intent'] or '—')}</td><td>{html.escape(s['status'])}</td><td class='num'>{runtime._format_tokens(s['total_tokens'])}</td><td class='num'>{runtime._format_duration(s['elapsed_total'])}</td><td class='num'>{ts}</td></tr>"
+                f"<tr><td><a href='/?session={quote(s['id'], safe='')}'>{html.escape(s['id'][:8])}</a> <a href='/sessions/{quote(s['id'], safe='')}/record'>Record</a></td><td class='q'>{html.escape(s['question'])}</td><td>{html.escape(s['intent'] or '—')}</td><td>{html.escape(s['status'])}</td><td class='num'>{runtime._format_tokens(s['total_tokens'])}</td><td class='num'>{runtime._format_duration(s['elapsed_total'])}</td><td class='num'>{ts}</td></tr>"
             )
         rows_html = "\n".join(rows) or "<tr><td colspan='7'>no sessions yet</td></tr>"
 

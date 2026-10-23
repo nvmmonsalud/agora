@@ -12,7 +12,7 @@ STATIC_ROOT = Path(__file__).with_name("static")
 # Deliberately explicit: metadata, source maps, directories and arbitrary paths
 # are not public even when files are later added to this directory.
 PUBLIC_ASSETS = frozenset({
-    "agora.js", "agora.css", "pages.css", "marked-18.1.1.js",
+    "agora.js", "records.js", "agora.css", "pages.css", "marked-18.1.1.js",
     "purify-3.4.17.min.js", "highlight-11.12.0.min.js",
     "highlight-github-dark-11.12.0.min.css",
 })

@@ -1,12 +1,19 @@
 """SQLite persistence. Constructing a Store never opens its database."""
 
 import json
+from contextlib import closing
 import sqlite3
 import time
 from pathlib import Path
 from typing import Optional
 
-from agora.provenance import canonical, content_hash, read_snapshot
+from agora.provenance import (
+    canonical,
+    content_hash,
+    read_snapshot,
+    read_request_snapshot,
+)
+from agora.retention import RetentionError, preview, validate_preview
 from agora.catalog import COUNCIL_BY_ID
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
 from agora.voting import aggregate_rankings, normalize_ballot
@@ -127,6 +134,8 @@ class Store:
             ("notification_status", "TEXT NOT NULL DEFAULT 'unverified'"),
             ("provenance_json", "TEXT"),
             ("provenance_sha256", "TEXT"),
+            ("trashed_at", "REAL"),
+            ("retention_version", "INTEGER NOT NULL DEFAULT 0"),
             ("eligible_candidate_ids", "TEXT"),
             ("ballot_names", "TEXT"),
             ("ballot_version", "INTEGER NOT NULL DEFAULT 0"),
@@ -426,7 +435,8 @@ class Store:
         conn = self.get_conn()
         try:
             session = conn.execute(
-                "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                "SELECT * FROM sessions WHERE id = ? AND trashed_at IS NULL",
+                (session_id,),
             ).fetchone()
             if not session:
                 return None
@@ -538,7 +548,7 @@ class Store:
         try:
             conn.execute("BEGIN IMMEDIATE")
             session = conn.execute(
-                "SELECT status, ballot_version, eligible_candidate_ids FROM sessions WHERE id=?",
+                "SELECT status, ballot_version, eligible_candidate_ids FROM sessions WHERE id=? AND trashed_at IS NULL",
                 (session_id,),
             ).fetchone()
             if session is None:
@@ -583,7 +593,7 @@ class Store:
         try:
             conn.execute("BEGIN")
             session = conn.execute(
-                "SELECT eligible_candidate_ids,ballot_names,ballot_version,options FROM sessions WHERE id=?",
+                "SELECT eligible_candidate_ids,ballot_names,ballot_version,options FROM sessions WHERE id=? AND trashed_at IS NULL",
                 (session_id,),
             ).fetchone()
             if session is None:
@@ -687,6 +697,16 @@ class Store:
             ).fetchall()
         finally:
             conn.close()
+        ledger = []
+        for row in rows:
+            request = read_request_snapshot(row["request_json"], row["request_sha256"])
+            ledger.append(
+                {
+                    **{k: row[k] for k in row.keys() if k != "request_json"},
+                    "request": request["snapshot"],
+                    "request_status": request["status"],
+                }
+            )
         return {
             "calls": len(rows),
             "total_tokens": sum((row["total_tokens"] or 0 for row in rows)),
@@ -694,15 +714,7 @@ class Store:
                 (row["usage_source"] == "estimated" for row in rows)
             ),
             "unknown_calls": sum((row["usage_source"] == "unknown" for row in rows)),
-            "ledger": [
-                {
-                    **{k: row[k] for k in row.keys() if k != "request_json"},
-                    "request": json.loads(row["request_json"])
-                    if row["request_json"]
-                    else None,
-                }
-                for row in rows
-            ],
+            "ledger": ledger,
         }
 
     def db_record_usage(self, model: str, tokens: int) -> None:
@@ -750,7 +762,7 @@ class Store:
             rows = conn.execute(
                 (
                     "SELECT id, question, intent, created_at, elapsed_total, total_tokens, status, "
-                    "template_id, mode, metric_status, notification_status FROM sessions ORDER BY created_at DESC LIMIT "
+                    "template_id, mode, metric_status, notification_status FROM sessions WHERE trashed_at IS NULL ORDER BY created_at DESC LIMIT "
                     "?"
                 ),
                 (limit,),
@@ -770,7 +782,7 @@ class Store:
             "running",
         }:
             raise ValueError("invalid history status")
-        where, values = [], []
+        where, values = ["s.trashed_at IS NULL"], []
         if q:
             pattern = (
                 "%"
@@ -948,3 +960,70 @@ class Store:
             conn.commit()
         finally:
             conn.close()
+
+    @staticmethod
+    def _retention_record(conn, sid):
+        session = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+        if session is None:
+            raise RetentionError(404, "session not found")
+        related = {
+            table: [
+                dict(row)
+                for row in conn.execute(
+                    f"SELECT * FROM {table} WHERE session_id=? ORDER BY id", (sid,)
+                )
+            ]
+            for table in ("responses", "votes", "usage")
+        }
+        return dict(session), related
+
+    def db_retention_preview(self, key, sid, action):
+        with closing(self.get_conn()) as conn:
+            conn.execute("BEGIN")
+            session, related = self._retention_record(conn, sid)
+            return preview(key, sid, action, session, related)
+
+    def db_apply_retention(self, key, sid, action, preview_token, confirmation):
+        with closing(self.get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            session, related = self._retention_record(conn, sid)
+            trashed_at = validate_preview(
+                key, sid, action, preview_token, confirmation, session, related
+            )
+            conn.execute(
+                "UPDATE sessions SET trashed_at=?,retention_version=retention_version+1 WHERE id=?",
+                (trashed_at, sid),
+            )
+        return {"id": sid, "visibility": "trash" if action == "trash" else "history"}
+
+    def db_retention_records(self, *, trashed, older_than_days, limit, offset):
+        """Age is a preview filter, never an automatic deletion threshold."""
+        clauses = ["trashed_at IS NOT NULL" if trashed else "trashed_at IS NULL"]
+        values = []
+        if not trashed:
+            clauses.append(
+                "status IN (" + ",".join("?" for _ in TERMINAL_STATUSES) + ")"
+            )
+            values.extend(sorted(TERMINAL_STATUSES))
+        if older_than_days:
+            clauses.append("created_at<=?")
+            values.append(time.time() - older_than_days * 86400)
+        where = " WHERE " + " AND ".join(clauses)
+        with closing(self.get_conn()) as conn:
+            conn.execute("BEGIN")
+            total = conn.execute(
+                "SELECT COUNT(*) FROM sessions" + where, values
+            ).fetchone()[0]
+            rows = conn.execute(
+                "SELECT id,question,status,created_at,trashed_at FROM sessions"
+                + where
+                + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                values + [limit, offset],
+            ).fetchall()
+        return {
+            "items": [dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + limit < total and offset + limit <= 100000,
+        }

@@ -87,6 +87,8 @@ HTML = """<!DOCTYPE html>
 <div class="footer" id="footer" style="display:none">
   <a id="export-link" target="_blank">Export markdown</a>
   <a id="session-link" target="_blank">Session JSON</a>
+  <a id="record-link" target="_blank">Evidence &amp; dissent</a>
+  <a href="/retention">Retention &amp; trash</a>
   <span id="footprint" class="footnote" style="margin:0"></span>
   <span class="session-id" id="session-id"></span>
 </div>
@@ -120,7 +122,7 @@ def render_sessions(controls, rows, navigation):
         "Agora — Sessions",
         "Archive",
         "Past sessions",
-        controls
+        '<p><a href="/retention">Retention &amp; trash</a></p>' + controls
         + "<table><tr><th>Session</th><th>Question</th><th>Intent</th><th>State</th>"
         "<th>Tokens</th><th>Elapsed</th><th>Created</th></tr>"
         + rows

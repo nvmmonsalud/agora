@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import math
 from importlib.metadata import version
 from urllib.parse import urlsplit
 
@@ -117,5 +118,33 @@ def read_snapshot(raw, digest):
     return {
         "status": "captured" if content_hash(snapshot) == digest else "digest_mismatch",
         "sha256": digest,
+        "snapshot": snapshot,
+    }
+
+
+def _reject_nonfinite(value):
+    raise ValueError("non-finite JSON constant")
+
+
+def _finite_float(value):
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("non-finite JSON number")
+    return number
+
+
+def read_request_snapshot(raw, digest):
+    if raw is None or digest is None:
+        return {"status": "unavailable", "snapshot": None}
+    try:
+        snapshot = json.loads(
+            raw, parse_constant=_reject_nonfinite, parse_float=_finite_float
+        )
+    except (ValueError, TypeError, RecursionError):
+        return {"status": "invalid", "snapshot": None}
+    if not isinstance(snapshot, dict):
+        return {"status": "invalid", "snapshot": None}
+    return {
+        "status": "captured" if content_hash(snapshot) == digest else "digest_mismatch",
         "snapshot": snapshot,
     }
