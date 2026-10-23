@@ -221,6 +221,36 @@ Tests inject a Runtime with a fake client and disposable Store; each application
 owns its scheduler, provider limiter and task registry. UI changes belong in the
 static files; no test-only inline script copy exists.
 
+### Explainable decision records (M2.1–M2.2)
+
+New admissions freeze model tags/system prompts, template overrides, orchestration
+prompts, normalized options, SDK version, policy settings and hashes of the
+question/uploaded image. Each submitted provider attempt records its actual
+message/request parameters and SHA256, including retry inputs. Auth fields are
+excluded; uploaded image bytes are replaced by a digest. Prompt/message text is
+retained locally and included in authorized exports, so treat decision exports as
+private. Hashes identify content; they are not signatures or a promise that a
+provider's model alias refers to immutable weights.
+
+Session JSON and Markdown exports expose provenance. Historical runs remain
+`unavailable`; malformed, unsupported or mismatched records are explicitly labelled.
+A later catalog/template change does not rewrite stored records. Image hashes
+identify admitted content without retaining pixels; they cannot recreate an image.
+
+`/sessions` now offers Search, State and Council filters plus Previous/Next links.
+The capability-protected `GET /api/sessions?q=...&status=...&template_id=...&limit=25&offset=0`
+returns items, total, limit, offset, has_more and truncated. Search matches literal
+question/intent/answer substrings (`%`/`_` are not wildcards); pages sort by creation
+time then ID. Bounds: query 200 characters, limit 1–100, offset 0–100000. Refine the
+query when the offset cap is reached. Forms submit only to this origin under CSP.
+
+The repository launcher disables access logging to keep search phrases out of
+request logs. For an external CLI launcher use
+`uvicorn app:app --host 127.0.0.1 --port 8765 --no-access-log` (set `AGORA_PORT` for
+another port). Search terms may still appear in your browser history. Retention
+and deletion controls, and dedicated evidence/dissent views remain M2 follow-ups;
+this release does not delete or reclassify existing history.
+
 ## How a deliberation runs
 
 ```

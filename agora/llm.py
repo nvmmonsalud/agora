@@ -3,6 +3,8 @@
 Budgets are soft thresholds over recorded spend, not a maximum provider bill.
 Absent provider usage is an output-only estimate or explicitly unknown.
 """
+
+from agora.provenance import request_snapshot
 import asyncio
 import random
 import time
@@ -26,7 +28,11 @@ def usage_counts(response):
     values = {}
     for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
         value = getattr(usage, name, None)
-        values[name] = value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+        values[name] = (
+            value
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            else None
+        )
     return values
 
 
@@ -38,9 +44,19 @@ class CallResult:
 
 
 class CallGateway:
-    def __init__(self, client, record, *, permit_factory=no_permit,
-                 attempts=4, base_delay=2.0, retryable=(429, 500, 502, 503, 504),
-                 timeout=120.0, cleanup_timeout=1.0, budget_check=lambda: False):
+    def __init__(
+        self,
+        client,
+        record,
+        *,
+        permit_factory=no_permit,
+        attempts=4,
+        base_delay=2.0,
+        retryable=(429, 500, 502, 503, 504),
+        timeout=120.0,
+        cleanup_timeout=1.0,
+        budget_check=lambda: False,
+    ):
         self.client, self.record = client, record
         self.permit_factory = permit_factory
         self.attempts, self.base_delay = attempts, base_delay
@@ -81,9 +97,12 @@ class CallGateway:
                 async with self._slot(deadline):
                     if self.budget_check():
                         raise BudgetExceeded()
+                    request_json, request_sha256 = request_snapshot(kwargs)
                     started = time.time()
                     try:
-                        response = await self._await(self.client().chat.completions.create(**kwargs), deadline)
+                        response = await self._await(
+                            self.client().chat.completions.create(**kwargs), deadline
+                        )
                         acquired = True
                         if kwargs.get("stream"):
                             stream = response
@@ -121,14 +140,20 @@ class CallGateway:
                         raise
                     finally:
                         if stream is not None:
-                            close = getattr(stream, "close", None) or getattr(stream, "aclose", None)
+                            close = getattr(stream, "close", None) or getattr(
+                                stream, "aclose", None
+                            )
                             if close:
                                 # Starlette disconnects cancel an AnyIO scope at
                                 # every await. Shield the bounded close so usage
                                 # reaches the ledger before session finalization.
                                 with anyio.CancelScope(shield=True):
                                     try:
-                                        await self._await(close(), asyncio.get_running_loop().time() + self.cleanup_timeout)
+                                        await self._await(
+                                            close(),
+                                            asyncio.get_running_loop().time()
+                                            + self.cleanup_timeout,
+                                        )
                                     except Exception:
                                         pass
             except (asyncio.CancelledError, GeneratorExit):
@@ -145,8 +170,12 @@ class CallGateway:
                     pass
                 # Deadline bounds both server-requested delays and jitter.
                 delay += random.uniform(0, self.base_delay / 4)
-                retry = {"type": "waiting", "attempt": attempt, "retry_in": delay,
-                         "reason": "rate_limited" if code == 429 else "transient"}
+                retry = {
+                    "type": "waiting",
+                    "attempt": attempt,
+                    "retry_in": delay,
+                    "reason": "rate_limited" if code == 429 else "transient",
+                }
             else:
                 return
             finally:
@@ -157,9 +186,18 @@ class CallGateway:
                     if total is None and output.strip():
                         total, source = max(1, len(output) // 4), "estimated"
                     result.total_tokens, result.usage_source = total, source
-                    self.record(dict(attempt=attempt, outcome=outcome,
-                                     started_at=started, finished_at=time.time(),
-                                     **{**counts, "total_tokens": total}, usage_source=source))
+                    self.record(
+                        dict(
+                            attempt=attempt,
+                            outcome=outcome,
+                            request_json=request_json,
+                            request_sha256=request_sha256,
+                            started_at=started,
+                            finished_at=time.time(),
+                            **{**counts, "total_tokens": total},
+                            usage_source=source,
+                        )
+                    )
             yield retry
             await self._await(asyncio.sleep(delay), deadline)
 
