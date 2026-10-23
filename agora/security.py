@@ -21,6 +21,7 @@ from starlette.responses import JSONResponse
 from templates import TEMPLATES
 from agora.browser import PUBLIC_ASSET_PATHS
 from agora.voting import MAX_REASON_CHARS, MAX_MEMBER_ID_CHARS
+from agora.sources import SourceInput, prepare_sources, MAX_SOURCES
 
 MAX_BODY_BYTES = 7_100_000
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
@@ -102,6 +103,7 @@ class CouncilRequest(StrictRequest):
     template: str | None = Field(default=None, max_length=64)
     template_id: str | None = Field(default=None, max_length=64)
     image_data_url: str | None = None
+    sources: list[SourceInput] = Field(default_factory=list, max_length=MAX_SOURCES)
 
     @field_validator("image_data_url")
     @classmethod
@@ -112,6 +114,7 @@ class CouncilRequest(StrictRequest):
 
     @model_validator(mode="after")
     def consistent_aliases(self):
+        prepare_sources(self.sources)
         if self.template and self.template_id and self.template != self.template_id:
             raise ValueError("template and template_id must agree")
         if self.template_key and not any(t["id"] == self.template_key for t in TEMPLATES):

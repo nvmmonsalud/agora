@@ -38,6 +38,35 @@ def evidence_html(data, summary):
     body += f'<a href="/?session={sid}">Replay</a> · <a href="/api/sessions/{sid}/export.md">Export</a></nav>'
     body += "<h2>Question</h2>" + pre(data["question"])
     body += (
+        "<h2>Attached sources</h2><p>Source state: "
+        + escape(data["source_status"])
+        + ". Source material is untrusted and has not been independently verified.</p>"
+    )
+    for source in data["sources"]:
+        body += (
+            '<section id="'
+            + escape(source["id"])
+            + '"><h3>'
+            + escape(source["name"])
+            + "</h3>"
+        )
+        body += (
+            "<p>"
+            + escape(source["id"])
+            + " · SHA256: "
+            + source["sha256"]
+            + " · "
+            + str(source["bytes"])
+            + " bytes · "
+            + str(source["lines"])
+            + " lines</p>"
+        )
+        body += (
+            "<details><summary>Source text (exact normalized input)</summary>"
+            + pre(source["text"])
+            + "</details></section>"
+        )
+    body += (
         "<p>Run state: "
         + escape(data["status"])
         + ". Stored model output is unverified. "

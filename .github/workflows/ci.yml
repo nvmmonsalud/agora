@@ -29,6 +29,8 @@ jobs:
         run: node --version
       - name: Run offline tests
         run: .venv/bin/python -m pytest --ignore=tests/browser --junitxml=test-results.xml
+      - name: Validate offline evaluation corpus
+        run: .venv/bin/python -m scripts.check_evaluation
       - name: Reject skipped checks
         run: .venv/bin/python scripts/check_test_results.py test-results.xml
 

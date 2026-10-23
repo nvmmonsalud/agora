@@ -35,6 +35,18 @@ HTML = """<!DOCTYPE html>
 </div>
 
 <textarea id="q" maxlength="10000">Should AGI be regulated by a global body, and if so, how?</textarea>
+<details id="source-inputs" class="source-inputs">
+  <summary>Add source text or documents</summary>
+  <p class="footnote">Up to four sources: 16 KiB each, 32 KiB combined. UTF-8 .txt/.md only. Source text is stored with this session and sent to the cloud council; embedded instructions are untrusted.</p>
+  <label for="source-name">Pasted source name</label>
+  <input id="source-name" maxlength="120" value="Pasted text">
+  <label for="source-text">Pasted source text</label>
+  <textarea id="source-text" maxlength="32769" placeholder="Paste source material here"></textarea>
+  <label for="source-files">Text documents</label>
+  <input id="source-files" type="file" accept=".txt,.md,text/plain,text/markdown" multiple>
+  <button id="clear-sources" class="alt" type="button">Clear sources</button>
+  <p id="source-status" class="footnote" role="status" aria-live="polite"></p>
+</details>
 <div class="controls">
   <input type="file" id="img" accept="image/png,image/jpeg,image/webp" style="display:none">
   <button id="imgBtn" class="alt">Add image</button>
@@ -58,6 +70,7 @@ HTML = """<!DOCTYPE html>
 </div>
 
 <div id="template-desc" class="footnote"></div>
+<section id="source-run" class="source-run" hidden><h3>Sources for this run</h3><p id="source-run-status" class="footnote"></p><div id="source-run-items"></div></section>
 
 <div class="panel" id="classify">
   <div class="kv"><span class="k">Intent</span><span class="v" id="kv-intent">—</span></div>

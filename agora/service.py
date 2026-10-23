@@ -13,6 +13,13 @@ import anyio
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
 
+from agora.sources import (
+    prepare_sources,
+    source_context,
+    source_metadata,
+    SOURCE_POLICY,
+    SOURCE_INSTRUCTION,
+)
 from agora.catalog import COUNCIL, COUNCIL_BY_ID, REASONING_MODELS
 from agora.provenance import run_snapshot
 from agora.diagnostics import diagnostic
@@ -188,9 +195,11 @@ class Runtime:
         *,
         member_overrides=None,
         image_data_url=None,
+        sources=None,
         **kwargs,
     ):
         """Freeze implementation inputs once, before any provider attempt."""
+        frozen_sources = prepare_sources(sources or [])
         snapshot = run_snapshot(
             self,
             question=question,
@@ -207,9 +216,17 @@ class Runtime:
             },
             models=COUNCIL_BY_ID,
         )
-        self.store.db_begin_session(session_id, question, provenance=snapshot, **kwargs)
+        snapshot["sources"] = source_metadata(frozen_sources)
+        snapshot["source_policy"] = {**SOURCE_POLICY, "instruction": SOURCE_INSTRUCTION}
+        self.store.db_begin_session(
+            session_id, question, provenance=snapshot, sources=frozen_sources, **kwargs
+        )
 
     def _gateway(self, run=None, phase="member", member_id=None, model=None):
+        session = self.store.db_source_record(run.session_id) if run else None
+        if session and session["source_status"] not in {"captured", "unavailable"}:
+            raise ValueError("source_record_invalid")
+        context = source_context(session["sources"]) if session else ""
 
         def record(entry):
             self.store.record_call(
@@ -239,6 +256,7 @@ class Runtime:
             retryable=self.RETRYABLE_STATUS,
             timeout=self.CALL_TIMEOUT,
             budget_check=budget_check,
+            source_context=context,
         )
 
     def _format_tokens(self, value):
@@ -715,6 +733,7 @@ class Runtime:
         template_id: Optional[str] = None,
         mode: str = "foreground",
         _admission=None,
+        sources=None,
     ) -> AsyncGenerator[str, None]:
         """Bound queued and active sessions; SQLite remains authoritative."""
         session_id = session_id or str(uuid.uuid4())[:12]
@@ -730,6 +749,7 @@ class Runtime:
                     mode=mode,
                     member_overrides=member_overrides,
                     image_data_url=image_data_url,
+                    sources=sources,
                     options={
                         "force_all": force_all,
                         "skip_round2": skip_round2,
@@ -787,6 +807,7 @@ class Runtime:
                 template_id,
                 mode,
                 _deadline=ticket.deadline,
+                sources=sources,
             )
             async for chunk in source:
                 yield chunk
@@ -831,6 +852,7 @@ class Runtime:
         template_id: Optional[str] = None,
         mode: str = "foreground",
         _deadline: Optional[float] = None,
+        sources=None,
     ) -> AsyncGenerator[str, None]:
         """Own lifecycle and terminal persistence independently of transport EOF."""
         session_id = session_id or str(uuid.uuid4())[:12]
@@ -850,6 +872,7 @@ class Runtime:
                 mode=mode,
                 member_overrides=member_overrides,
                 image_data_url=image_data_url,
+                sources=sources,
                 options=options,
             )
         self.store.db_start_session(session_id)

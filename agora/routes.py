@@ -267,6 +267,14 @@ def register_routes(app, runtime):
                 + "\n"
             )
         md.append("---\n")
+        md.append(
+            "## Attached sources\n\nSource state: " + data["source_status"] + "\n"
+        )
+        md.append("Untrusted source material; not independently verified.\n")
+        for source in data["sources"]:
+            md.append("### " + html.escape(source["name"]) + "\n")
+            md.append(source["id"] + " · SHA256: " + source["sha256"] + "\n")
+            md.append("    " + source["text"].replace("\n", "\n    ") + "\n")
         rounds = {}
         for r in data["responses"]:
             rounds.setdefault(r["round"], []).append(r)
@@ -425,6 +433,7 @@ Historical ballot rows are preserved as unverified diagnostics; they are not res
             skip_round2,
             skip_vote,
             image_data_url=image_data_url,
+            sources=body.sources,
             max_session_tokens=max_session_tokens,
             member_overrides=member_overrides,
             template_id=template_id,
@@ -467,6 +476,7 @@ Historical ballot rows are preserved as unverified diagnostics; they are not res
                 mode="background",
                 member_overrides=member_overrides,
                 image_data_url=image_data_url,
+                sources=body.sources,
                 options={
                     "force_all": force_all,
                     "skip_round2": skip_round2,
@@ -483,6 +493,7 @@ Historical ballot rows are preserved as unverified diagnostics; they are not res
                     skip_round2=skip_round2,
                     skip_vote=skip_vote,
                     image_data_url=image_data_url,
+                    sources=body.sources,
                     max_session_tokens=max_session_tokens,
                     member_overrides=member_overrides,
                     template_id=template_id,
@@ -580,6 +591,7 @@ Historical ballot rows are preserved as unverified diagnostics; they are not res
             skip_round2,
             skip_vote,
             image_data_url=image_data_url,
+            sources=body.sources,
             max_session_tokens=max_session_tokens,
             template_id=template_id,
             member_overrides=member_overrides,

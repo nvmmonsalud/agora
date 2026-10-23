@@ -1,5 +1,9 @@
 # M2 — Explainable Decision Records
 
+**Closeout:** PR #6 merged to main at `2660cf1` on 2026-10-23. Fresh checks on
+that merged base passed: 470 core tests and eight Chromium journeys, no skips.
+The dated implementation/review sections below describe the delivered slices.
+
 ## First slice: implemented for review
 
 - M2.1: immutable admission snapshot (input identities, model tags/system prompts,

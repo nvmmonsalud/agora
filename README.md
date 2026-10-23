@@ -528,3 +528,43 @@ API clients can read `GET /api/retention`, fetch
 `POST /api/sessions/<id>/retention` with `action`, `preview_token` and the exact
 `confirmation` from that preview. The write requires the local capability header;
 a read cookie alone is insufficient. Re-preview after conflicts or process restart.
+
+## Attached source text (M3.1)
+
+Expand **Add source text or documents** to paste text or select UTF-8 `.txt`/`.md`
+files. Sources are optional; all three council API launch routes accept a `sources`
+list. Each item has `name`, `text` and optional `filename` (a `.txt`/`.md` basename).
+The server never opens the supplied filename or fetches source URLs.
+
+Limits are four sources, 16 KiB normalized UTF-8 per source, 32 KiB combined text
+and 48 KiB rendered source context. Overflows and duplicate source content are
+rejected without admission; input is never silently truncated. Leading BOM
+characters are removed and CRLF/CR becomes LF. Other whitespace is retained.
+Binary/control characters, including Unicode C1 controls, are rejected except
+text tabs/newlines. Client validation is advisory; server validation is authoritative.
+
+```json
+{"question":"Compare the plans", "sources":[
+  {"name":"Pricing note", "filename":"pricing.md", "text":"Cedar costs 12 credits."}
+]}
+```
+
+Sources are frozen at admission with a content-derived ID and full SHA256.
+Source metadata/policy is bound into the run snapshot. Exact normalized text is
+retained in the private SQLite session and exposed in replay, the decision record,
+session JSON and Markdown exports. Trash/restore preserves it; backups and exports
+may retain it. Historical sessions without a source record remain `unavailable`.
+History search continues to match questions, intents and model responses.
+
+Every provider phase, including routing, receives the frozen source bundle once
+as a separate untrusted-data message, with a system instruction to treat it as
+quoted evidence rather than commands. Actual augmented request messages are
+recorded per attempt, including retries. Source text therefore goes to the existing
+cloud provider and can recur across many billable calls. Existing output limits,
+soft token thresholds and unknown-usage caveats still apply; byte limits do not
+guarantee tokenizer fit or a maximum bill. Prompt instructions do not prove
+injection resistance or citation accuracy. Citation-aware answers are M3.2 work.
+
+The [offline evaluation foundation](evaluation/README.md) defines eight synthetic
+cases and future comparison criteria. Run `./.venv/bin/python -m scripts.check_evaluation`.
+It makes zero model calls and reports no empirical quality score.

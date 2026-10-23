@@ -37,6 +37,10 @@ never run it as an offline check. Never send live Telegram notices during tests.
 - `agora/ui.py` owns HTML; `agora/static/agora.js` and CSS are canonical UI sources.
 - `agora/browser.py` owns the exact public static allowlist and enforced CSP.
 - `agora/security.py` owns strict local capability/request/image validation.
+- `agora/sources.py` owns bounded text-source validation, canonical identity and
+  the untrusted-data prompt boundary. Store owns private source persistence.
+- `evaluation/source_cases.json` and `scripts/check_evaluation.py` are offline
+  fixture contracts, not model-quality scores or permission for live batches.
 - `agora/diagnostics.py` redacts unexpected failures; never log raw provider errors.
 
 Lifespan initializes and recovers the Store, starts only owned provider clients and
