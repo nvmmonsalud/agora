@@ -38,7 +38,7 @@ independent review against the fixture's expected evidence.
 ```
 
 Use new paths: neither the plan file nor the evidence directory is overwritten.
-The CLI has no live command, SDK client, credential loading or SQLite access.
+The CLI has no live command, credential loading or SQLite access.
 The fake uses placeholder text and synthetic usage, never expected answers.
 Passing fake runs prove harness mechanics, not model quality. The injected Python
 completion function is trusted code, not a network sandbox.
@@ -86,8 +86,82 @@ call counts or cost. Bytes do not bound tokenizer usage. The recorded token stop
 is retrospective and cannot cap a provider bill; output limits also rely on the
 provider honoring them. Unknown usage stays unknown, never a zero-cost claim.
 
-Before adding/running a live adapter, approve endpoint/model availability, maximum
+Before running the guarded Python adapter, approve endpoint/model availability, maximum
 calls, input/output token policy, provider prices and a concrete dollar ceiling,
 stop rules and artifact privacy. Pricing and availability have not been checked.
 Then run the bounded comparison and conduct independent semantic review. Optional
 skeptic experiments follow the baseline; M4 follows the M3 evidence gate.
+
+## Budget preparation and guarded provider API
+
+```sh
+./.venv/bin/python -m scripts.evaluate budget --plan /tmp/agora-evaluation-plan.json --run-directory /tmp/agora-canary-run --cases supported-price --output /tmp/agora-canary-budget.json
+./.venv/bin/python -m scripts.evaluate preflight --plan /tmp/agora-evaluation-plan.json --budget /tmp/agora-canary-budget.json
+```
+
+These are offline commands. The draft is **blocked**, not an approval: it proposes
+up to $1 of existing usage credits, zero new purchases, and 8192 input tokens per
+call. `ready: false` and individual blockers are printed without reading account
+settings, keys or provider APIs. Invalid/tampered manifests raise an error. No
+change to a subscription, credits, account or live database occurs.
+
+The manifest binds the frozen plan, ordered case scope, canonical run directory,
+endpoint, exact model mappings/rates, expiry and verification references. Scope
+`supported-price` is a 13-call canary. A separately approved scope containing the
+remaining seven IDs is 91 calls. There is no automatic continuation or resume;
+inspect the canary, then approve a new, disjoint scope/path. Repeating the same
+case would be a new experiment and needs an explicit additional allowance.
+
+Public snapshot, checked 2026-10-24: planned `nemotron-3-nano:30b-cloud` maps to
+`nemotron-3-nano:30b`; `gpt-oss:120b-cloud` maps to `gpt-oss:120b`; Arbiter remains
+`nemotron-3-ultra`. The [public model list](https://ollama.com/api/tags) identifies
+API names; it does not prove private account access. Draft uncached input/output
+rates per million tokens are respectively $0.06/$0.24, $0.15/$0.60 and $0.10/$3.00
+from [Ollama pricing](https://ollama.com/pricing). Verify current rates before use.
+The full-scope conditional upper envelope at 8192 input tokens/call is $0.2244608,
+not a forecast or provider-side spending cap. The existing retrospective
+100,000-recorded-token stop can still end a batch before the scope completes.
+
+`agora.evaluation_provider.run_budgeted` is an explicit trusted Python API;
+there is deliberately no live CLI command. Its required inputs include:
+
+- An exact ready budget digest explicitly approved by the user. Account mode
+  must be confirmed token-priced credits with enough existing credit for the
+  allowance. Legacy/unconfirmed accounts are blocked. No top-up functionality.
+- Verified current model/rate references and a UTC verification timestamp; the
+  budget expires within 24 hours and expiry is checked again before each call.
+- An injected `InputCounter` per wire model, with the exact identity recorded in
+  the manifest. Its count must bound the actual messages, chat template/framing
+  and special tokens. **No verified production counters are shipped here.**
+- Verification that the provider's output ceiling and reported completion usage
+  include all billable reasoning. Public compatibility docs listing `max_tokens`
+  do not establish this. Missing verification blocks execution.
+- An explicitly supplied API key. No environment/dotenv/key-file reads occur.
+
+`seal_budget` recomputes a manifest's content digest after operator verification;
+it is not a signature or authorization. Preflight checks attestations/structure,
+not their truth. Only independently validated counters and provider contracts can
+justify the conditional cost bound. The experiment plan retains its original
+offline flags; the separate scoped budget governs this explicit execution API.
+
+The adapter fixes `https://ollama.com/v1`, sends one non-streaming attempt per
+request, disables redirects/environment proxies and serializes submissions. It
+reserves input-bound cost plus maximum output cost in integer nano-USD before
+HTTP, then reconciles valid usage at uncached rates. Cached discounts are not
+assumed; this computed cost is not an invoice query. Unknown usage or submission
+outcome retains its full reservation and stops. Reported accounting overruns are
+recorded even if they exceed the allowance: a provider violating its verified
+contract can defeat an application allowance.
+
+The approved run directory is created exclusively with mode 0700. `budget.json`
+and fsynced `calls.jsonl` preserve wire requests, reservations and outcomes without
+auth headers or arbitrary exception strings. A stopped/completed run exports the
+standard evidence under `evidence/`, including budget digest/accounting and an
+unscored review template. External cancellation leaves the durable call journal;
+it may prevent final aggregate evidence creation. Never delete a run directory
+to retry automatically. Custom HTTP transports are labeled synthetic.
+
+See the [budget slice specification](../docs/milestones/2026-10-24-evaluation-budget.md).
+Tests use fake transports/counters exclusively. No real provider accounting,
+private account settings, input tokenizers or semantic answer quality have been
+validated by this implementation.

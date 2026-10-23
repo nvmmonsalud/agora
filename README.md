@@ -606,5 +606,8 @@ The offline corpus checker uses the same source-span resolver. Its passing outpu
 establishes fixture integrity, not empirical model quality or injection resistance.
 M3.3 now has an [offline comparison harness](evaluation/README.md#offline-comparison-harness-m33-first-slice):
 freeze a plan, exercise 104 synthetic calls and export bound evidence plus unscored
-review templates with `python -m scripts.evaluate`. There is no live CLI adapter;
-empirical model comparisons and optional skeptic experiments remain future work.
+review templates with `python -m scripts.evaluate`. Offline `budget`/`preflight`
+commands prepare a separate allowance for the guarded Python provider adapter.
+It requires an exact approved digest and verified account/token accounting; no
+production counters or live CLI are shipped. Empirical model comparisons and
+optional skeptic experiments remain future work.

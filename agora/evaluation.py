@@ -104,6 +104,18 @@ class Completion:
     total_tokens: int | None = None
 
 
+class EvaluationRefusal(Exception):
+    """A completion adapter refused before any provider request was submitted."""
+
+    def __init__(self, reason):
+        # Keep arbitrary adapter messages out of exported evidence.
+        self.reason = reason if reason in {
+            "input_limit", "budget_exhausted", "call_limit", "tokenizer_invalid",
+            "adapter_stopped", "request_invalid",
+        } else "adapter_refused"
+        super().__init__(self.reason)
+
+
 def _usage(reply):
     counts = {
         key: getattr(reply, key)
@@ -139,7 +151,20 @@ def _request(plan, case, mode, member, round_num, peers):
     )
 
 
-async def execute_plan(envelope, complete, *, synthetic):
+def scoped_cases(plan, case_ids=None):
+    cases = plan["corpus"]["cases"]
+    if case_ids is None:
+        return cases
+    if (not isinstance(case_ids, list) or not case_ids
+            or any(type(value) is not str for value in case_ids)):
+        raise ValueError("invalid case scope")
+    selected = [case for case in cases if case["id"] in case_ids]
+    if [case["id"] for case in selected] != case_ids:
+        raise ValueError("case scope must be unique and in corpus order")
+    return selected
+
+
+async def execute_plan(envelope, complete, *, synthetic, case_ids=None):
     """Execute sequentially with one attempt/call. Caller owns the injected adapter.
 
     This API deliberately supplies no provider client. The CLI only supplies a fake.
@@ -148,12 +173,13 @@ async def execute_plan(envelope, complete, *, synthetic):
     if type(synthetic) is not bool:
         raise ValueError("synthetic evidence label required")
     plan = validate_plan(envelope)
+    cases = scoped_cases(plan, case_ids)
     started = time.monotonic()
     deadline = started + plan["limits"]["batch_timeout"]
     calls, answers = [], []
     stop_reason = None
     recorded_tokens = 0
-    for case in plan["corpus"]["cases"]:
+    for case in cases:
         for mode in MODES:
             members = [plan["members"][-1]] if mode == "single-model" else plan["members"]
             rounds = 1 if mode == "single-model" else 2
@@ -210,6 +236,9 @@ async def execute_plan(envelope, complete, *, synthetic):
                             stop_reason = "unknown_usage"
                         elif recorded_tokens >= plan["limits"]["recorded_token_stop"]:
                             stop_reason = "recorded_token_stop"
+                    except EvaluationRefusal as exc:
+                        call["status"] = "not_run"
+                        stop_reason = call["error"] = exc.reason
                     except TimeoutError:
                         stop_reason = call["error"] = "timeout"
                     except Exception as exc:
@@ -238,6 +267,7 @@ async def execute_plan(envelope, complete, *, synthetic):
             })
     report = {
         "version": VERSION, "plan_sha256": envelope["sha256"],
+        "case_ids": [case["id"] for case in cases],
         "synthetic": synthetic, "quality_evaluated": False,
         "status": "stopped" if stop_reason else "completed",
         "stop_reason": stop_reason, "elapsed_seconds": time.monotonic() - started,
