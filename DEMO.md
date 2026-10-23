@@ -127,7 +127,7 @@ description under the dropdown.
 
 ### Step 3 — Convene, and narrate the phases (60–90s)
 
-Click **📜 Convene**. Do **not** stay silent — this is where the run earns or
+Click **Run analysis**. Do **not** stay silent — this is where the run earns or
 loses the room. Talk through the header pill as it moves:
 
 | You see | Say |
@@ -255,7 +255,7 @@ pair**. The arms below do not transfer between councils.
 
 Verified: **`90 → 100`** for the question, **`100 → 100`** for the control.
 
-> ⚠️ **Click 📣 Force All, not 📜 Convene.** With auto-routing the Herald will
+> ⚠️ **Open Run options, check Include all council members, then click Run analysis.** With auto-routing the Herald will
 > choose a subset (often just the Sage + Arbiter) and the full-council arc will
 > not reproduce. Force All is what puts all five voices plus the Arbiter in the
 > room — and it's the only way the `90 → 100` number above is meaningful.

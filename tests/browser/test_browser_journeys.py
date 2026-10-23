@@ -11,6 +11,16 @@ from PIL import Image
 from tests.browser.conftest import open_council
 
 
+def run_analysis_with(page, option):
+    page.locator("details#run-options").evaluate("el => el.open = true")
+    page.locator("#" + option).check()
+    page.locator("#go").click()
+
+
+def open_details(page, details_id):
+    page.locator("details#" + details_id).evaluate("el => el.open = true")
+
+
 def test_local_assets_bootstrap_and_secondary_pages(browser_page):
     probe = browser_page
     response = open_council(probe)
@@ -37,7 +47,7 @@ def test_foreground_curated_council_persists_and_replays(browser_page):
     page = probe.page
     page.locator("#template").select_option("research")
     page.locator("#q").fill("Compare the two alternatives")
-    page.locator("#skipR2").click()
+    run_analysis_with(page, "skipR2")
     page.wait_for_function("() => window._sessionEndSeen === true")
     sid = page.evaluate("window._currentSessionId")
     assert sid
@@ -75,7 +85,7 @@ def test_background_run_survives_closing_observer(browser_page):
     page = probe.page
     page.locator("#bgRun").check()
     page.locator("#q").fill("A background deliberation")
-    page.locator("#skipR2").click()
+    run_analysis_with(page, "skipR2")
     page.wait_for_function("() => Boolean(window._currentSessionId)")
     sid = page.evaluate("window._currentSessionId")
     page.close()
@@ -99,7 +109,7 @@ def test_malicious_markdown_cannot_execute_or_fetch_images(browser_page):
     page = probe.page
     page.evaluate("window.__injected=0")
     page.locator("#q").fill("Render malicious fixture safely")
-    page.locator("#skipR2").click()
+    run_analysis_with(page, "skipR2")
     page.wait_for_function("() => window._sessionEndSeen === true")
     assert page.evaluate("window.__injected") == 0
     assert page.locator('.card .body img, .card .body script, .card .body iframe').count() == 0
@@ -140,7 +150,7 @@ def test_queue_rejection_restores_browser_controls(browser_page):
     try:
         open_council(probe)
         probe.page.locator("#q").fill("Queue full fixture")
-        probe.page.locator("#skipR2").click()
+        run_analysis_with(probe.page, "skipR2")
         probe.page.wait_for_function("() => document.getElementById('phase').textContent === 'request rejected'")
         assert probe.page.locator("#go").is_enabled()
         assert "queue" in probe.page.locator("#footprint").inner_text().lower()
@@ -233,7 +243,7 @@ def test_pasted_and_file_sources_persist_replay_and_render_safely(browser_page):
     page.locator("#source-files").set_input_files({"name":"notes.md", "mimeType":"text/markdown", "buffer":b"\xef\xbb\xbf\xef\xbb\xbfSOURCE_FILE: Willow has five seats.\r\n<script>window.sourcePwned=1</script>"})
     page.locator("#template").select_option("research")
     page.locator("#q").fill("Compare source plans")
-    page.locator("#skipR2").click()
+    run_analysis_with(page, "skipR2")
     page.wait_for_function("() => window._sessionEndSeen === true")
     sid = page.evaluate("() => window._currentSessionId")
     data = probe.app.runtime.store.db_get_session(sid)
@@ -286,7 +296,7 @@ def test_background_source_record_survives_observer_close(browser_page):
     page.locator("#source-inputs summary").click()
     page.locator("#source-text").fill("BACKGROUND_SOURCE: Cedar costs 12 credits.")
     page.locator("#bgRun").check()
-    page.locator("#skipR2").click()
+    run_analysis_with(page, "skipR2")
     page.wait_for_function("() => Boolean(window._currentSessionId)")
     sid = page.evaluate("() => window._currentSessionId")
     page.close()
@@ -328,10 +338,13 @@ def test_citation_reports_replay_and_open_exact_private_passages(
     if background:
         page.locator("#bgRun").check()
     page.locator("#q").fill("Compare the quoted price")
-    page.locator("#skipR2").click()
+    run_analysis_with(page, "skipR2")
     page.wait_for_function(
         "() => document.getElementById('citations-scholar').textContent.includes('Citation check: issues')"
     )
+    if not background:
+        page.wait_for_function("() => window._sessionEndSeen === true")
+    open_details(page, "member-details")
     sid = page.evaluate("() => window._currentSessionId")
     citation_box = page.locator("#citations-scholar")
     assert citation_box.locator("a").count() == 1
@@ -355,6 +368,7 @@ def test_citation_reports_replay_and_open_exact_private_passages(
     page.wait_for_function(
         "() => document.getElementById('citations-scholar').textContent.includes('Citation check: issues')"
     )
+    open_details(page, "member-details")
     assert page.locator("#citations-scholar a").get_attribute("href") == live_href
     page.locator("#citations-scholar a").click()
     page.get_by_role("heading", name="Source passage", exact=True).wait_for()
@@ -384,7 +398,7 @@ def test_model_authored_citation_links_cannot_replace_validated_controls(browser
     open_council(probe)
     page = probe.page
     page.locator("#template").select_option("research")
-    page.locator("#skipR2").click()
+    run_analysis_with(page, "skipR2")
     page.wait_for_function("() => window._sessionEndSeen === true")
     assert page.locator('.card .body a[href*="privacy.invalid"]').count() == 0
     assert page.locator('.card .body a[href="https://example.com/docs"]').count() > 0
@@ -418,8 +432,9 @@ def test_deadline_updates_live_partial_citation_badge_from_terminal_projection(
     page.locator("#source-inputs summary").click()
     page.locator("#source-text").fill(source["text"])
     page.locator("#template").select_option("research")
-    page.locator("#skipR2").click()
+    run_analysis_with(page, "skipR2")
     page.wait_for_function("() => window._sessionEndSeen === true")
+    open_details(page, "member-details")
     assert "Citation check: checked" in page.locator("#citations-scholar").inner_text()
     assert "cancelled" in page.locator("#status-scholar").text_content()
     assert "Retained" in page.locator("#body-scholar").inner_text()
@@ -447,8 +462,9 @@ def test_skipped_round2_keeps_round1_answer_and_matching_references(browser_page
     page.locator("#source-text").fill(source["text"])
     page.locator("#budget").fill("25")
     # 7 classifier + 3*5 round1 + 5 moderator reaches 27; round2 is skipped.
-    page.locator("#skipVote").click()
+    run_analysis_with(page, "skipVote")
     page.wait_for_function("() => window._sessionEndSeen === true")
+    open_details(page, "member-details")
     sid = page.evaluate("() => window._currentSessionId")
     saved = probe.app.runtime.store.db_get_session(sid)
     assert any(r["round"] == 2 and r["status"] == "skipped" for r in saved["responses"])
@@ -458,5 +474,6 @@ def test_skipped_round2_keeps_round1_answer_and_matching_references(browser_page
     page.wait_for_function(
         "() => document.getElementById('citations-sage').textContent.includes('Citation check: checked')"
     )
+    open_details(page, "member-details")
     assert "Round one evidence" in page.locator("#body-sage").inner_text()
     assert page.locator("#citations-sage a").count() == 1

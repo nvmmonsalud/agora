@@ -253,12 +253,15 @@ function makeSandbox(cfg) {
   document.getElementById("q").value = cfg.question || DEFAULT_Q;
   document.getElementById("budget").value = "0";
   document.getElementById("bgRun").checked = !!cfg.background;
+  document.getElementById("forceAll").checked = !!cfg.forceAll;
+  document.getElementById("skipR2").checked = !!cfg.skipR2;
+  document.getElementById("skipVote").checked = !!cfg.skipVote;
   if (cfg.template) document.getElementById("template").value = cfg.template;
 
   const location = { origin: "http://127.0.0.1:8765", search: cfg.search || "" };
   const sandbox = {
     console: { log() {}, warn() {}, error() {} },
-    URL, URLSearchParams, Headers, TextDecoder, TextEncoder,
+    URL, URLSearchParams, Headers, TextDecoder, TextEncoder, AbortController,
     performance: { now: () => Date.now() },
     location,
     history: {
@@ -542,6 +545,74 @@ const SCENARIOS = [
         .includes("Regulate through a global body"),
         "stored response not rendered: " + ctx.document.getElementById("body-scholar").innerHTML);
       await assertNoLingeringPolling(ctx, fail);
+    },
+  },
+  {
+    name: "checked_options_single_launch",
+    cfg: () => ({skipR2:true, skipVote:true, forceAll:true, route:apiRouter({
+      pollSeq:[{status:"completed"}], session:COMPLETED,
+    })}),
+    async run(ctx, fail) {
+      fail.unless(!ctx.state.requests.some(r => r.method === "POST"), "options launched before Run analysis");
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const posts = ctx.state.requests.filter(r => r.method === "POST");
+      fail.unless(posts.length === 1, "expected one primary launch POST");
+      fail.unless(posts[0].body.force_all && posts[0].body.skip_round2 && posts[0].body.skip_vote,
+        "checked options were not sent: " + JSON.stringify(posts[0].body));
+    },
+  },
+  {
+    name: "answer_replay_uses_arbiter_and_citations",
+    cfg: () => ({}),
+    async run(ctx, fail) {
+      const src = "src_0123456789abcdef";
+      const report = {status:"checked", resolved_count:1, invalid_count:0, items:[{
+        status:"resolved", source_id:src, source_name:"Brief <safe>", start_line:2, end_line:3,
+      }]};
+      vm.runInContext("renderSession(" + JSON.stringify({
+        id:"answer1", status:"completed", sources:[{name:"<source>", text:"source"}],
+        responses:[
+          {member_id:"scholar", member_name:"Scholar", round:1, status:"completed", text:"Peer answer only"},
+          {member_id:"arbiter", member_name:"Arbiter", round:1, status:"completed", text:"Council synthesis", citations:report},
+        ],
+      }) + ", null, 'completed')", ctx.context);
+      fail.unless(ctx.document.getElementById("answer-content").textContent.includes("Council synthesis"), "Arbiter synthesis missing");
+      fail.unless(!ctx.document.getElementById("answer-content").textContent.includes("Peer answer only"), "peer text was promoted to the answer");
+      fail.unless(ctx.document.getElementById("answer-citations").children.length === 2, "mechanically resolved citation not attached to answer");
+      fail.unless(ctx.document.getElementById("answer-status").textContent.includes("Completed"), "completed status missing");
+    },
+  },
+  {
+    name: "answer_unavailable_does_not_promote_peer_on_partial",
+    cfg: () => ({}),
+    async run(ctx, fail) {
+      vm.runInContext("renderSession(" + JSON.stringify({
+        id:"partial1", status:"partial", responses:[
+          {member_id:"scholar", member_name:"Scholar", round:1, status:"completed", text:"Peer answer only"},
+          {member_id:"arbiter", member_name:"Arbiter", round:1, status:"failed", text:""},
+        ],
+      }) + ", null, 'partial')", ctx.context);
+      fail.unless(!ctx.document.getElementById("answer-content").textContent.includes("Peer answer only"), "peer text was promoted to the answer");
+      fail.unless(ctx.document.getElementById("answer-status").textContent.includes("unavailable"), "missing final answer not labeled");
+      fail.unless(ctx.document.getElementById("run-feedback").textContent.includes("partial"), "partial state not in persistent feedback");
+    },
+  },
+  {
+    name: "foreground_stop_during_source_read_does_not_post",
+    cfg: () => ({}),
+    async run(ctx, fail) {
+      let finishRead;
+      ctx.document.getElementById("source-files").files = [{name:"brief.txt", size:5,
+        arrayBuffer:() => new Promise(resolve => { finishRead = () => resolve(new TextEncoder().encode("brief").buffer); })}];
+      const running = ctx.document.getElementById("go").onclick();
+      await new Promise(resolve => setImmediate(resolve));
+      fail.unless(typeof finishRead === "function", "source read did not suspend");
+      const handlers = ctx.document.getElementById("stop-run")._handlers.click || [];
+      handlers[0]();
+      finishRead();
+      await drive(ctx, running);
+      fail.unless(!ctx.state.requests.some(r => r.method === "POST"), "stop during source read still posted a run");
+      fail.unless(ctx.document.getElementById("run-feedback").textContent.includes("Cancellation requested"), "stop explanation missing");
     },
   },
   {
