@@ -12,7 +12,7 @@ RUNS = ["/api/council", "/api/council/from-template", "/api/council/async"]
 
 @pytest.fixture
 def raw_client(fake_client):
-    import app
+    from tests.conftest import runtime as app
     with TestClient(app.app, base_url=LOCAL) as client:
         yield client
 
@@ -42,7 +42,7 @@ def test_host_boundary(raw_client, fake_client, host):
 
 @pytest.mark.parametrize("base", [LOCAL, "http://localhost:8765", "http://[::1]:8765"])
 def test_loopback_bootstrap(fake_client, base):
-    import app
+    from tests.conftest import runtime as app
     # Starlette TestClient splits IPv6 netloc incorrectly; use httpx's ASGI
     # transport for real IPv6 Host/Origin construction, without bypassing guards.
     import asyncio
@@ -268,7 +268,7 @@ def test_extreme_length_header_is_not_a_500(raw_client):
 
 def test_chunked_asgi_stops_receiving_at_limit(raw_client, fake_client, monkeypatch):
     import asyncio
-    import app
+    from tests.conftest import runtime as app
     import agora.security as security
     monkeypatch.setattr(security, "MAX_BODY_BYTES", 20)
     token = authorize(raw_client)["X-Agora-Capability"]
@@ -294,14 +294,14 @@ def test_chunked_asgi_stops_receiving_at_limit(raw_client, fake_client, monkeypa
 
 
 def test_rejections_leave_no_run_or_usage_state(raw_client, fake_client):
-    import app
+    from tests.conftest import runtime as app
     before = set(app.ASYNC_TASKS)
     headers = authorize(raw_client)
     response = raw_client.post("/api/council/async", headers=headers, json={"question": "q", "force_all": "false"})
     assert response.status_code == 422
     assert set(app.ASYNC_TASKS) == before
-    assert app.db_list_sessions() == []
-    assert app.db_quota_today()["total_calls"] == 0
+    assert app.store.db_list_sessions() == []
+    assert app.store.db_quota_today()["total_calls"] == 0
     assert fake_client.chat.completions.calls == []
 
 @pytest.mark.parametrize("path", RUNS)

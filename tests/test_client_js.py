@@ -1,8 +1,7 @@
-"""The UI lives inside a Python string, so a broken template literal breaks the
-whole app with every Python test still green. Parse it with node instead.
+"""Check the canonical self-hosted client script and its rendering contracts.
 
-Skipped automatically if node is unavailable — this is a safety net, not a
-build dependency.
+Node parses the exact asset referenced by served HTML. Behavioral tests execute
+that same asset with fake providers; actual DOM sanitizer checks run in browser.
 """
 import re
 import shutil
@@ -16,15 +15,16 @@ NODE = shutil.which("node")
 
 
 def _inline_script() -> str:
-    """Pull the app's own <script> body out of the served HTML."""
+    """Read the exact local script referenced by the served page."""
     import app
+    from agora.browser import STATIC_ROOT
 
-    blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", app.HTML, re.S)
-    assert blocks, "no inline <script> block found in the served HTML"
-    return max(blocks, key=len)
+    assert '<script src="/static/agora.js" defer></script>' in app.HTML
+    return (STATIC_ROOT / "agora.js").read_text(encoding="utf-8")
 
 
-def test_inline_script_exists_and_is_large():
+
+def test_shipped_script_exists_and_is_large():
     js = _inline_script()
     assert len(js) > 2000, "the client script looks truncated"
     assert "</script>" not in js, "an unbalanced </script> would break the page"
@@ -124,7 +124,8 @@ def test_finished_cards_stay_legible():
     therefore faded every completed card, so a finished run looked washed out."""
     import app
 
-    assert ".card.done" in app.HTML
+    from agora.browser import STATIC_ROOT
+    assert ".card.done" in (STATIC_ROOT / "agora.css").read_text()
     js = _inline_script()
     assert 'classList.add("done")' in js
 
@@ -133,7 +134,8 @@ def test_markdown_is_sanitized_when_replaying_a_stored_session():
     """A background run's text comes back from SQLite and must go through the
     same sanitizer as the streamed path."""
     js = _inline_script()
-    assert "DOMPurify.sanitize(marked.parse(r.text" in js
+    assert "renderMarkdown(r.text)" in js
+    assert "DOMPurify.sanitize(marked.parse(text" in js
 
 
 def test_client_shows_a_session_footprint():

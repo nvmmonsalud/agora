@@ -1,0 +1,10 @@
+{
+  "name": "agora-browser-assets",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "marked": "18.1.1",
+    "dompurify": "3.4.17",
+    "@highlightjs/cdn-assets": "11.12.0"
+  }
+}

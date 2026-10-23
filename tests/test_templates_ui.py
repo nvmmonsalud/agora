@@ -17,10 +17,13 @@ CURATED = {"code-review", "essay-grade", "trip-plan", "decision-help", "research
 
 
 def _js() -> str:
+    """Read the exact local script referenced by the served page."""
     import app
+    from agora.browser import STATIC_ROOT
 
-    blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", app.HTML, re.S)
-    return max(blocks, key=len)
+    assert '<script src="/static/agora.js" defer></script>' in app.HTML
+    return (STATIC_ROOT / "agora.js").read_text(encoding="utf-8")
+
 
 
 def test_template_catalogue_endpoint_lists_the_curated_councils(fake_client):
@@ -60,8 +63,8 @@ def test_picker_re_skins_cards_on_selection():
 
     import app
 
-    js = max(re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", app.HTML, re.S),
-             key=len)
+    from tests.test_client_js import _inline_script
+    js = _inline_script()
     assert "function applyCouncilSkin(" in js
     assert "applyCouncilSkin(t" in js, "change handler must apply the skin"
     assert "applyCouncilSkin(null)" in js, "reset must restore the base council"

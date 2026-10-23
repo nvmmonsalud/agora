@@ -1,0 +1,38 @@
+:root {
+  --void:#08090a; --s1:#0f1011; --s2:#161718; --s3:#1c1d20;
+  --line:#23252a; --line-2:#303338;
+  --text:#f7f8f8; --text-body:#d4d7dc; --text-2:#8a8f98; --text-3:#5c6169;
+  --accent:#6470e8; --accent-2:#8f97f2; --accent-bg:rgba(100,112,232,.12);
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --sans: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0 auto; max-width: 1180px; padding: 40px 32px 64px;
+  background: var(--void); color: var(--text-body);
+  font-family: var(--sans); font-size: 14px; line-height: 1.55;
+  font-feature-settings: "cv01", "ss03"; -webkit-font-smoothing: antialiased;
+}
+h1 { font-size: 19px; font-weight: 560; letter-spacing: -0.021em; color: var(--text); margin: 0; }
+h3 { font-size: 13px; font-weight: 560; color: var(--text); margin: 28px 0 10px; letter-spacing: -0.006em; }
+.eyebrow { font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-3); }
+a { color: var(--accent-2); text-decoration: none; } a:hover { color: var(--text); }
+.masthead { display: flex; align-items: baseline; justify-content: space-between; gap: 24px; margin-bottom: 22px; }
+table { border-collapse: collapse; width: 100%; }
+th { text-align: left; padding: 0 12px 8px 0; border-bottom: 1px solid var(--line);
+  font-family: var(--mono); font-size: 10.5px; font-weight: 500; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--text-3); }
+td { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--text-body); }
+tr:last-child td { border-bottom: 0; }
+td.num, .num { font-family: var(--mono); font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+td.q { max-width: 520px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* KPI row: hairline dividers from a 1px grid gap, no nested cards. */
+.kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 1px;
+  background: var(--line); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.kpi .box { background: var(--s1); padding: 15px 16px; }
+.kpi .n { font-family: var(--mono); font-size: 26px; font-weight: 500; letter-spacing: -0.02em;
+  color: var(--text); font-variant-numeric: tabular-nums; }
+.kpi .l { font-family: var(--mono); font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--text-3); margin-top: 5px; }
+.note { font-size: 12px; color: var(--text-3); margin-top: 16px; max-width: 72ch; line-height: 1.6; }

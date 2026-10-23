@@ -1,0 +1,15 @@
+{
+  "request_limit": 2,
+  "max_output_tokens_per_request": 64,
+  "automatic_retries": 0,
+  "requests_submitted": 2,
+  "live_database_writes": false,
+  "notifications": false,
+  "stream_visible_answer": true,
+  "nonstream_visible_answer": true,
+  "status": "passed",
+  "ledger_calls": 2,
+  "recorded_tokens": 40,
+  "session_ledger_match": true,
+  "unknown_usage_calls": 0
+}

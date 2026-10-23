@@ -1,3 +1,4 @@
+from agora.catalog import COUNCIL_BY_ID
 """End-to-end orchestration smoke tests, run entirely against the fake client.
 
 These are the tests that make every later change provable: a full deliberation
@@ -7,8 +8,8 @@ import sqlite3
 
 
 def _orphan_count():
-    import app
-    conn = app.get_conn()
+    from tests.conftest import runtime as app
+    conn = app.store.get_conn()
     try:
         return conn.execute(
             "SELECT COUNT(*) FROM responses r "
@@ -19,7 +20,7 @@ def _orphan_count():
 
 
 async def test_single_round_deliberation_streams_and_persists(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
 
     chunks = [c async for c in app.stream_council(
         question="What is 2+2?",
@@ -42,7 +43,7 @@ async def test_single_round_deliberation_streams_and_persists(fake_client, parse
     assert len(fake_client.chat.completions.calls) > 0
 
     # --- persistence ---
-    conn = app.get_conn()
+    conn = app.store.get_conn()
     try:
         n_sessions = conn.execute(
             "SELECT COUNT(*) FROM sessions WHERE id='sess-smoke'").fetchone()[0]
@@ -56,14 +57,14 @@ async def test_single_round_deliberation_streams_and_persists(fake_client, parse
     assert _orphan_count() == 0
 
     # the session row is finished, not left half-written by db_begin_session
-    session = app.db_get_session("sess-smoke")
+    session = app.store.db_get_session("sess-smoke")
     assert session["intent"] == "test intent"
     assert session["route"]
     assert session["elapsed_total"] > 0
 
 
 async def test_every_done_event_carries_round_and_member(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
 
     chunks = [c async for c in app.stream_council(
         question="q", force_all=True, skip_round2=True, skip_vote=True,
@@ -73,7 +74,7 @@ async def test_every_done_event_carries_round_and_member(fake_client, parse_sse)
 
     assert len(done) == 5, "force_all routes the five speaking members"
     for evt in done:
-        assert evt["member"] in app.COUNCIL_BY_ID
+        assert evt["member"] in COUNCIL_BY_ID
         assert evt["round"] == 1
         assert "elapsed" in evt and "tokens" in evt
         # private underscore-prefixed keys must never reach the wire
@@ -82,7 +83,7 @@ async def test_every_done_event_carries_round_and_member(fake_client, parse_sse)
 
 async def test_aborted_stream_leaves_no_orphan_rows(fake_client):
     """The FK safety net: hanging up mid-deliberation must not orphan anything."""
-    import app
+    from tests.conftest import runtime as app
 
     gen = app.stream_council(
         question="abort me", force_all=True, skip_round2=False, skip_vote=False,
@@ -95,7 +96,7 @@ async def test_aborted_stream_leaves_no_orphan_rows(fake_client):
             break
     await gen.aclose()
 
-    conn = app.get_conn()
+    conn = app.store.get_conn()
     try:
         n_sessions = conn.execute(
             "SELECT COUNT(*) FROM sessions WHERE id='sess-abort'").fetchone()[0]
@@ -107,7 +108,7 @@ async def test_aborted_stream_leaves_no_orphan_rows(fake_client):
 
 
 async def test_classifier_route_is_honoured(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.route = ["sage", "arbiter"]
     chunks = [c async for c in app.stream_council(
@@ -124,7 +125,7 @@ async def test_classifier_route_is_honoured(fake_client, parse_sse):
 
 
 async def test_voting_phase_records_votes(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.vote_ranking = ["arbiter", "sage", "moderator"]
     chunks = [c async for c in app.stream_council(
@@ -138,6 +139,6 @@ async def test_voting_phase_records_votes(fake_client, parse_sse):
     assert "vote_done" in types
     assert "voting_tally" in types
 
-    votes = app.db_get_votes("sess-vote")
+    votes = app.store.db_get_votes("sess-vote")
     assert votes and all(v["voted_for_id"] == "arbiter" for v in votes)
     assert _orphan_count() == 0

@@ -357,6 +357,56 @@ function evidenceOf(ctx) {
 // ----------------------------------------------------------------- scenarios
 const SCENARIOS = [
   {
+    name: "bg_legacy_ledger_unknown",
+    cfg: () => ({background: true, route: apiRouter({session: Object.assign({}, COMPLETED, {
+      usage: {calls: 0, total_tokens: 0, estimated_calls: 0, unknown_calls: 0},
+    })})}),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const fp = String(ctx.document.getElementById("footprint").textContent);
+      fail.unless(fp.includes("calls unavailable"), "legacy call uncertainty hidden: " + fp);
+      fail.unless(!fp.includes("0 calls"), "legacy accounting presented as observed zero: " + fp);
+    },
+  },
+  {
+    name: "bg_ledger_footprint",
+    cfg: () => ({background: true, route: apiRouter({session: Object.assign({}, COMPLETED, {
+      usage: {calls: 9, total_tokens: 340, estimated_calls: 1, unknown_calls: 2},
+    })})}),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      const fp = String(ctx.document.getElementById("footprint").textContent);
+      fail.unless(fp.includes("9 calls"), "footprint uses response count instead of ledger: " + fp);
+      fail.unless(fp.includes("1 estimated") && fp.includes("2 unknown"), "usage uncertainty hidden: " + fp);
+    },
+  },
+  {
+    name: "fg_queue_full_restores_controls",
+    cfg: () => ({background: false, route: apiRouter({
+      fgStatus: 429, fgBody: {error: "Council queue is full", error_code: "queue_full"},
+    })}),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("phase").textContent === "request rejected", "queue rejection phase missing");
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls stuck after queue rejection");
+      fail.unless(String(ctx.document.getElementById("footprint").textContent).includes("queue is full"), "queue error hidden");
+    },
+  },
+  {
+    name: "fg_deadline_preserves_partial",
+    cfg: () => ({background: false, route: apiRouter({fgSse: sse(fgBase(SID).concat([
+      {type: "session_end", session_id: SID, status: "partial", error_code: "deadline_exceeded",
+       total_tokens: 17, elapsed: 5, metric_status: "unavailable"},
+    ]))})}),
+    async run(ctx, fail) {
+      await drive(ctx, ctx.document.getElementById("go").onclick());
+      fail.unless(ctx.document.getElementById("phase").textContent === "partial", "deadline shown as success");
+      fail.unless(String(ctx.document.getElementById("footprint").textContent).includes("deadline_exceeded"), "deadline hidden");
+      fail.unless(String(ctx.document.getElementById("body-scholar").innerHTML).includes("Regulate globally."), "partial answer lost");
+      fail.unless(ctx.document.getElementById("go").disabled === false, "controls stuck after deadline");
+    },
+  },
+  {
     name: "stale_foreground_quota",
     cfg: () => ({background: false, route: apiRouter({
       fgSse: sse(fgBase("oldA").concat([{type: "session_end", session_id: "oldA", status: "completed", total_tokens: 40, elapsed: 1.5, metric_status: "not_requested"}])),

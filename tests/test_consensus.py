@@ -1,3 +1,5 @@
+from agora.service import JUDGE_MAX_TOKENS
+from agora.service import JUDGE_MODEL
 """P1: the vote panel must measure CONSENSUS, not crown a self-vote.
 
 Live data that motivated this: 7 real votes, 6 of them self-votes, and a
@@ -9,7 +11,7 @@ import json
 
 async def _run(session_id, question="q", force_all=False, skip_round2=False,
                skip_vote=False, **kwargs):
-    import app
+    from tests.conftest import runtime as app
 
     chunks = [c async for c in app.stream_council(
         question=question, force_all=force_all, skip_round2=skip_round2,
@@ -29,12 +31,12 @@ def _tally(parse_sse, chunks):
 
 async def test_no_member_can_vote_for_itself(fake_client, parse_sse):
     """The prompt used to explicitly permit it, and 6 of 7 live votes were self."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.vote_ranking = ["sage", "moderator", "arbiter"]
     chunks, sid = await _run("c-self")
 
-    votes = app.db_get_votes(sid)
+    votes = app.store.db_get_votes(sid)
     assert votes, "expected votes to be recorded"
     for v in votes:
         assert v["voter_id"] != v["voted_for_id"], (
@@ -44,12 +46,12 @@ async def test_no_member_can_vote_for_itself(fake_client, parse_sse):
 
 async def test_self_listed_first_in_a_ranking_is_skipped(fake_client):
     """A model that ranks itself first must have that entry dropped, not honoured."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.vote_ranking = ["sage", "moderator", "arbiter"]
     chunks, sid = await _run("c-self-first")
 
-    by_voter = {v["voter_id"]: v["voted_for_id"] for v in app.db_get_votes(sid)}
+    by_voter = {v["voter_id"]: v["voted_for_id"] for v in app.store.db_get_votes(sid)}
     assert by_voter != {}
     assert by_voter.get("sage") == "moderator", "sage's self-vote was honoured"
 
@@ -58,7 +60,7 @@ async def test_self_listed_first_in_a_ranking_is_skipped(fake_client):
 
 async def test_ranking_is_filtered_to_members_who_spoke(fake_client, parse_sse):
     """A member absent from the round-1 transcript must not appear anywhere."""
-    import app
+    from tests.conftest import runtime as app
 
     # "seer" is not in this route at all.
     fake_client.chat.completions.vote_ranking = ["seer", "arbiter", "sage"]
@@ -66,14 +68,14 @@ async def test_ranking_is_filtered_to_members_who_spoke(fake_client, parse_sse):
 
     tally = _tally(parse_sse, chunks)
     assert "seer" not in json.dumps(tally)
-    for v in app.db_get_votes(sid):
+    for v in app.store.db_get_votes(sid):
         assert v["voted_for_id"] != "seer"
 
 
 # ------------------------------------------------------------- tally shape
 
 async def test_tally_reports_plurality_borda_and_matrix(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.vote_ranking = ["arbiter", "sage", "moderator"]
     chunks, sid = await _run("c-tally")
@@ -91,7 +93,7 @@ async def test_tally_reports_plurality_borda_and_matrix(fake_client, parse_sse):
 
 async def test_a_tie_is_reported_as_no_consensus(fake_client, parse_sse):
     """A fake 🏆 on a 1-1 split is worse than admitting there was no agreement."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.vote_ranking = ["sage", "moderator", "arbiter"]
     chunks, sid = await _run("c-tie")
@@ -103,12 +105,12 @@ async def test_a_tie_is_reported_as_no_consensus(fake_client, parse_sse):
 
 
 async def test_vote_rows_persist_the_full_ranking(fake_client):
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.vote_ranking = ["arbiter", "sage", "moderator"]
     chunks, sid = await _run("c-rank-store")
 
-    row = app.db_get_votes(sid)[0]
+    row = app.store.db_get_votes(sid)[0]
     ranking = json.loads(row["ranking"])
     assert isinstance(ranking, list) and ranking
     assert ranking[0] == "arbiter"
@@ -118,7 +120,7 @@ async def test_vote_rows_persist_the_full_ranking(fake_client):
 
 async def test_convergence_judge_emits_and_persists(fake_client, parse_sse):
     """The pitch differentiator: a single model cannot report this."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.consensus_json = json.dumps({
         "agreement_before": 38,
@@ -133,14 +135,14 @@ async def test_convergence_judge_emits_and_persists(fake_client, parse_sse):
     assert events[0]["agreement_after"] == 81
     assert "serendipity" in events[0]["fault_line"]
 
-    sess = app.db_get_session(sid)
+    sess = app.store.db_get_session(sid)
     assert sess["agreement_before"] == 38
     assert sess["agreement_after"] == 81
     assert "serendipity" in sess["fault_line"]
 
 
 async def test_judge_sees_both_rounds(fake_client):
-    import app
+    from tests.conftest import runtime as app
 
     chunks, sid = await _run("c-judge-input")
     blob = json.dumps([c.get("messages") for c in fake_client.chat.completions.calls])
@@ -156,7 +158,7 @@ async def test_single_round_run_reports_no_convergence(fake_client, parse_sse):
 
 
 async def test_malformed_judge_output_degrades_gracefully(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.consensus_json = "not json at all {"
     chunks, sid = await _run("c-bad-judge")
@@ -166,11 +168,11 @@ async def test_malformed_judge_output_degrades_gracefully(fake_client, parse_sse
     assert not [e for e in events if e["type"] == "error"], "judge failure is not fatal"
     # and the deliberation itself still completed
     assert [e for e in events if e["type"] == "done"]
-    assert app.db_get_session(sid)["responses"]
+    assert app.store.db_get_session(sid)["responses"]
 
 
 def test_extract_json_object_handles_prose_and_fences():
-    import app
+    from tests.conftest import runtime as app
 
     assert app.extract_json_object('blah {"a": 1} trailing')["a"] == 1
     assert app.extract_json_object('```json\n{"b": 2}\n```')["b"] == 2
@@ -186,18 +188,18 @@ def test_judge_budget_survives_a_reasoning_model():
     returns content='' with finish_reason='length', so judge_convergence() silently
     produced nothing and the convergence panel never appeared. 3000 works.
     """
-    import app
+    from tests.conftest import runtime as app
 
-    assert app.JUDGE_MAX_TOKENS >= 2000, "too small: the reasoning starves the answer"
+    assert JUDGE_MAX_TOKENS >= 2000, "too small: the reasoning starves the answer"
     # The judge must be the one council model that never answers, or it would be
     # scoring its own contribution.
-    assert app.JUDGE_MODEL == "gpt-oss:20b-cloud"
+    assert JUDGE_MODEL == "gpt-oss:20b-cloud"
 
 
 async def test_judge_recovers_an_answer_from_reasoning_only_output(
         fake_client, parse_sse):
     """Regression for the exact live failure: empty content, JSON in reasoning."""
-    import app
+    from tests.conftest import runtime as app
 
     fake_client.chat.completions.judge_reasoning_only = True
     fake_client.chat.completions.consensus_json = json.dumps({

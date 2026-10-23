@@ -1,37 +1,58 @@
-"""notify.py — Send Telegram notifications from the Agora project."""
-import os
-import sys
-import urllib.request
-import urllib.parse
+"""Opt-in, content-free Telegram terminal-state notifications.
+
+Importing this module never loads credentials or sends a request. Even callers
+of the legacy ``send(message)`` API cannot send application/user content.
+"""
 import json
-from pathlib import Path
-from dotenv import load_dotenv
+import os
+import urllib.parse
+import urllib.request
 
-load_dotenv(Path.home() / ".hermes" / ".env")
 
-TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
-CHAT_ID = os.getenv("TELEGRAM_HOME_CHANNEL")
+_STATUSES = frozenset({"completed", "partial", "failed", "cancelled"})
+
+
+def is_enabled() -> bool:
+    """Read the explicit runtime opt-in, independently from shared credentials."""
+    return os.environ.get("AGORA_TELEGRAM_ENABLED") == "1"
+
+
+def _send_status(status: str) -> bool:
+    if not is_enabled():
+        return False
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
+    chat_id = os.environ.get("TELEGRAM_HOME_CHANNEL", "")
+    if not token or not chat_id:
+        return False
+    # Fixed, bounded plaintext: no question, answer, identifier, URL, or path.
+    data = urllib.parse.urlencode({
+        "chat_id": chat_id,
+        "text": f"Agora background session {status}. Open Agora locally for details.",
+        "disable_web_page_preview": "true",
+    }).encode("utf-8")
+    try:
+        with urllib.request.urlopen(
+            f"https://api.telegram.org/bot{token}/sendMessage", data=data, timeout=15,
+        ) as response:
+            # Bound the response too; provider failures are intentionally silent.
+            return json.loads(response.read(4096)).get("ok") is True
+    except Exception:
+        return False
+
+
+def notify_session(session_id: str, status: str) -> bool:
+    """Notify a supported terminal status; session identifiers never leave Agora."""
+    if not isinstance(session_id, str) or not session_id:
+        return False
+    if not isinstance(status, str) or status not in _STATUSES:
+        return False
+    return _send_status(status)
+
 
 def send(message: str) -> bool:
-    if not TOKEN or not CHAT_ID:
-        print(f"[notify-fallback] {message}", file=sys.stderr)
-        return False
-    url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
-    data = urllib.parse.urlencode({
-        "chat_id": CHAT_ID,
-        "text": message,
-        "parse_mode": "Markdown",
-        "disable_web_page_preview": "true",
-    }).encode()
-    try:
-        with urllib.request.urlopen(url, data=data, timeout=15) as r:
-            ok = json.loads(r.read()).get("ok", False)
-            return ok
-    except Exception as e:
-        print(f"[notify-error] {e}", file=sys.stderr)
-        return False
+    """Compatibility wrapper: discard arbitrary input and send a generic notice."""
+    return _send_status("finished")
+
 
 if __name__ == "__main__":
-    msg = " ".join(sys.argv[1:]) if len(sys.argv) > 1 else "(empty message)"
-    ok = send(msg)
-    print("sent" if ok else "failed")
+    print("sent" if send("") else "notification unavailable")

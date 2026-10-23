@@ -7,9 +7,9 @@ and not before it.
 
 
 def test_usage_table_is_additive(fake_client, tmp_db):
-    import app
+    from tests.conftest import runtime as app
 
-    conn = app.get_conn()
+    conn = app.store.get_conn()
     try:
         cols = {r["name"] for r in conn.execute("PRAGMA table_info(usage)")}
     finally:
@@ -18,13 +18,13 @@ def test_usage_table_is_additive(fake_client, tmp_db):
 
 
 def test_usage_accumulates_per_model(fake_client):
-    import app
+    from tests.conftest import runtime as app
 
-    app.db_record_usage("gpt-oss:20b-cloud", 100)
-    app.db_record_usage("gpt-oss:20b-cloud", 50)
-    app.db_record_usage("nemotron-3-ultra", 900)
+    app.store.db_record_usage("gpt-oss:20b-cloud", 100)
+    app.store.db_record_usage("gpt-oss:20b-cloud", 50)
+    app.store.db_record_usage("nemotron-3-ultra", 900)
 
-    quota = app.db_quota_today()
+    quota = app.store.db_quota_today()
     by_model = {r["model"]: r for r in quota["by_model"]}
     assert by_model["gpt-oss:20b-cloud"]["calls"] == 2
     assert by_model["gpt-oss:20b-cloud"]["tokens"] == 150
@@ -36,7 +36,9 @@ def test_usage_accumulates_per_model(fake_client):
 def test_quota_endpoint(fake_client):
     from tests.conftest import authorized_client
 
-    from app import app as api
+    from tests.conftest import runtime
+
+    api = runtime.app
 
     with authorized_client(api) as client:
         r = client.get("/api/quota")
@@ -54,13 +56,13 @@ async def test_every_model_call_is_recorded(fake_client):
       classify 1 + round-1 2 + arbiter R1 1 + moderator synthesis 1
       + round-2 1 + arbiter R2 1 + convergence judge 1 = 8
     """
-    import app
+    from tests.conftest import runtime as app
 
     chunks = [c async for c in app.stream_council(
         question="q", force_all=False, skip_round2=False, skip_vote=True,
         session_id="usage-1")]
 
-    quota = app.db_quota_today()
+    quota = app.store.db_quota_today()
     assert quota["total_calls"] == 8, f"expected 8 recorded calls, got {quota}"
     models = {r["model"] for r in quota["by_model"]}
     assert "gpt-oss:120b-cloud" in models          # sage
@@ -71,26 +73,28 @@ async def test_every_model_call_is_recorded(fake_client):
 
 async def test_usage_totals_match_the_session_total(fake_client):
     """The quota ledger is the same scale as sessions.total_tokens now."""
-    import app
+    from tests.conftest import runtime as app
 
     chunks = [c async for c in app.stream_council(
         question="q", force_all=False, skip_round2=True, skip_vote=True,
         session_id="usage-2")]
 
-    quota = app.db_quota_today()
-    session = app.db_get_session("usage-2")
+    quota = app.store.db_quota_today()
+    session = app.store.db_get_session("usage-2")
     assert quota["total_tokens"] == session["total_tokens"], (
         "the ledger and the session disagree; one of them is on a different scale"
     )
 
 
 def test_stats_page_shows_today(fake_client):
-    import app
+    from tests.conftest import runtime as app
 
-    app.db_record_usage("gemma4:31b", 42)
+    app.store.db_record_usage("gemma4:31b", 42)
     from tests.conftest import authorized_client
 
-    from app import app as api
+    from tests.conftest import runtime
+
+    api = runtime.app
 
     with authorized_client(api) as client:
         page = client.get("/stats").text

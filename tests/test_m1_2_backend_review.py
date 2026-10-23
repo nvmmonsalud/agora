@@ -1,3 +1,5 @@
+from templates import resolve_members
+from agora.catalog import COUNCIL_BY_ID
 """Independent backend review acceptance cases, all scratch DB/fake providers."""
 import asyncio
 import json
@@ -10,37 +12,37 @@ from tests.test_run_states import run
 
 @pytest.mark.parametrize("terminal", ["cancelled", "failed", "partial", "completed"])
 def test_terminal_commit_closes_all_running_members(fake_client, terminal):
-    import app
-    app.db_begin_session("atomic-finalize", "q")
-    rid = app.db_save_member_outcome("atomic-finalize", 1,
+    from tests.conftest import runtime as app
+    app.store.db_begin_session("atomic-finalize", "q")
+    rid = app.store.db_save_member_outcome("atomic-finalize", 1,
         MemberOutcome("sage", "The Sage", "running", "durable prefix"))
-    app.db_finalize_session("atomic-finalize", terminal)
-    session = app.db_get_session("atomic-finalize")
+    app.store.db_finalize_session("atomic-finalize", terminal)
+    session = app.store.db_get_session("atomic-finalize")
     assert session["responses"][0]["status"] != "running"
     assert session["responses"][0]["text"] == "durable prefix"
     if terminal == "completed":
         assert session["status"] == "partial"  # Never certify a stranded child.
     # A late cleanup cannot overwrite the terminal snapshot or add another row.
-    before = app.db_get_session("atomic-finalize")
-    app.db_save_member_outcome("atomic-finalize", 1,
+    before = app.store.db_get_session("atomic-finalize")
+    app.store.db_save_member_outcome("atomic-finalize", 1,
         MemberOutcome("sage", "The Sage", "completed", "late answer"), rid)
-    app.db_save_member_outcome("atomic-finalize", 1,
+    app.store.db_save_member_outcome("atomic-finalize", 1,
         MemberOutcome("arbiter", "The Arbiter", "running", "late insert"))
-    assert app.db_get_session("atomic-finalize") == before
+    assert app.store.db_get_session("atomic-finalize") == before
 
 
 @pytest.mark.parametrize("terminal", sorted(TERMINAL_STATUSES))
 def test_startup_repairs_historical_stranded_children(fake_client, terminal):
-    import app
-    app.db_begin_session("old-stranded", "q")
-    app.db_save_member_outcome("old-stranded", 1,
+    from tests.conftest import runtime as app
+    app.store.db_begin_session("old-stranded", "q")
+    app.store.db_save_member_outcome("old-stranded", 1,
         MemberOutcome("sage", "The Sage", "running", "old prefix"))
-    conn = app.get_conn()
+    conn = app.store.get_conn()
     conn.execute("UPDATE sessions SET status=? WHERE id='old-stranded'", (terminal,))
     conn.commit()
     conn.close()
-    app.recover_interrupted_sessions()
-    session = app.db_get_session("old-stranded")
+    app.store.recover_interrupted_sessions()
+    session = app.store.db_get_session("old-stranded")
     assert session["status"] == terminal
     assert session["responses"][0]["status"] != "running"
     assert session["responses"][0]["text"] == "old prefix"
@@ -50,7 +52,7 @@ def test_startup_repairs_historical_stranded_children(fake_client, terminal):
 
 
 async def test_cancel_during_outer_cleanup_still_finalizes(fake_client, monkeypatch):
-    import app
+    from tests.conftest import runtime as app
     entered = asyncio.Event()
 
     class SuspendedCleanup:
@@ -60,7 +62,7 @@ async def test_cancel_during_outer_cleanup_still_finalizes(fake_client, monkeypa
 
     async def events(*args):
         outcome = args[-1]
-        app.db_save_member_outcome(outcome.session_id, 1,
+        app.store.db_save_member_outcome(outcome.session_id, 1,
             MemberOutcome("sage", "The Sage", "running", "cleanup prefix"))
         outcome.active_member = SuspendedCleanup()
         yield 'id: 1\ndata: {"type":"session"}\n\n'
@@ -71,7 +73,7 @@ async def test_cancel_during_outer_cleanup_still_finalizes(fake_client, monkeypa
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    session = app.db_get_session("cleanup-cancel")
+    session = app.store.db_get_session("cleanup-cancel")
     assert session["status"] == "cancelled"
     assert session["responses"][0]["status"] == "cancelled"
     assert session["responses"][0]["text"] == "cleanup prefix"
@@ -82,11 +84,11 @@ async def test_cancel_during_outer_cleanup_still_finalizes(fake_client, monkeypa
 ])
 async def test_full_budget_skip_run_is_not_success(fake_client, parse_sse,
                                                   template, budget, expected):
-    import app
-    overrides = {m["id"]: m for m in app.resolve_members(template)} if template else None
+    from tests.conftest import runtime as app
+    overrides = {m["id"]: m for m in resolve_members(template)} if template else None
     chunks = await run("budget-review", max_session_tokens=budget,
                        template_id=template, member_overrides=overrides)
-    session = app.db_get_session("budget-review")
+    session = app.store.db_get_session("budget-review")
     assert session["status"] == parse_sse(chunks)[-1]["status"] == expected
     assert any(r["status"] == "skipped" for r in session["responses"])
     assert not any(r["status"] == "running" for r in session["responses"])
@@ -97,10 +99,10 @@ async def test_full_budget_skip_run_is_not_success(fake_client, parse_sse,
 
 @pytest.mark.parametrize("force_all", [False, True])
 async def test_classifier_fallback_is_explicitly_partial(fake_client, force_all):
-    import app
-    fake_client.chat.completions.fail_models[app.COUNCIL_BY_ID["herald"]["model"]] = RuntimeError("private classifier fault")
+    from tests.conftest import runtime as app
+    fake_client.chat.completions.fail_models[COUNCIL_BY_ID["herald"]["model"]] = RuntimeError("private classifier fault")
     await run("classifier-fallback", force_all=force_all)
-    session = app.db_get_session("classifier-fallback")
+    session = app.store.db_get_session("classifier-fallback")
     assert all(r["status"] == "completed" for r in session["responses"])
     assert session["status"] == "partial" and session["error_code"] == "classifier_unavailable"
     assert "private classifier fault" not in json.dumps(session)
@@ -108,7 +110,7 @@ async def test_classifier_fallback_is_explicitly_partial(fake_client, force_all)
 
 
 async def test_requested_vote_skip_never_calls_or_fails_voting(fake_client, monkeypatch, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     original = fake_client.chat.completions.create
 
     async def create(**kwargs):
@@ -118,33 +120,33 @@ async def test_requested_vote_skip_never_calls_or_fails_voting(fake_client, monk
 
     monkeypatch.setattr(fake_client.chat.completions, "create", create)
     events = parse_sse(await run("requested-skip", skip_vote=True, skip_round2=False))
-    assert app.db_get_session("requested-skip")["status"] == "completed"
+    assert app.store.db_get_session("requested-skip")["status"] == "completed"
     assert not any(e["type"].startswith("vote") or e["type"] == "voting_start" for e in events)
 
 
 async def test_background_admits_once_with_full_options(fake_client, monkeypatch):
-    import app
-    original = app.db_begin_session
+    from tests.conftest import runtime as app
+    original = app.store.db_begin_session
     admissions = []
 
     def admit(*args, **kwargs):
         admissions.append(kwargs)
         return original(*args, **kwargs)
 
-    monkeypatch.setattr(app, "db_begin_session", admit)
+    monkeypatch.setattr(app.store, 'db_begin_session', admit)
     await app._run_async_council("single-admission", "q", skip_round2=True,
                                  skip_vote=True, max_session_tokens=123)
-    session = app.db_get_session("single-admission")
+    session = app.store.db_get_session("single-admission")
     assert len(admissions) == 1
     assert session["options"]["max_session_tokens"] == 123
     assert session["options"]["image_present"] is False
 
 
 async def test_round2_budget_skips_preserve_the_round(fake_client, parse_sse):
-    import app
+    from tests.conftest import runtime as app
     events = parse_sse(await run("budget-r2", max_session_tokens=22,
                                 skip_round2=False, skip_vote=True))
-    session = app.db_get_session("budget-r2")
+    session = app.store.db_get_session("budget-r2")
     assert session["status"] == "partial"
     skipped = [e for e in events if e["type"] == "skip" and e.get("phase") != "vote"]
     assert skipped and all(e.get("round") == 2 for e in skipped)
@@ -152,18 +154,18 @@ async def test_round2_budget_skips_preserve_the_round(fake_client, parse_sse):
 
 
 async def test_unchanged_sse_chunks_do_not_checkpoint_run(fake_client, monkeypatch):
-    import app
+    from tests.conftest import runtime as app
     fake_client.chat.completions.stream_text = " ".join(["word"] * 200)
-    original = app.db_checkpoint_run
+    original = app.store.db_checkpoint_run
     writes = []
 
     def checkpoint(outcome):
         writes.append((outcome.intent, tuple(outcome.route), outcome.total_tokens, outcome.metric_status))
         return original(outcome)
 
-    monkeypatch.setattr(app, "db_checkpoint_run", checkpoint)
+    monkeypatch.setattr(app.store, 'db_checkpoint_run', checkpoint)
     await run("checkpoint-granularity")
-    session = app.db_get_session("checkpoint-granularity")
+    session = app.store.db_get_session("checkpoint-granularity")
     assert session["status"] == "completed"
     assert len(writes) <= len(session["responses"]) + 3
     assert len(writes) == len(set(writes))

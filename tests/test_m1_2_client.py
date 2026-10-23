@@ -1,6 +1,6 @@
 """M1.2: behavioral client tests for outcome-aware background dispatch.
 
-The UI lives in an inline ``<script>`` string, so source assertions alone
+The UI lives in the canonical self-hosted ``agora/static/agora.js``, so source assertions alone
 cannot prove the background path dispatches correctly — the Phase-6 client
 posted template runs to the foreground endpoint and treated stream EOF as
 success while every source assertion stayed green.
@@ -26,11 +26,13 @@ requires_node = pytest.mark.skipif(NODE is None, reason="node not installed")
 
 
 def _inline_script() -> str:
+    """Read the exact local script referenced by the served page."""
     import app
+    from agora.browser import STATIC_ROOT
 
-    blocks = re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", app.HTML, re.S)
-    assert blocks, "no inline <script> block in the served HTML"
-    return max(blocks, key=len)
+    assert '<script src="/static/agora.js" defer></script>' in app.HTML
+    return (STATIC_ROOT / "agora.js").read_text(encoding="utf-8")
+
 
 
 @pytest.fixture(scope="module")
@@ -38,7 +40,7 @@ def ui_script(tmp_path_factory):
     if NODE is None:
         pytest.skip("node not installed")
     assert HARNESS.exists(), f"behavior harness missing: {HARNESS}"
-    path = tmp_path_factory.mktemp("m12-ui") / "agora-inline-ui.js"
+    path = tmp_path_factory.mktemp("m12-ui") / "agora-ui.js"
     path.write_text(_inline_script(), encoding="utf-8")
     return path
 

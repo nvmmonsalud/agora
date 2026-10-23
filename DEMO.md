@@ -1,5 +1,13 @@
 # DEMO — Agora, for a mentor walkthrough
 
+Current local release: UI scripts/styles are self-hosted under an enforced CSP.
+Core tests use injected runtimes; actual Chromium journeys use a disposable
+loopback fake-provider server. Telegram notices are default-off and content-free
+when explicitly enabled; no question or answer is sent. Startup initializes the
+database and provider client; importing the launcher has no such effects.
+Historical live measurements below are examples, not fresh provider verification.
+
+
 Historical demonstration numbers below are from the original real-provider runs,
 not re-measured after M1.2/M1.3. Offline release verification is separate from latency
 and quality claims; it uses fake providers and does not spend quota.

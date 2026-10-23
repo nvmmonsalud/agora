@@ -1,84 +1,66 @@
+"""Intentional live connectivity probes; import is side-effect free.
+
+Run this script explicitly to consume provider quota. Output contains only fixed
+model labels, elapsed times, and success/failure, never credentials or responses.
+Credentials must already be present in the runtime environment.
 """
-verify_models.py — Connectivity check for all 6 Ollama Cloud free models.
-Streams a tiny prompt from each one to confirm the key + endpoint + model tag all work.
-"""
-import os
-import sys
-import time
 import asyncio
-from pathlib import Path
-from dotenv import load_dotenv
+import os
+import time
 
-# Load key from ~/.hermes/.env
-load_dotenv(Path.home() / ".hermes" / ".env")
 
-api_key = os.getenv("OLLAMA_API_KEY")
-base_url = os.getenv("OLLAMA_BASE_URL", "https://ollama.com/v1")
-
-if not api_key:
-    print("❌ OLLAMA_API_KEY missing in ~/.hermes/.env")
-    sys.exit(1)
-
-print(f"🔑 Key loaded (masked): {api_key[:8]}...{api_key[-4:]}")
-print(f"🌐 Endpoint: {base_url}\n")
-
-# The 6 free cloud models from the Ollama Cloud docs
 MODELS = [
-    ("gemma4:31b",      "The Seer (vision + coding)"),
-    ("gpt-oss:120b-cloud",    "The Sage (deep reasoning)"),
-    ("gpt-oss:20b-cloud",     "The Herald (fast triage)"),
-    ("nemotron-3-nano:30b-cloud", "The Scholar (1M context)"),
-    ("nemotron-3-super",      "The Moderator (multi-agent)"),
-    ("nemotron-3-ultra",      "The Arbiter (frontier)"),
+    ("gemma4:31b", "The Seer"),
+    ("gpt-oss:120b-cloud", "The Sage"),
+    ("gpt-oss:20b-cloud", "The Herald"),
+    ("nemotron-3-nano:30b-cloud", "The Scholar"),
+    ("nemotron-3-super", "The Moderator"),
+    ("nemotron-3-ultra", "The Arbiter"),
 ]
+PROMPT = "Reply with OK."
 
-PROMPT = "Reply with ONLY your council member role and one sentence of wisdom."
 
 async def probe(model: str, persona: str) -> dict:
+    """Return only safe metadata, including when a provider leaks secrets in errors."""
+    api_key = os.environ.get("OLLAMA_API_KEY")
+    if not api_key:
+        return {"ok": False, "elapsed": 0.0}
     from openai import AsyncOpenAI
-    client = AsyncOpenAI(api_key=api_key, base_url=base_url)
-    t0 = time.time()
+    started = time.monotonic()
     try:
-        stream = await client.chat.completions.create(
-            model=model,
-            messages=[{"role": "user", "content": PROMPT}],
-            max_tokens=80,
-            temperature=0.7,
-            stream=True,
-        )
-        chunks = []
-        async for chunk in stream:
-            if chunk.choices and chunk.choices[0].delta.content:
-                chunks.append(chunk.choices[0].delta.content)
-        text = "".join(chunks).strip()
-        elapsed = time.time() - t0
-        return {"ok": True, "model": model, "persona": persona, "elapsed": elapsed, "text": text}
-    except Exception as e:
-        elapsed = time.time() - t0
-        return {"ok": False, "model": model, "persona": persona, "elapsed": elapsed, "error": str(e)}
+        async with AsyncOpenAI(
+            api_key=api_key,
+            base_url=os.environ.get("OLLAMA_BASE_URL", "https://ollama.com/v1"),
+            timeout=30, max_retries=0,
+        ) as client:
+            stream = await client.chat.completions.create(
+                model=model, messages=[{"role": "user", "content": PROMPT}],
+                max_tokens=8, temperature=0, stream=True,
+            )
+            try:
+                async for _chunk in stream:
+                    pass
+            finally:
+                await stream.close()
+        return {"ok": True, "elapsed": time.monotonic() - started}
+    except Exception:
+        return {"ok": False, "elapsed": time.monotonic() - started}
 
-async def main():
-    print("🔬 Probing all 6 free cloud models (sequential — free tier = 1 concurrent)\n")
-    results = []
+
+async def main() -> int:
+    if not os.environ.get("OLLAMA_API_KEY"):
+        print("Provider key unavailable. Set OLLAMA_API_KEY in the runtime environment.")
+        return 1
+    print("Running six intentional live connectivity probes.")
+    passed = 0
     for model, persona in MODELS:
-        print(f"  → {model} ({persona}) ...", end=" ", flush=True)
-        r = await probe(model, persona)
-        results.append(r)
-        if r["ok"]:
-            preview = r["text"][:100].replace("\n", " ")
-            print(f"✅ {r['elapsed']:.1f}s — {preview}")
-        else:
-            print(f"❌ {r['elapsed']:.1f}s — {r['error'][:120]}")
-        # Small gap so we don't hammer the queue
+        result = await probe(model, persona)
+        passed += result["ok"]
+        print(f"{persona}: {'reachable' if result['ok'] else 'unavailable'} ({result['elapsed']:.1f}s)")
         await asyncio.sleep(1)
+    print(f"{passed}/{len(MODELS)} models reachable.")
+    return 0 if passed == len(MODELS) else 1
 
-    print("\n" + "=" * 60)
-    ok_count = sum(1 for r in results if r["ok"])
-    print(f"📊 {ok_count}/{len(MODELS)} models reachable")
-    if ok_count == len(MODELS):
-        print("🏄 All clear — ready to scaffold Agora.")
-    else:
-        print("⚠️  Some models failed. Check the errors above.")
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    raise SystemExit(asyncio.run(main()))

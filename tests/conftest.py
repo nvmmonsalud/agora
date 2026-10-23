@@ -1,15 +1,8 @@
-"""Shared test fixtures for Agora.
+"""Shared fake-backed fixtures for Agora.
 
-Two hard guarantees, both established BEFORE ``import app`` — because app.py
-reads the environment and calls ``db_init()`` at module level:
-
-  1. ``AGORA_DB_PATH`` points into a throwaway temp dir, so the repository's
-     live ``agora.db`` is never opened, let alone written.
-  2. Every LLM call goes to a fake client, so the suite makes **zero** network
-     calls and burns **zero** free-tier quota.
-
-If a test ever hangs or takes longer than a few seconds, the seam leaked a real
-call. Fix the seam — do not paper over it with a timeout.
+The canonical Runtime uses a temporary Store and injected fake client. Tests
+patch the owning runtime or Store directly; no import reads provider secrets,
+opens the live database, or constructs a cloud client.
 """
 import json
 import os
@@ -32,7 +25,7 @@ def authorized_client(api):
         yield client
 
 # --------------------------------------------------------------------------
-# This block MUST run before `import app` anywhere in the suite.
+# This block MUST run before `from tests.conftest import runtime as app` anywhere in the suite.
 # --------------------------------------------------------------------------
 _TMPDIR = tempfile.mkdtemp(prefix="agora-tests-")
 os.environ["AGORA_DB_PATH"] = str(pathlib.Path(_TMPDIR) / "test.db")
@@ -190,13 +183,20 @@ class FakeClient:
         self.chat = type("Chat", (), {"completions": _Completions(**kwargs)})()
 
 
+# Canonical fake-backed application: no import-time provider/DB initialization.
+from agora.application import create_app
+from agora.config import Settings
+from agora.service import Runtime
+runtime = Runtime(Settings(db_path=pathlib.Path(_TMPDIR) / 'test.db', api_key='test-key-not-real'), client=FakeClient())
+create_app(runtime=runtime)
+
 # --------------------------------------------------------------------------
 # Fixtures
 # --------------------------------------------------------------------------
 @pytest.fixture()
 def fake_client(monkeypatch):
     """Patch the module-global LLM client. No network happens in any test."""
-    import app
+    from tests.conftest import runtime as app
     fc = FakeClient()
     monkeypatch.setattr(app, "client", fc)
     return fc
@@ -205,7 +205,7 @@ def fake_client(monkeypatch):
 @pytest.fixture()
 def fast_retry(monkeypatch):
     """Shrink the retry backoff so retry tests run in microseconds, not seconds."""
-    import app
+    from tests.conftest import runtime as app
 
     monkeypatch.setattr(app, "RETRY_BASE_DELAY", 0.001)
     return app.RETRY_ATTEMPTS
@@ -214,18 +214,18 @@ def fast_retry(monkeypatch):
 @pytest.fixture()
 def tmp_db():
     """The temp database the suite is pinned to (real agora.db is never used)."""
-    import app
-    app.db_init()
-    return app.DB_PATH
+    from tests.conftest import runtime as app
+    app.store.db_init()
+    return app.store.DB_PATH
 
 
 @pytest.fixture(autouse=True)
 def _clean_db(monkeypatch):
     """Wipe tables and disable notification transport before each test."""
-    import app
+    from tests.conftest import runtime as app
     monkeypatch.setattr(app, "_telegram_send", lambda message: False)
-    app.db_init()
-    conn = app.get_conn()
+    app.store.db_init()
+    conn = app.store.get_conn()
     try:
         for table in ("votes", "responses", "sessions", "usage"):
             conn.execute(f"DELETE FROM {table}")
