@@ -1,11 +1,19 @@
 """SQLite persistence. Constructing a Store never opens its database."""
 
 import json
+from contextlib import closing
 import sqlite3
 import time
 from pathlib import Path
 from typing import Optional
 
+from agora.provenance import (
+    canonical,
+    content_hash,
+    read_snapshot,
+    read_request_snapshot,
+)
+from agora.retention import RetentionError, preview, validate_preview
 from agora.catalog import COUNCIL_BY_ID
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
 from agora.voting import aggregate_rankings, normalize_ballot
@@ -124,6 +132,10 @@ class Store:
             ("outcome_version", "INTEGER DEFAULT 0"),
             ("metric_status", "TEXT NOT NULL DEFAULT 'unavailable'"),
             ("notification_status", "TEXT NOT NULL DEFAULT 'unverified'"),
+            ("provenance_json", "TEXT"),
+            ("provenance_sha256", "TEXT"),
+            ("trashed_at", "REAL"),
+            ("retention_version", "INTEGER NOT NULL DEFAULT 0"),
             ("eligible_candidate_ids", "TEXT"),
             ("ballot_names", "TEXT"),
             ("ballot_version", "INTEGER NOT NULL DEFAULT 0"),
@@ -170,6 +182,8 @@ class Store:
             "completion_tokens": "INTEGER",
             "total_tokens": "INTEGER",
             "usage_source": "TEXT NOT NULL DEFAULT 'legacy_unattributed'",
+            "request_json": "TEXT",
+            "request_sha256": "TEXT",
         }.items():
             if column not in usage_columns:
                 conn.execute(f"ALTER TABLE usage ADD COLUMN {column} {declaration}")
@@ -177,6 +191,9 @@ class Store:
             "CREATE INDEX IF NOT EXISTS idx_usage_session ON usage(session_id)"
         )
         conn.execute("CREATE INDEX IF NOT EXISTS idx_usage_day ON usage(day, model)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_sessions_history ON sessions(created_at DESC,id DESC)"
+        )
         conn.commit()
         conn.close()
 
@@ -189,6 +206,7 @@ class Store:
         template_id: Optional[str] = None,
         mode: str = "foreground",
         options: Optional[dict] = None,
+        provenance: Optional[dict] = None,
     ):
         """Admit a durable parent before scheduling or any child writes."""
         if status not in {"queued", "running"}:
@@ -200,8 +218,8 @@ class Store:
             conn.execute(
                 (
                     "INSERT INTO sessions (id, question, created_at, status, template_id, mode, "
-                    "options, started_at, outcome_version, metric_status, notification_status) VALUES (?, ?, ?, ?, ?, ?,"
-                    " ?, ?, 1, ?, 'not_requested') ON CONFLICT(id) DO NOTHING"
+                    "options, started_at, outcome_version, metric_status, notification_status, provenance_json, provenance_sha256) VALUES (?, ?, ?, ?, ?, ?,"
+                    " ?, ?, 1, ?, 'not_requested', ?, ?) ON CONFLICT(id) DO NOTHING"
                 ),
                 (
                     session_id,
@@ -213,6 +231,8 @@ class Store:
                     json.dumps(options),
                     now if status == "running" else None,
                     "not_requested" if options.get("skip_round2") else "pending",
+                    canonical(provenance) if provenance is not None else None,
+                    content_hash(provenance) if provenance is not None else None,
                 ),
             )
             conn.commit()
@@ -415,7 +435,8 @@ class Store:
         conn = self.get_conn()
         try:
             session = conn.execute(
-                "SELECT * FROM sessions WHERE id = ?", (session_id,)
+                "SELECT * FROM sessions WHERE id = ? AND trashed_at IS NULL",
+                (session_id,),
             ).fetchone()
             if not session:
                 return None
@@ -426,6 +447,9 @@ class Store:
         finally:
             conn.close()
         return {
+            "provenance": read_snapshot(
+                session["provenance_json"], session["provenance_sha256"]
+            ),
             "id": session["id"],
             "question": session["question"],
             "intent": session["intent"],
@@ -524,7 +548,7 @@ class Store:
         try:
             conn.execute("BEGIN IMMEDIATE")
             session = conn.execute(
-                "SELECT status, ballot_version, eligible_candidate_ids FROM sessions WHERE id=?",
+                "SELECT status, ballot_version, eligible_candidate_ids FROM sessions WHERE id=? AND trashed_at IS NULL",
                 (session_id,),
             ).fetchone()
             if session is None:
@@ -569,7 +593,7 @@ class Store:
         try:
             conn.execute("BEGIN")
             session = conn.execute(
-                "SELECT eligible_candidate_ids,ballot_names,ballot_version,options FROM sessions WHERE id=?",
+                "SELECT eligible_candidate_ids,ballot_names,ballot_version,options FROM sessions WHERE id=? AND trashed_at IS NULL",
                 (session_id,),
             ).fetchone()
             if session is None:
@@ -673,6 +697,16 @@ class Store:
             ).fetchall()
         finally:
             conn.close()
+        ledger = []
+        for row in rows:
+            request = read_request_snapshot(row["request_json"], row["request_sha256"])
+            ledger.append(
+                {
+                    **{k: row[k] for k in row.keys() if k != "request_json"},
+                    "request": request["snapshot"],
+                    "request_status": request["status"],
+                }
+            )
         return {
             "calls": len(rows),
             "total_tokens": sum((row["total_tokens"] or 0 for row in rows)),
@@ -680,7 +714,7 @@ class Store:
                 (row["usage_source"] == "estimated" for row in rows)
             ),
             "unknown_calls": sum((row["usage_source"] == "unknown" for row in rows)),
-            "ledger": [dict(row) for row in rows],
+            "ledger": ledger,
         }
 
     def db_record_usage(self, model: str, tokens: int) -> None:
@@ -728,7 +762,7 @@ class Store:
             rows = conn.execute(
                 (
                     "SELECT id, question, intent, created_at, elapsed_total, total_tokens, status, "
-                    "template_id, mode, metric_status, notification_status FROM sessions ORDER BY created_at DESC LIMIT "
+                    "template_id, mode, metric_status, notification_status FROM sessions WHERE trashed_at IS NULL ORDER BY created_at DESC LIMIT "
                     "?"
                 ),
                 (limit,),
@@ -736,6 +770,60 @@ class Store:
         finally:
             conn.close()
         return [dict(r) for r in rows]
+
+    def db_search_sessions(
+        self, *, q="", status=None, template_id=None, limit=25, offset=0
+    ):
+        """Literal search with stable ties and bounded result pages."""
+        if not 1 <= limit <= 100 or not 0 <= offset <= 100000 or len(q) > 200:
+            raise ValueError("history query outside allowed bounds")
+        if status is not None and status not in TERMINAL_STATUSES | {
+            "queued",
+            "running",
+        }:
+            raise ValueError("invalid history status")
+        where, values = ["s.trashed_at IS NULL"], []
+        if q:
+            pattern = (
+                "%"
+                + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                + "%"
+            )
+            where.append(
+                "(s.question LIKE ? ESCAPE '\\' OR s.intent LIKE ? ESCAPE '\\' OR EXISTS "
+                "(SELECT 1 FROM responses r WHERE r.session_id=s.id AND r.text LIKE ? ESCAPE '\\'))"
+            )
+            values.extend([pattern, pattern, pattern])
+        if status is not None:
+            where.append("s.status=?")
+            values.append(status)
+        if template_id is not None:
+            where.append("s.template_id=?")
+            values.append(template_id)
+        suffix = " WHERE " + " AND ".join(where) if where else ""
+        conn = self.get_conn()
+        try:
+            conn.execute("BEGIN")
+            total = conn.execute(
+                "SELECT COUNT(*) FROM sessions s" + suffix, values
+            ).fetchone()[0]
+            rows = conn.execute(
+                "SELECT s.id,s.question,s.intent,s.created_at,s.elapsed_total,s.total_tokens,"
+                "s.status,s.template_id,s.mode,s.metric_status,s.notification_status FROM sessions s"
+                + suffix
+                + " ORDER BY s.created_at DESC,s.id DESC LIMIT ? OFFSET ?",
+                values + [limit, offset],
+            ).fetchall()
+        finally:
+            conn.close()
+        return {
+            "items": [dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + len(rows) < total and offset + limit <= 100000,
+            "truncated": offset + len(rows) < total and offset + limit > 100000,
+        }
 
     def db_stats(self) -> dict:
         """Aggregate stats for the metrics dashboard."""
@@ -872,3 +960,70 @@ class Store:
             conn.commit()
         finally:
             conn.close()
+
+    @staticmethod
+    def _retention_record(conn, sid):
+        session = conn.execute("SELECT * FROM sessions WHERE id=?", (sid,)).fetchone()
+        if session is None:
+            raise RetentionError(404, "session not found")
+        related = {
+            table: [
+                dict(row)
+                for row in conn.execute(
+                    f"SELECT * FROM {table} WHERE session_id=? ORDER BY id", (sid,)
+                )
+            ]
+            for table in ("responses", "votes", "usage")
+        }
+        return dict(session), related
+
+    def db_retention_preview(self, key, sid, action):
+        with closing(self.get_conn()) as conn:
+            conn.execute("BEGIN")
+            session, related = self._retention_record(conn, sid)
+            return preview(key, sid, action, session, related)
+
+    def db_apply_retention(self, key, sid, action, preview_token, confirmation):
+        with closing(self.get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            session, related = self._retention_record(conn, sid)
+            trashed_at = validate_preview(
+                key, sid, action, preview_token, confirmation, session, related
+            )
+            conn.execute(
+                "UPDATE sessions SET trashed_at=?,retention_version=retention_version+1 WHERE id=?",
+                (trashed_at, sid),
+            )
+        return {"id": sid, "visibility": "trash" if action == "trash" else "history"}
+
+    def db_retention_records(self, *, trashed, older_than_days, limit, offset):
+        """Age is a preview filter, never an automatic deletion threshold."""
+        clauses = ["trashed_at IS NOT NULL" if trashed else "trashed_at IS NULL"]
+        values = []
+        if not trashed:
+            clauses.append(
+                "status IN (" + ",".join("?" for _ in TERMINAL_STATUSES) + ")"
+            )
+            values.extend(sorted(TERMINAL_STATUSES))
+        if older_than_days:
+            clauses.append("created_at<=?")
+            values.append(time.time() - older_than_days * 86400)
+        where = " WHERE " + " AND ".join(clauses)
+        with closing(self.get_conn()) as conn:
+            conn.execute("BEGIN")
+            total = conn.execute(
+                "SELECT COUNT(*) FROM sessions" + where, values
+            ).fetchone()[0]
+            rows = conn.execute(
+                "SELECT id,question,status,created_at,trashed_at FROM sessions"
+                + where
+                + " ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?",
+                values + [limit, offset],
+            ).fetchall()
+        return {
+            "items": [dict(row) for row in rows],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+            "has_more": offset + limit < total and offset + limit <= 100000,
+        }

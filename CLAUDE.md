@@ -25,6 +25,10 @@ never run it as an offline check. Never send live Telegram notices during tests.
   avoids credential, network, database and exit effects during import.
 - `agora/config.py` loads environment/dotenv only during explicit launch/startup.
 - `agora/storage.py` owns SQLite, additive migration, outcomes, ballots and usage.
+- `agora/retention.py` owns manual trash policy and signed-preview validation;
+  retention SQL and atomic visibility/version updates remain in Store.
+- `agora/records.py` owns evidence/retention routes and escaped record views;
+  `agora/static/records.js` owns preview/confirm/restore browser controls.
 - `agora/service.py` owns one Runtime's council orchestration, client, tasks,
   scheduler and provider permit. Patch canonical Runtime/Store seams in tests.
 - `agora/routes.py` translates HTTP to domain calls; preserve status contracts.

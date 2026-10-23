@@ -87,6 +87,8 @@ HTML = """<!DOCTYPE html>
 <div class="footer" id="footer" style="display:none">
   <a id="export-link" target="_blank">Export markdown</a>
   <a id="session-link" target="_blank">Session JSON</a>
+  <a id="record-link" target="_blank">Evidence &amp; dissent</a>
+  <a href="/retention">Retention &amp; trash</a>
   <span id="footprint" class="footnote" style="margin:0"></span>
   <span class="session-id" id="session-id"></span>
 </div>
@@ -102,41 +104,56 @@ def _page(title, eyebrow, heading, body):
     Each page previously carried its own copy, which is how one of them kept a
     one-off accent colour after the redesign."""
     return (
-        '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>' + title
+        '<!DOCTYPE html>\n<html><head><meta charset="utf-8"><title>'
+        + title
         + '</title>\n<link rel="stylesheet" href="/static/pages.css"></head>\n<body>\n'
-        + '<div class="masthead">\n  <div><div class="eyebrow">' + eyebrow
-        + '</div><h1>' + heading + '</h1></div>\n  <a href="/">Back to council</a>\n</div>\n'
-        + body + '\n</body></html>'
+        + '<div class="masthead">\n  <div><div class="eyebrow">'
+        + eyebrow
+        + "</div><h1>"
+        + heading
+        + '</h1></div>\n  <a href="/">Back to council</a>\n</div>\n'
+        + body
+        + "\n</body></html>"
     )
 
 
-SESSIONS_HTML = _page(
-    "Agora — Sessions", "Archive", "Past sessions",
-    '<table>\n'
-    '  <tr><th>Session</th><th>Question</th><th>Intent</th><th>State</th><th>Tokens</th>'
-    '<th>Elapsed</th><th>Created</th></tr>\n'
-    '{rows}\n'
-    '</table>',
-)
+def render_sessions(controls, rows, navigation):
+    return _page(
+        "Agora — Sessions",
+        "Archive",
+        "Past sessions",
+        '<p><a href="/retention">Retention &amp; trash</a></p>' + controls
+        + "<table><tr><th>Session</th><th>Question</th><th>Intent</th><th>State</th>"
+        "<th>Tokens</th><th>Elapsed</th><th>Created</th></tr>"
+        + rows
+        + "</table>"
+        + navigation,
+    )
+
+
+SESSIONS_HTML = render_sessions("", "{rows}", "")
+
 
 STATS_HTML = _page(
-    "Agora — Stats", "Ledger", "Council statistics",
+    "Agora — Stats",
+    "Ledger",
+    "Council statistics",
     '<div class="kpi">\n'
     '  <div class="box"><div class="n">{total_sessions}</div><div class="l">Sessions</div></div>\n'
     '  <div class="box"><div class="n">{total_responses}</div><div class="l">Member responses</div></div>\n'
     '  <div class="box"><div class="n">{unique_members}</div><div class="l">Active members</div></div>\n'
     '  <div class="box"><div class="n">{estimated_responses}</div><div class="l">Pre-fix token rows</div></div>\n'
-    '</div>\n'
-    '<h3>By member</h3>\n'
-    '<table>\n'
-    '  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning chunks</th><th>Avg latency</th></tr>\n'
-    '  {member_rows}\n'
-    '</table>\n'
-    '<h3>Today — per model</h3>\n'
-    '<table>\n'
-    '  <tr><th>Model</th><th>Calls</th><th>Tokens</th></tr>\n'
-    '  {today_rows}\n'
-    '</table>\n'
+    "</div>\n"
+    "<h3>By member</h3>\n"
+    "<table>\n"
+    "  <tr><th>Member</th><th>Calls</th><th>Tokens</th><th>Reasoning chunks</th><th>Avg latency</th></tr>\n"
+    "  {member_rows}\n"
+    "</table>\n"
+    "<h3>Today — per model</h3>\n"
+    "<table>\n"
+    "  <tr><th>Model</th><th>Calls</th><th>Tokens</th></tr>\n"
+    "  {today_rows}\n"
+    "</table>\n"
     '<p class="note">Recorded token subtotal; estimates and unknown usage are labeled in session JSON. The free tier allows one concurrent request '
-    'and resets every 5h / 7d; a single deliberation is 8+ calls.</p>',
+    "and resets every 5h / 7d; a single deliberation is 8+ calls.</p>",
 )

@@ -221,6 +221,36 @@ Tests inject a Runtime with a fake client and disposable Store; each application
 owns its scheduler, provider limiter and task registry. UI changes belong in the
 static files; no test-only inline script copy exists.
 
+### Explainable decision records (M2.1–M2.2)
+
+New admissions freeze model tags/system prompts, template overrides, orchestration
+prompts, normalized options, SDK version, policy settings and hashes of the
+question/uploaded image. Each submitted provider attempt records its actual
+message/request parameters and SHA256, including retry inputs. Auth fields are
+excluded; uploaded image bytes are replaced by a digest. Prompt/message text is
+retained locally and included in authorized exports, so treat decision exports as
+private. Hashes identify content; they are not signatures or a promise that a
+provider's model alias refers to immutable weights.
+
+Session JSON and Markdown exports expose provenance. Historical runs remain
+`unavailable`; malformed, unsupported or mismatched records are explicitly labelled.
+A later catalog/template change does not rewrite stored records. Image hashes
+identify admitted content without retaining pixels; they cannot recreate an image.
+
+`/sessions` now offers Search, State and Council filters plus Previous/Next links.
+The capability-protected `GET /api/sessions?q=...&status=...&template_id=...&limit=25&offset=0`
+returns items, total, limit, offset, has_more and truncated. Search matches literal
+question/intent/answer substrings (`%`/`_` are not wildcards); pages sort by creation
+time then ID. Bounds: query 200 characters, limit 1–100, offset 0–100000. Refine the
+query when the offset cap is reached. Forms submit only to this origin under CSP.
+
+The repository launcher disables access logging to keep search phrases out of
+request logs. For an external CLI launcher use
+`uvicorn app:app --host 127.0.0.1 --port 8765 --no-access-log` (set `AGORA_PORT` for
+another port). Search terms may still appear in your browser history. Retention
+and deletion controls, and dedicated evidence/dissent views remain M2 follow-ups;
+this release does not delete or reclassify existing history.
+
 ## How a deliberation runs
 
 ```
@@ -468,3 +498,33 @@ the remote GitHub workflow has executed.
 - **Image input only reaches the Seer** (`gemma4:31b`); the other members see text.
 - **Every council member is a cloud model.** There is no offline mode, and the
   free tier's single concurrent request is what forces the council to be serial.
+
+## Retention and decision records (M2)
+
+Open **Retention & trash** from History or the session footer. History is retained
+indefinitely by default. Filter finished sessions by minimum age to preview
+candidates; the filter never schedules deletion. Choose **Preview trash**, review
+the question and related row counts, and type the exact `TRASH <session-id>`
+confirmation. Previews expire after ten minutes and are invalidated by record
+changes. Active/queued sessions cannot be trashed. Use **Trash → Preview restore**
+and type `RESTORE <session-id>` to recover the complete record.
+
+Trash is reversible visibility management, **not secure erasure**. Session,
+response, ballot and usage records remain in SQLite; WAL files, backups and prior
+exports may contain them too. Replay, exports, votes, record views and ordinary
+history hide trashed sessions. Statistics and quota accounting continue to include
+them. There is no automatic cleanup or permanent-delete endpoint in this release.
+
+Choose **Record** in History or **Evidence & dissent** in a session footer for
+exact stored member quotes, judge-reported fault lines, peer ballot rationales,
+explicit uncertainty and expandable run/per-attempt provenance. All model text is
+unverified and displayed as escaped plain text, including Markdown. This view does
+not independently verify claims or invent external citations, and makes no model
+calls. Human feedback and unverified historical ballots remain separately labeled.
+Missing, invalid and hash-mismatched request snapshots have explicit states.
+
+API clients can read `GET /api/retention`, fetch
+`GET /api/sessions/<id>/retention-preview?action=trash` (or `restore`), then submit
+`POST /api/sessions/<id>/retention` with `action`, `preview_token` and the exact
+`confirmation` from that preview. The write requires the local capability header;
+a read cookie alone is insufficient. Re-preview after conflicts or process restart.

@@ -7,6 +7,7 @@ from agora.browser import install_browser
 from agora.diagnostics import SafeErrorsMiddleware
 from agora.config import Settings
 from agora.routes import register_routes
+from agora.records import register_record_routes
 from agora.security import configure_local_security
 from agora.service import Runtime
 from agora.storage import Store
@@ -41,6 +42,7 @@ def create_app(*, runtime=None, settings=None):
     runtime.app = api
     configure_local_security(api, runtime.settings.port)
     register_routes(api, runtime)
+    register_record_routes(api, runtime)
     api.add_middleware(SafeErrorsMiddleware)
     install_browser(api)
     return api

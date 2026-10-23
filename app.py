@@ -10,4 +10,4 @@ app = create_app()
 if __name__ == '__main__':
     import uvicorn
     settings = Settings.from_env()
-    uvicorn.run(create_app(settings=settings), host='127.0.0.1', port=settings.port)
+    uvicorn.run(create_app(settings=settings), host='127.0.0.1', port=settings.port, access_log=False)

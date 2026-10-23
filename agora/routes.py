@@ -4,9 +4,9 @@ import asyncio
 import html
 import json
 import uuid
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 
-from fastapi import HTTPException, Request
+from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from agora.catalog import COUNCIL
@@ -18,7 +18,7 @@ from agora.security import (
     parse_request,
 )
 from agora.storage import BallotError
-from agora.ui import HTML, SESSIONS_HTML, STATS_HTML
+from agora.ui import HTML, STATS_HTML, render_sessions
 from templates import TEMPLATES, resolve_members
 
 
@@ -81,8 +81,15 @@ def register_routes(app, runtime):
         )
 
     @app.get("/sessions", response_class=HTMLResponse)
-    async def sessions_page():
-        sessions = runtime.store.db_list_sessions()
+    async def sessions_page(
+        q: str = Query("", max_length=200),
+        status: str | None = Query(None, max_length=32),
+        template_id: str | None = Query(None, max_length=64),
+        limit: int = Query(25, ge=1, le=100),
+        offset: int = Query(0, ge=0, le=100000),
+    ):
+        page = history_page(q, status or None, template_id or None, limit, offset)
+        sessions = page["items"]
         import datetime
 
         rows = []
@@ -91,10 +98,122 @@ def register_routes(app, runtime):
                 "%Y-%m-%d %H:%M"
             )
             rows.append(
-                f"<tr><td><a href='/?session={quote(s['id'], safe='')}'>{html.escape(s['id'][:8])}</a></td><td class='q'>{html.escape(s['question'])}</td><td>{html.escape(s['intent'] or '—')}</td><td>{html.escape(s['status'])}</td><td class='num'>{runtime._format_tokens(s['total_tokens'])}</td><td class='num'>{runtime._format_duration(s['elapsed_total'])}</td><td class='num'>{ts}</td></tr>"
+                f"<tr><td><a href='/?session={quote(s['id'], safe='')}'>{html.escape(s['id'][:8])}</a> <a href='/sessions/{quote(s['id'], safe='')}/record'>Record</a></td><td class='q'>{html.escape(s['question'])}</td><td>{html.escape(s['intent'] or '—')}</td><td>{html.escape(s['status'])}</td><td class='num'>{runtime._format_tokens(s['total_tokens'])}</td><td class='num'>{runtime._format_duration(s['elapsed_total'])}</td><td class='num'>{ts}</td></tr>"
             )
         rows_html = "\n".join(rows) or "<tr><td colspan='7'>no sessions yet</td></tr>"
-        return SESSIONS_HTML.replace("{rows}", rows_html)
+
+        def field(name, value):
+            return (
+                "<label>"
+                + {"q": "Search", "status": "State", "template_id": "Council"}[name]
+                + ' <input name="'
+                + name
+                + '" value="'
+                + html.escape(value or "", quote=True)
+                + '"></label> '
+            )
+
+        def select(name, label, choices, current):
+            current = current or ""
+            if current and current not in dict(choices):
+                choices = [(current, "Stored: " + current)] + choices
+            options = '<option value="">All</option>'
+            for value, text in choices:
+                chosen = " selected" if value == current else ""
+                options += (
+                    '<option value="'
+                    + html.escape(value, quote=True)
+                    + '"'
+                    + chosen
+                    + ">"
+                    + html.escape(text)
+                    + "</option>"
+                )
+            return (
+                "<label>"
+                + label
+                + ' <select name="'
+                + name
+                + '">'
+                + options
+                + "</select></label> "
+            )
+
+        states = [
+            "queued",
+            "running",
+            "completed",
+            "partial",
+            "failed",
+            "cancelled",
+            "interrupted",
+            "legacy_unverified",
+        ]
+        controls = '<form action="/sessions" method="get">' + field("q", q)
+        controls += select(
+            "status",
+            "State",
+            [(value, value.replace("_", " ").title()) for value in states],
+            status,
+        )
+        controls += select(
+            "template_id",
+            "Council",
+            [(item["id"], item["name"]) for item in TEMPLATES],
+            template_id,
+        )
+        controls += (
+            '<input type="hidden" name="limit" value="'
+            + str(limit)
+            + '"><button type="submit">Search</button> <a href="/sessions">Clear</a></form>'
+        )
+        filters = {
+            "q": q,
+            "status": status or "",
+            "template_id": template_id or "",
+            "limit": limit,
+        }
+        links = []
+        if offset:
+            previous = "/sessions?" + urlencode(
+                {**filters, "offset": max(0, offset - limit)}
+            )
+            links.append(
+                '<a href="' + html.escape(previous, quote=True) + '">Previous</a>'
+            )
+        if page["has_more"]:
+            following = "/sessions?" + urlencode({**filters, "offset": offset + limit})
+            links.append(
+                '<a href="' + html.escape(following, quote=True) + '">Next</a>'
+            )
+        if page["truncated"]:
+            links.append("Refine search to see additional matches")
+        navigation = (
+            "<p>"
+            + str(page["total"])
+            + " matching sessions · "
+            + " · ".join(links)
+            + "</p>"
+        )
+        return render_sessions(controls, rows_html, navigation)
+
+    def history_page(q, status, template_id, limit, offset):
+        try:
+            return runtime.store.db_search_sessions(
+                q=q, status=status, template_id=template_id, limit=limit, offset=offset
+            )
+        except ValueError:
+            raise HTTPException(422, "invalid history query")
+
+    @app.get("/api/sessions")
+    async def search_sessions(
+        q: str = Query("", max_length=200),
+        status: str | None = Query(None, max_length=32),
+        template_id: str | None = Query(None, max_length=64),
+        limit: int = Query(25, ge=1, le=100),
+        offset: int = Query(0, ge=0, le=100000),
+    ):
+        return history_page(q, status, template_id, limit, offset)
 
     @app.get("/api/sessions/{session_id}")
     async def get_session(session_id: str):
@@ -134,6 +253,19 @@ def register_routes(app, runtime):
         md.append(
             "Model output below is untrusted Markdown; use a sanitized renderer.\n"
         )
+        md.append("## Provenance\n")
+        provenance = data["provenance"]
+        md.append("Status: " + provenance["status"] + "\n")
+        if provenance["status"] in {"captured", "digest_mismatch"}:
+            md.append("SHA256: " + provenance["sha256"] + "\n")
+            record = {"run": provenance, "calls": data["usage"]["ledger"]}
+            md.append(
+                "    "
+                + json.dumps(record, ensure_ascii=True, indent=2).replace(
+                    "\n", "\n    "
+                )
+                + "\n"
+            )
         md.append("---\n")
         rounds = {}
         for r in data["responses"]:
@@ -327,12 +459,14 @@ Historical ballot rows are preserved as unverified diagnostics; they are not res
         ticket = runtime._reserve_session(session_id)
         queue_position = ticket.queue_position
         try:
-            runtime.store.db_begin_session(
+            runtime.begin_session(
                 session_id,
                 question,
                 status="queued",
                 template_id=template_id,
                 mode="background",
+                member_overrides=member_overrides,
+                image_data_url=image_data_url,
                 options={
                     "force_all": force_all,
                     "skip_round2": skip_round2,
