@@ -3,7 +3,7 @@ from datetime import datetime
 import copy
 
 from agora.evaluation import REVIEW_DIMENSIONS, validate_plan
-from agora.evaluation_evidence import validate_completed_result, validate_provider_evidence
+from agora.evaluation_evidence import validate_completed_result, validate_execution_evidence
 from agora.provenance import content_hash
 
 VERSION = "agora-evaluation-review-1"
@@ -168,7 +168,7 @@ def combine_evidence(envelope, scopes, *, allow_synthetic=False):
         for s in scopes:
             if not isinstance(s, dict) or set(s) != {"budget", "result", "journal", "review"}:
                 _fail()
-            provider = validate_provider_evidence(
+            provider = validate_execution_evidence(
                 envelope, s["budget"], s["result"], s["journal"],
                 allow_synthetic=allow_synthetic,
             )
@@ -179,16 +179,19 @@ def combine_evidence(envelope, scopes, *, allow_synthetic=False):
             checked.append((s, provider, review))
         a, b = checked
         if (a[1]["case_ids"] != ids[:1] or b[1]["case_ids"] != ids[1:]
+                or a[1]["funding_kind"] != b[1]["funding_kind"]
                 or a[0]["budget"]["sha256"] == b[0]["budget"]["sha256"]
                 or a[0]["budget"]["budget"]["run_directory"]
                 == b[0]["budget"]["budget"]["run_directory"]):
             _fail()
 
         journal_outcomes = {}
+        free_quota = a[1]["funding_kind"] == "free-starter-quota"
+        cost_field = "nominal_usage_nusd" if free_quota else "cost_nusd"
         for s, _, _ in checked:
             outcomes = [event for event in s["journal"] if event.get("event") == "outcome"]
             for call, outcome in zip(s["result"]["report"]["calls"], outcomes):
-                journal_outcomes[call["id"]] = outcome["cost_nusd"]
+                journal_outcomes[call["id"]] = outcome[cost_field]
 
         arms = []
         for mode in ("single-model", "ordinary-council", "grounded-council"):
@@ -231,7 +234,8 @@ def combine_evidence(envelope, scopes, *, allow_synthetic=False):
                 "case_ids": list(ids),
                 "submitted_calls": len(call_ids),
                 "recorded_tokens": sum(call["usage"]["total_tokens"] for call in mode_calls),
-                "known_cost_nusd": sum(journal_outcomes[cid] for cid in call_ids),
+                ("known_nominal_usage_nusd" if free_quota else "known_cost_nusd"):
+                    sum(journal_outcomes[cid] for cid in call_ids),
                 "elapsed_seconds": sum(call["elapsed_seconds"] for call in mode_calls),
                 "mechanical_counts": {
                     "resolved_markers": sum(answer["citations"]["resolved_count"] for answer in mode_answers),
@@ -241,11 +245,14 @@ def combine_evidence(envelope, scopes, *, allow_synthetic=False):
             })
         scope_bindings = [
             {"case_ids": pr["case_ids"], "results_sha256": pr["results_sha256"],
-             "review_sha256": s["review"]["sha256"], "budget_sha256": pr["budget_sha256"]}
+             "review_sha256": s["review"]["sha256"], "budget_sha256": pr["budget_sha256"],
+             "funding_kind": pr["funding_kind"]}
             for s, pr, _ in checked
         ]
         return {
-            "version": "agora-evaluation-comparison-1",
+            "version": "agora-evaluation-comparison-2",
+            "funding_kind": a[1]["funding_kind"],
+            "cash_charges_verified": False,
             "synthetic": any(item[1]["synthetic"] for item in checked),
             "scopes": scope_bindings,
             "arms": arms,
@@ -269,8 +276,9 @@ def make_skeptic_plan(envelope, scopes, *, hypothesis, case_ids):
         _fail()
 
     members = {member["id"]: member["model"] for member in plan["members"]}
-    marginal_cost = 0
-    for case_id in case_ids:
+    free_quota = summary["funding_kind"] == "free-starter-quota"
+    marginal_cost = None if free_quota else 0
+    for case_id in ([] if free_quota else case_ids):
         scope = (
             scopes[0]
             if case_id in scopes[0]["result"]["report"]["case_ids"]
@@ -299,6 +307,8 @@ def make_skeptic_plan(envelope, scopes, *, hypothesis, case_ids):
         "retries": 0,
         "marginal_cost_upper_bound_nusd": marginal_cost,
         "marginal_cost_basis": (
+            "Free-quota input and hidden reasoning bounds remain unknown; no token-derived cost upper bound is claimed."
+            if free_quota else
             "Per selected case: manifest max input bound plus 512 output tokens "
             "for Sage and Arbiter; conditional, not a provider quote."
         ),

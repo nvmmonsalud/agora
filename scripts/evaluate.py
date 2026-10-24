@@ -9,8 +9,8 @@ import sys
 
 from agora.evaluation import Completion, execute_plan, export_evidence, make_plan, validate_plan
 from agora.evaluation_budget import draft_budget, preflight
+from agora.evaluation_free_budget import draft_free_budget, free_preflight
 from agora.evaluation_provider import execution_readiness
-from agora.evaluation_evidence import validate_completed_result, validate_provider_evidence
 from agora.evaluation_review import make_review, validate_review, combine_evidence
 from agora.provenance import canonical
 from scripts.check_evaluation import CORPUS
@@ -73,6 +73,14 @@ def main(argv=None):
     pre = sub.add_parser("preflight", help="report budget gates without account/network access")
     pre.add_argument("--plan", required=True, type=Path)
     pre.add_argument("--budget", required=True, type=Path)
+    free_budget = sub.add_parser("free-budget", help="create a blocked free-quota draft; never approves spending")
+    free_budget.add_argument("--plan", required=True, type=Path)
+    free_budget.add_argument("--stage", choices=("canary", "remaining"), default="canary")
+    free_budget.add_argument("--run-directory", required=True, type=Path)
+    free_budget.add_argument("--output", required=True, type=Path)
+    free_pre = sub.add_parser("free-preflight", help="report free-quota gates without account/network access")
+    free_pre.add_argument("--plan", required=True, type=Path)
+    free_pre.add_argument("--budget", required=True, type=Path)
     readiness = sub.add_parser("readiness", help="inspect offline execution blockers; cannot enable live execution")
     readiness.add_argument("--plan", required=True, type=Path)
     readiness.add_argument("--budget", required=True, type=Path)
@@ -114,15 +122,17 @@ def main(argv=None):
                 run_plan, scope = read_scope(args.directory, getattr(args, "review", None) if args.command == "check-review" else None)
                 if run_plan != envelope:
                     raise ValueError("invalid evaluation artifact")
+                from agora.evaluation_evidence import validate_execution_evidence
+                provider = validate_execution_evidence(
+                    envelope, scope["budget"], scope["result"], scope["journal"],
+                    allow_synthetic=args.allow_synthetic,
+                )
                 if args.command == "inspect-run":
-                    provider = validate_provider_evidence(envelope, scope["budget"], scope["result"], scope["journal"], allow_synthetic=args.allow_synthetic)
                     print(canonical({"status": "valid", **provider, "synthetic_inspection": provider["synthetic"]}))
                 elif args.command == "review-template":
-                    validate_completed_result(envelope, scope["result"], allow_synthetic=args.allow_synthetic)
                     write_new_json(args.output, make_review(envelope, scope["result"]))
                     print(canonical({"status": "created", "synthetic": scope["result"]["report"]["synthetic"], "model_runs": 0}))
                 else:
-                    validate_provider_evidence(envelope, scope["budget"], scope["result"], scope["journal"], allow_synthetic=args.allow_synthetic)
                     checked = validate_review(envelope, scope["result"], scope["review"], allow_synthetic=args.allow_synthetic)
                     print(canonical({"status": "reviewed", "synthetic": checked["synthetic"], "review_sha256": scope["review"]["sha256"], "model_runs": 0}))
             else:
@@ -133,6 +143,13 @@ def main(argv=None):
                 summary = combine_evidence(envelope, [canary, remaining], allow_synthetic=args.allow_synthetic)
                 write_new_json(args.output, summary)
                 print(canonical({"status": "combined", "synthetic": summary["synthetic"], "model_runs": 0}))
+        elif args.command == "free-budget":
+            budget = draft_free_budget(envelope, args.run_directory, stage=args.stage)
+            write_new_json(args.output, budget)
+            print(canonical(free_preflight(envelope, budget)))
+        elif args.command == "free-preflight":
+            budget = read_json(args.budget)
+            print(canonical(free_preflight(envelope, budget)))
         elif args.command == "budget":
             budget = draft_budget(envelope, args.run_directory, case_ids=args.cases)
             write_new_json(args.output, budget)

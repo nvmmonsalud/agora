@@ -33,6 +33,11 @@ never run it as an offline check. Never send live Telegram notices during tests.
 - `evaluation_review.py` validates independent quote-anchored review artifacts,
   combines the three experimental arms, and gates skeptic planning/M4 decisions
   on reviewed baseline evidence. It does not generate semantic verdicts.
+- `evaluation_free_budget.py`/`evaluation_free_provider.py` implement the separate
+  conditional included-Free-quota contract. `evaluation_free_evidence.py`
+  validates its journal and preceding canary review. Nominal usage is not a
+  verified cash bill; private funding/key evidence and exact scope approval are
+  caller inputs. Keep the paid adapter's accounting gates unchanged.
 
 - `app.py` exports `create_app` and the ASGI app, and launches localhost Uvicorn.
 - `agora/application.py` composes the app. Explicit Settings/Runtime/Store injection

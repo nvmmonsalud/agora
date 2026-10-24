@@ -177,3 +177,13 @@ automated quality score. Synthetic evidence needs explicit inspection opt-in and
 cannot open skeptic/M4 baseline gates. See the
 [operator workflow](../docs/evaluation-evidence.md) and
 [frozen evidence contract](../docs/milestones/2026-10-24-evaluation-evidence.md).
+
+## Conditional included-Free-quota contract
+
+The separate `free-budget`/`free-preflight` commands prepare a blocked funding
+contract with truthful unknown input/reasoning/cash-cap disclosures. Its explicit
+Python adapter requires fresh private account/key evidence, exact digest approval
+and explicit acceptance of the prepaid-funding assumption. It preserves the
+13-call canary/91-call remaining split and requires the actual independently
+reviewed canary before the remaining scope. It never purchases credits or changes
+billing. See [Free-quota execution](../docs/free-quota-execution.md).

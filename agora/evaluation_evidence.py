@@ -292,3 +292,20 @@ def validate_provider_evidence(envelope, budget_envelope, result, journal, *, al
                     "Mechanical citation checks do not establish source support or factual truth."]}
     except Exception:
         _fail()
+
+
+def validate_execution_evidence(envelope, budget_envelope, result, journal, *, allow_synthetic=False):
+    """Dispatch explicit funding contracts without treating Free usage as paid cost."""
+    if not isinstance(budget_envelope, dict) or not isinstance(budget_envelope.get("budget"), dict):
+        _fail()
+    version = budget_envelope["budget"].get("version")
+    if version == "agora-free-quota-budget-1":
+        from agora.evaluation_free_evidence import validate_free_provider_evidence
+        return validate_free_provider_evidence(
+            envelope, budget_envelope, result, journal, allow_synthetic=allow_synthetic,
+        )
+    if type(version) is int and version == 1:
+        return {**validate_provider_evidence(
+            envelope, budget_envelope, result, journal, allow_synthetic=allow_synthetic,
+        ), "funding_kind": "token-credits", "cash_charges_verified": False}
+    _fail()

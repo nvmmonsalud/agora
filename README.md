@@ -623,6 +623,9 @@ The offline `readiness` command reports actionable execution blockers separately
 from manifest readiness; see [provider preparation](docs/provider-execution.md).
 After execution, [artifact inspection and independent review](docs/evaluation-evidence.md)
 validate protocol/accounting coherence and combine reviewed scopes by experimental arm.
-The provider adapter requires an exact approved digest and verified account/token accounting; no
+The paid-credit adapter requires an exact approved digest and verified account/token accounting; no
 production counters or live CLI are shipped. Empirical model comparisons and
 optional skeptic experiments remain future work.
+A separate [conditional Free-quota adapter](docs/free-quota-execution.md) requires
+fresh private funding/key evidence and exact approval of its residual funding
+assumption. It records nominal usage separately from unverified cash charges.
