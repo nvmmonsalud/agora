@@ -5,10 +5,13 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import sys
 
 from agora.evaluation import Completion, execute_plan, export_evidence, make_plan, validate_plan
 from agora.evaluation_budget import draft_budget, preflight
 from agora.evaluation_provider import execution_readiness
+from agora.evaluation_evidence import validate_completed_result, validate_provider_evidence
+from agora.evaluation_review import make_review, validate_review, combine_evidence
 from agora.provenance import canonical
 from scripts.check_evaluation import CORPUS
 
@@ -22,6 +25,34 @@ def write_new_json(path, value):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(value, ensure_ascii=False, indent=2) + "\n")
+
+
+MAX_JSON_ARTIFACT = 32 * 1024 * 1024
+MAX_JOURNAL = 64 * 1024 * 1024
+
+
+def read_json(path):
+    with Path(path).open("rb") as handle:
+        raw = handle.read(MAX_JSON_ARTIFACT + 1)
+    if len(raw) > MAX_JSON_ARTIFACT:
+        raise ValueError("invalid evaluation artifact")
+    return json.loads(raw)
+
+
+def read_scope(directory, review_path=None):
+    directory = Path(directory)
+    evidence_dir = directory / "evidence"
+    plan = read_json(evidence_dir / "plan.json")
+    result = read_json(evidence_dir / "results.json")
+    budget = read_json(directory / "budget.json")
+    journal_path = directory / "calls.jsonl"
+    with journal_path.open("rb") as handle:
+        raw_journal = handle.read(MAX_JOURNAL + 1)
+    if len(raw_journal) > MAX_JOURNAL:
+        raise ValueError("invalid evaluation artifact")
+    journal = [json.loads(line) for line in raw_journal.decode("utf-8").splitlines()]
+    review = read_json(review_path) if review_path else None
+    return plan, {"budget": budget, "result": result, "journal": journal, "review": review}
 
 
 def main(argv=None):
@@ -45,16 +76,63 @@ def main(argv=None):
     readiness = sub.add_parser("readiness", help="inspect offline execution blockers; cannot enable live execution")
     readiness.add_argument("--plan", required=True, type=Path)
     readiness.add_argument("--budget", required=True, type=Path)
+    inspect = sub.add_parser("inspect-run", help="validate a fixed provider export without account access")
+    inspect.add_argument("--directory", required=True, type=Path)
+    inspect.add_argument("--allow-synthetic", action="store_true")
+    template = sub.add_parser("review-template", help="create a new unscored independent-review form")
+    template.add_argument("--directory", required=True, type=Path)
+    template.add_argument("--output", required=True, type=Path)
+    template.add_argument("--allow-synthetic", action="store_true")
+    check_review = sub.add_parser("check-review", help="validate a completed independent review")
+    check_review.add_argument("--directory", required=True, type=Path)
+    check_review.add_argument("--review", required=True, type=Path)
+    check_review.add_argument("--allow-synthetic", action="store_true")
+    compare = sub.add_parser("compare", help="combine reviewed canary and remaining scopes")
+    compare.add_argument("--canary", required=True, type=Path)
+    compare.add_argument("--canary-review", required=True, type=Path)
+    compare.add_argument("--remaining", required=True, type=Path)
+    compare.add_argument("--remaining-review", required=True, type=Path)
+    compare.add_argument("--output", required=True, type=Path)
+    compare.add_argument("--allow-synthetic", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "plan":
         envelope = make_plan(json.loads(CORPUS.read_text(encoding="utf-8")))
         write_new_json(args.output, envelope)
         print(canonical({"plan_sha256": envelope["sha256"], "model_runs": 0, "live_enabled": False}))
     else:
-        envelope = json.loads(args.plan.read_text(encoding="utf-8"))
+        if args.command in {"inspect-run", "review-template", "check-review"}:
+            envelope = read_json(args.directory / "evidence" / "plan.json")
+        elif args.command == "compare":
+            envelope = read_json(args.canary / "evidence" / "plan.json")
+        else:
+            envelope = read_json(args.plan)
         validate_plan(envelope)
-        if args.command == "check":
-            print(canonical({"status": "passed", "plan_sha256": envelope["sha256"], "model_runs": 0}))
+        if args.command in {"check", "inspect-run", "review-template", "check-review", "compare"}:
+            if args.command == "check":
+                print(canonical({"status": "passed", "plan_sha256": envelope["sha256"], "model_runs": 0}))
+            elif args.command in {"inspect-run", "review-template", "check-review"}:
+                run_plan, scope = read_scope(args.directory, getattr(args, "review", None) if args.command == "check-review" else None)
+                if run_plan != envelope:
+                    raise ValueError("invalid evaluation artifact")
+                if args.command == "inspect-run":
+                    provider = validate_provider_evidence(envelope, scope["budget"], scope["result"], scope["journal"], allow_synthetic=args.allow_synthetic)
+                    print(canonical({"status": "valid", **provider, "synthetic_inspection": provider["synthetic"]}))
+                elif args.command == "review-template":
+                    validate_completed_result(envelope, scope["result"], allow_synthetic=args.allow_synthetic)
+                    write_new_json(args.output, make_review(envelope, scope["result"]))
+                    print(canonical({"status": "created", "synthetic": scope["result"]["report"]["synthetic"], "model_runs": 0}))
+                else:
+                    validate_provider_evidence(envelope, scope["budget"], scope["result"], scope["journal"], allow_synthetic=args.allow_synthetic)
+                    checked = validate_review(envelope, scope["result"], scope["review"], allow_synthetic=args.allow_synthetic)
+                    print(canonical({"status": "reviewed", "synthetic": checked["synthetic"], "review_sha256": scope["review"]["sha256"], "model_runs": 0}))
+            else:
+                canary_plan, canary = read_scope(args.canary, args.canary_review)
+                remaining_plan, remaining = read_scope(args.remaining, args.remaining_review)
+                if canary_plan != envelope or remaining_plan != envelope:
+                    raise ValueError("invalid evaluation artifact")
+                summary = combine_evidence(envelope, [canary, remaining], allow_synthetic=args.allow_synthetic)
+                write_new_json(args.output, summary)
+                print(canonical({"status": "combined", "synthetic": summary["synthetic"], "model_runs": 0}))
         elif args.command == "budget":
             budget = draft_budget(envelope, args.run_directory, case_ids=args.cases)
             write_new_json(args.output, budget)
@@ -79,4 +157,8 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        print("invalid evaluation artifact or command", file=sys.stderr)
+        raise SystemExit(2)

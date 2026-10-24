@@ -621,6 +621,8 @@ review templates with `python -m scripts.evaluate`. Offline `budget`/`preflight`
 commands prepare a separate allowance for the guarded Python provider adapter.
 The offline `readiness` command reports actionable execution blockers separately
 from manifest readiness; see [provider preparation](docs/provider-execution.md).
-It requires an exact approved digest and verified account/token accounting; no
+After execution, [artifact inspection and independent review](docs/evaluation-evidence.md)
+validate protocol/accounting coherence and combine reviewed scopes by experimental arm.
+The provider adapter requires an exact approved digest and verified account/token accounting; no
 production counters or live CLI are shipped. Empirical model comparisons and
 optional skeptic experiments remain future work.

@@ -22,11 +22,17 @@ never run it as an offline check. Never send live Telegram notices during tests.
 
 - `agora/evaluation.py` owns the offline M3.3 experiment protocol and evidence;
   `evaluation_corpus.py` validates fixtures; `scripts/evaluate.py` exposes only
-  plan/check/fake/budget/preflight/readiness commands. `evaluation_budget.py` owns blocked
+  offline preparation, inspection and review commands. `evaluation_budget.py` owns blocked
   drafts and offline gates; `evaluation_provider.py` owns the guarded, explicit
   Python provider API and read-only execution dependency inspection. No live CLI,
   key loading, verified production counters or
   semantic grading is delivered. Tests use fake counters/HTTP transports only.
+- `evaluation_evidence.py` validates completed protocol/provider artifacts and
+  historical accounting coherence; hashes and transport declarations are not
+  authenticity or production-account verification.
+- `evaluation_review.py` validates independent quote-anchored review artifacts,
+  combines the three experimental arms, and gates skeptic planning/M4 decisions
+  on reviewed baseline evidence. It does not generate semantic verdicts.
 
 - `app.py` exports `create_app` and the ASGI app, and launches localhost Uvicorn.
 - `agora/application.py` composes the app. Explicit Settings/Runtime/Store injection

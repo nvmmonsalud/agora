@@ -126,7 +126,13 @@ class BudgetedOllama:
             json.dumps(budget_envelope, indent=2) + "\n", encoding="utf-8"
         )
         self._journal_path = self.directory / "calls.jsonl"
-        self._journal({"event": "budget", "budget_sha256": budget_envelope["sha256"],
+        self.transport_kind = "custom" if transport is not None else "direct-http"
+        self.synthetic = transport is not None
+        self.started_at = utc_now().isoformat()
+        self._journal({"event": "budget", "version": 1,
+                       "transport_kind": self.transport_kind,
+                       "synthetic": self.synthetic, "started_at": self.started_at,
+                       "budget_sha256": budget_envelope["sha256"],
                        "plan_sha256": envelope["sha256"]})
         self._client = httpx.AsyncClient(
             headers={"Authorization": "Bearer " + api_key},
@@ -187,6 +193,10 @@ class BudgetedOllama:
                 raise EvaluationRefusal("tokenizer_invalid")
             if count > self.budget.max_input_tokens:
                 raise EvaluationRefusal("input_limit")
+            # Counting may take time. Do not start a provider request under an
+            # expired manifest even when the initial pre-count check passed.
+            if utc_now() >= _timestamp(self.budget.expires_at):
+                raise EvaluationRefusal("adapter_stopped")
             reserve = (count * config.input_nusd_per_token
                        + wire["max_tokens"] * config.output_nusd_per_token)
             if self.accounted_nusd + reserve > self.budget.allowance_nusd:
@@ -198,6 +208,7 @@ class BudgetedOllama:
                 "input_token_bound": count, "counter_id": config.counter_id,
                 "reserved_nusd": reserve, "cost_nusd": None,
                 "status": "reserved", "response": None,
+                "reserved_at": utc_now().isoformat(),
             }
             # If this fails, no HTTP attempt has started. Never release uncertainty
             # after submission until its reconciled outcome is durably journaled.
