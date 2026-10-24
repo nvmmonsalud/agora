@@ -66,9 +66,11 @@ The fake path is for harness and evidence-format checks. It does not assess
 answer quality. Synthetic evidence is labeled as synthetic and must not be
 presented as model or provider behavior.
 
-Paid-credit and Free-quota budget creation and reading reject V3. No V3 live
-budget, runtime adapter, production setting, or automatic provider call is
-included. Do not use V3 for live inference through these interfaces.
+The generic V3 plan above remains rejected by paid-credit and Free-quota budgets.
+A separate [registered fresh-study contract](evaluation-remediation-validation.md)
+supports narrowly scoped FreeBudgetV3 drafts only for its exact corpus and
+preregistration. It does not enable production policies or authorize provider
+calls. Paid-credit V3 remains unsupported.
 
 ## What this candidate establishes
 

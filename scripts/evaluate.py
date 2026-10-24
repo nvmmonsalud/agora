@@ -62,7 +62,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser("plan", help="freeze the offline comparison plan")
     plan.add_argument("--output", required=True, type=Path)
-    plan.add_argument("--protocol-version", choices=SUPPORTED_VERSIONS, default=VERSION)
+    plan.add_argument("--protocol-version", choices=SUPPORTED_VERSIONS)
+    plan.add_argument("--profile", choices=("remediation-v3",), help="freeze the registered fresh V3 study")
     run = sub.add_parser("fake", help="exercise a saved plan with synthetic completions")
     run.add_argument("--plan", required=True, type=Path)
     run.add_argument("--output", required=True, type=Path)
@@ -81,6 +82,9 @@ def main(argv=None):
     free_budget.add_argument("--stage", choices=("canary", "remaining"), default="canary")
     free_budget.add_argument("--run-directory", required=True, type=Path)
     free_budget.add_argument("--output", required=True, type=Path)
+    free_budget.add_argument("--canary", type=Path)
+    free_budget.add_argument("--canary-review", type=Path)
+    free_budget.add_argument("--allow-synthetic", action="store_true")
     free_pre = sub.add_parser("free-preflight", help="report free-quota gates without account/network access")
     free_pre.add_argument("--plan", required=True, type=Path)
     free_pre.add_argument("--budget", required=True, type=Path)
@@ -98,6 +102,12 @@ def main(argv=None):
     check_review.add_argument("--directory", required=True, type=Path)
     check_review.add_argument("--review", required=True, type=Path)
     check_review.add_argument("--allow-synthetic", action="store_true")
+    acceptance = sub.add_parser("study-acceptance", help="check preregistered hard criteria; never authorizes inference")
+    acceptance.add_argument("--plan", required=True, type=Path)
+    acceptance.add_argument("--results", required=True, type=Path)
+    acceptance.add_argument("--review", required=True, type=Path)
+    acceptance.add_argument("--output", type=Path)
+    acceptance.add_argument("--allow-synthetic", action="store_true")
     compare = sub.add_parser("compare", help="combine reviewed canary and remaining scopes")
     compare.add_argument("--canary", required=True, type=Path)
     compare.add_argument("--canary-review", required=True, type=Path)
@@ -107,9 +117,18 @@ def main(argv=None):
     compare.add_argument("--allow-synthetic", action="store_true")
     args = parser.parse_args(argv)
     if args.command == "plan":
+        corpus_path = CORPUS
+        protocol_version = args.protocol_version or VERSION
+        if args.profile:
+            from agora.evaluation import VERSION_V3
+            from agora.evaluation_validation_profile import validate_registered_corpus
+            if args.protocol_version is not None and args.protocol_version != VERSION_V3:
+                raise ValueError("profile requires protocol V3")
+            corpus_path = CORPUS.with_name("remediation_cases_v3.json")
+            protocol_version = VERSION_V3
+            validate_registered_corpus(read_json(corpus_path))
         envelope = make_plan(
-            json.loads(CORPUS.read_text(encoding="utf-8")),
-            protocol_version=args.protocol_version,
+            read_json(corpus_path), protocol_version=protocol_version,
         )
         write_new_json(args.output, envelope)
         print(canonical({"plan_sha256": envelope["sha256"], "model_runs": 0, "live_enabled": False}))
@@ -121,7 +140,18 @@ def main(argv=None):
         else:
             envelope = read_json(args.plan)
         validate_plan(envelope)
-        if args.command in {"check", "inspect-run", "review-template", "check-review", "compare"}:
+        if args.command == "study-acceptance":
+            from agora.evaluation_validation import study_acceptance_report
+            summary = study_acceptance_report(
+                envelope, read_json(args.results), read_json(args.review),
+                allow_synthetic=args.allow_synthetic,
+            )
+            if args.output:
+                write_new_json(args.output, summary)
+            print(canonical(summary))
+            if summary["acceptance"]["status"] != "passed":
+                raise SystemExit(1)
+        elif args.command in {"check", "inspect-run", "review-template", "check-review", "compare"}:
             if args.command == "check":
                 print(canonical({"status": "passed", "plan_sha256": envelope["sha256"], "model_runs": 0}))
             elif args.command in {"inspect-run", "review-template", "check-review"}:
@@ -150,7 +180,17 @@ def main(argv=None):
                 write_new_json(args.output, summary)
                 print(canonical({"status": "combined", "synthetic": summary["synthetic"], "model_runs": 0}))
         elif args.command == "free-budget":
-            budget = draft_free_budget(envelope, args.run_directory, stage=args.stage)
+            evidence = None
+            if args.canary is not None or args.canary_review is not None:
+                if args.stage != "remaining" or args.canary is None or args.canary_review is None:
+                    raise ValueError("remaining stage requires both canary paths")
+                canary_plan, evidence = read_scope(args.canary, args.canary_review)
+                if canary_plan != envelope:
+                    raise ValueError("invalid canary plan")
+            budget = draft_free_budget(
+                envelope, args.run_directory, stage=args.stage,
+                canary_evidence=evidence, allow_synthetic=args.allow_synthetic,
+            )
             write_new_json(args.output, budget)
             print(canonical(free_preflight(envelope, budget)))
         elif args.command == "free-preflight":

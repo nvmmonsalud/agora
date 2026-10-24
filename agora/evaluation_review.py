@@ -249,7 +249,7 @@ def combine_evidence(envelope, scopes, *, allow_synthetic=False):
              "funding_kind": pr["funding_kind"]}
             for s, pr, _ in checked
         ]
-        return {
+        summary = {
             "version": "agora-evaluation-comparison-2",
             "funding_kind": a[1]["funding_kind"],
             "cash_charges_verified": False,
@@ -259,6 +259,19 @@ def combine_evidence(envelope, scopes, *, allow_synthetic=False):
             "quality_statement": "Quality conclusions require independent semantic judgment; mechanical counts are not scores.",
             "assurance_limits": a[1]["assurance_limits"],
         }
+        if plan["version"] == "agora-evaluation-3" and "preregistration" in plan["corpus"]:
+            from agora.evaluation_validation import study_acceptance_report
+            from agora.evaluation_validation_profile import PROFILE_ID, PREREGISTRATION_SHA256
+            summary.update(version="agora-evaluation-comparison-3", profile_id=PROFILE_ID,
+                           preregistration_sha256=PREREGISTRATION_SHA256)
+            summary["study_acceptance"] = [
+                study_acceptance_report(
+                    envelope, scope["result"], scope["review"],
+                    allow_synthetic=allow_synthetic,
+                )
+                for scope, _, _ in checked
+            ]
+        return summary
     except Exception:
         _fail()
 
@@ -373,6 +386,11 @@ def validate_m4_decision(envelope, scopes, decision):
         and bool(decision["rationale"].strip())
     )
     if not valid_assessor or not valid_attestation or not valid_skeptic_decision or not valid_m4_decision:
+        _fail()
+    if (summary["version"] == "agora-evaluation-comparison-3"
+            and decision["decision"] == "proceed"
+            and any(item["acceptance"]["status"] != "passed"
+                    for item in summary["study_acceptance"])):
         _fail()
 
     allowed = {

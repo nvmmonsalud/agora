@@ -305,7 +305,9 @@ def validate_execution_evidence(envelope, budget_envelope, result, journal, *, a
     if not isinstance(budget_envelope, dict) or not isinstance(budget_envelope.get("budget"), dict):
         _fail()
     version = budget_envelope["budget"].get("version")
-    if type(version) is str and version in {"agora-free-quota-budget-1", "agora-free-quota-budget-2"}:
+    if type(version) is str and version in {
+        "agora-free-quota-budget-1", "agora-free-quota-budget-2", "agora-free-quota-budget-3",
+    }:
         from agora.evaluation_free_evidence import validate_free_provider_evidence
         return validate_free_provider_evidence(
             envelope, budget_envelope, result, journal, allow_synthetic=allow_synthetic,

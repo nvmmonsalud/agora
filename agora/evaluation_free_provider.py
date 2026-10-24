@@ -226,7 +226,7 @@ class FreeQuotaOllama:
                         "invalid_answer", prompt_tokens=counts[0],
                         completion_tokens=counts[1], total_tokens=counts[2],
                     )
-                if self.envelope["plan"]["version"] == "agora-evaluation-2":
+                if self.envelope["plan"]["protocol"].get("finish_policy") == "require-stop":
                     finish_reason = choices[0].get("finish_reason")
                     if finish_reason == "length":
                         reason = "length_truncated_answer" if text.strip() else "empty_final_at_output_limit"

@@ -191,6 +191,11 @@ billing. See [Free-quota execution](../docs/free-quota-execution.md).
 ## Offline policy candidate
 
 Explicit protocol V3 captures the separately versioned remediation policies.
-The shipped live budget adapters reject it. Synthetic checks establish request,
-parser and artifact mechanics only; they do not improve or replace the actual V2
-ratings or the M4 hold. See the [candidate guide](../docs/evaluation-policy-remediation.md).
+Generic V3 plans remain unsupported by live budgets. A separately
+[registered fresh study](../docs/evaluation-remediation-validation.md) adds a
+fixed synthetic corpus, preregistered hard acceptance criteria and a narrow
+FreeBudgetV3 contract. Its remaining draft requires a completed independently
+reviewed canary meeting semantic and canonical-generation requirements. Paid V3
+remains refused. Synthetic checks establish request, parser and artifact
+mechanics only; they do not improve or replace the actual V2 ratings or M4 hold.
+See the [candidate guide](../docs/evaluation-policy-remediation.md).

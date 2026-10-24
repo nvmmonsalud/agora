@@ -10,12 +10,16 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from agora.evaluation import VERSION as PROTOCOL_V1, VERSION_V2 as PROTOCOL_V2, validate_plan
+from agora.evaluation import (
+    VERSION as PROTOCOL_V1, VERSION_V2 as PROTOCOL_V2,
+    VERSION_V3 as PROTOCOL_V3, validate_plan,
+)
 from agora.evaluation_budget import DRAFT_MODELS, ENDPOINT, NUSD_PER_USD, PRICE_REFERENCE
 from agora.provenance import content_hash
 
 VERSION = "agora-free-quota-budget-1"
 VERSION_V2 = "agora-free-quota-budget-2"
+VERSION_V3 = "agora-free-quota-budget-3"
 ACCOUNT_MODE = "free-starter-quota"
 FUNDING_ASSUMPTION = (
     "Conditional prepaid-funding interpretation: with a freshly observed Free account, zero purchased balance, and auto-reload disabled, no additional cash charge is expected under the ordinary prepaid interpretation. Provider terms do not explicitly establish Free-only overdraft or fallback-charge behavior; provider-side cash cap is unverified."
@@ -77,6 +81,11 @@ class FreeBudgetV2(FreeBudget):
     max_requested_output_tokens: int = Field(ge=1, le=294912)
 
 
+class FreeBudgetV3(FreeBudgetV2):
+    version: Literal["agora-free-quota-budget-3"] = VERSION_V3
+    preregistration_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -127,7 +136,12 @@ def _strict_literal_types(payload):
 
 def _validate(payload):
     _strict_literal_types(payload)
-    model = FreeBudgetV2 if isinstance(payload, dict) and payload.get("version") == VERSION_V2 else FreeBudget
+    if isinstance(payload, dict) and payload.get("version") == VERSION_V3:
+        model = FreeBudgetV3
+    elif isinstance(payload, dict) and payload.get("version") == VERSION_V2:
+        model = FreeBudgetV2
+    else:
+        model = FreeBudget
     try:
         budget = model.model_validate(payload)
     except (ValidationError, TypeError, ValueError):
@@ -162,11 +176,41 @@ def _scope(plan, stage):
     raise ValueError("invalid free budget stage")
 
 
-def draft_free_budget(envelope, run_directory, *, stage="canary", now=None):
+def _registered_preregistration(plan):
+    from agora.evaluation_validation_profile import (
+        CORPUS_SHA256, PREREGISTRATION_SHA256, PROFILE_ID, REGISTERED_PLAN_SHA256,
+        validate_registered_corpus,
+    )
+
+    corpus = plan["corpus"]
+    try:
+        preregistration = validate_registered_corpus(corpus)
+        if (content_hash(plan) != REGISTERED_PLAN_SHA256
+                or not isinstance(preregistration, dict)
+                or preregistration.get("version") != PROFILE_ID
+                or content_hash(preregistration) != PREREGISTRATION_SHA256
+                or content_hash(corpus) != CORPUS_SHA256):
+            raise ValueError("unsupported registered study")
+    except (KeyError, TypeError, ValueError):
+        raise ValueError("unsupported free execution protocol; offline candidate only") from None
+    return PREREGISTRATION_SHA256
+
+
+def draft_free_budget(envelope, run_directory, *, stage="canary", now=None,
+                      canary_evidence=None, allow_synthetic=False):
     plan = validate_plan(envelope)
-    if plan["version"] not in (PROTOCOL_V1, PROTOCOL_V2):
+    if plan["version"] not in (PROTOCOL_V1, PROTOCOL_V2, PROTOCOL_V3):
         raise ValueError("unsupported free execution protocol; offline candidate only")
-    budget_model = FreeBudgetV2 if plan["version"] == PROTOCOL_V2 else FreeBudget
+    preregistration_sha256 = None
+    if plan["version"] == PROTOCOL_V3:
+        preregistration_sha256 = _registered_preregistration(plan)
+        if type(allow_synthetic) is not bool:
+            raise ValueError("synthetic evidence label required")
+    budget_model = {
+        PROTOCOL_V1: FreeBudget,
+        PROTOCOL_V2: FreeBudgetV2,
+        PROTOCOL_V3: FreeBudgetV3,
+    }[plan["version"]]
     cases = _scope(plan, stage)
     models = {}
     for member in plan["members"]:
@@ -175,21 +219,54 @@ def draft_free_budget(envelope, run_directory, *, stage="canary", now=None):
             wire_model=wire, nominal_input_nusd_per_token=input_rate,
             nominal_output_nusd_per_token=output_rate,
         ).model_dump()
+    claims = {}
+    if plan["version"] == PROTOCOL_V3 and stage == "remaining":
+        if (not isinstance(canary_evidence, dict)
+                or set(canary_evidence) != {"budget", "result", "journal", "review"}):
+            raise ValueError("registered V3 remaining scope requires accepted canary evidence")
+        try:
+            canary_budget = canary_evidence["budget"]
+            canary_result = canary_evidence["result"]
+            canary_review = canary_evidence["review"]
+            claims = {
+                "canary_review_verified": True,
+                "canary_budget_sha256": canary_budget["sha256"],
+                "canary_results_sha256": canary_result["sha256"],
+                "canary_review_sha256": canary_review["sha256"],
+                "canary_review_reference": (
+                    "Validated canary review artifact SHA-256 "
+                    + canary_review["sha256"]
+                ),
+            }
+        except (KeyError, TypeError):
+            raise ValueError("registered V3 remaining scope requires accepted canary evidence") from None
     payload = budget_model(
-        version=VERSION_V2 if budget_model is FreeBudgetV2 else VERSION,
+        version=budget_model.model_fields["version"].default,
         plan_sha256=envelope["sha256"], stage=stage, case_ids=cases,
         run_directory=str(Path(run_directory).resolve()),
         max_calls=len(cases) * 13,
         max_requested_output_tokens=len(cases) * plan["limits"]["max_requested_output_tokens"] // len(plan["corpus"]["cases"]),
         expires_at=((now or utc_now()) + timedelta(hours=1)).isoformat(), models=models,
+        **({"preregistration_sha256": preregistration_sha256} if preregistration_sha256 else {}),
+        **claims,
     ).model_dump()
-    return seal_free_budget(payload)
+    drafted = seal_free_budget(payload)
+    if plan["version"] == PROTOCOL_V3 and stage == "remaining":
+        from agora.evaluation_free_evidence import validate_free_canary
+
+        validate_free_canary(
+            envelope, drafted, canary_evidence, allow_synthetic=allow_synthetic,
+        )
+    return drafted
 
 
 def read_free_budget(envelope, budget_envelope):
     plan = validate_plan(envelope)
-    if plan["version"] not in (PROTOCOL_V1, PROTOCOL_V2):
+    if plan["version"] not in (PROTOCOL_V1, PROTOCOL_V2, PROTOCOL_V3):
         raise ValueError("unsupported free execution protocol; offline candidate only")
+    expected_preregistration_sha256 = (
+        _registered_preregistration(plan) if plan["version"] == PROTOCOL_V3 else None
+    )
     if not isinstance(budget_envelope, dict) or set(budget_envelope) != {"sha256", "budget"}:
         raise ValueError("invalid free budget envelope")
     payload = budget_envelope["budget"]
@@ -197,12 +274,19 @@ def read_free_budget(envelope, budget_envelope):
     if type(budget_envelope["sha256"]) is not str or budget_envelope["sha256"] != content_hash(payload):
         raise ValueError("free budget digest mismatch")
     scope = _scope(plan, budget.stage)
+    expected_budget_version = {
+        PROTOCOL_V1: VERSION,
+        PROTOCOL_V2: VERSION_V2,
+        PROTOCOL_V3: VERSION_V3,
+    }[plan["version"]]
     if (budget.plan_sha256 != envelope["sha256"] or budget.case_ids != scope
             or set(budget.models) != {member["model"] for member in plan["members"]}
             or budget.max_calls != len(scope) * 13
             or budget.max_requested_output_tokens != len(scope) * (
                 plan["limits"]["max_requested_output_tokens"] // len(plan["corpus"]["cases"])
-            ) or (plan["version"] == PROTOCOL_V2) != (budget.version == VERSION_V2)):
+            ) or budget.version != expected_budget_version
+            or (plan["version"] == PROTOCOL_V3
+                and budget.preregistration_sha256 != expected_preregistration_sha256)):
         raise ValueError("free budget does not match frozen plan/scope")
     if (budget.stage == "canary"
             and (budget.canary_review_verified is not False

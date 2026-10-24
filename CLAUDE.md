@@ -45,7 +45,11 @@ never run it as an offline check. Never send live Telegram notices during tests.
 - Explicit V3 is an offline policy candidate using leaf `remediation_policies.py`;
   production source/citation defaults stay legacy. Citation policy V2 preserves
   raw markers/hashes and reports noncanonical wrappers without asserting coverage
-  or compliance. Live budget adapters reject V3 pending a new reviewed contract.
+  or compliance. Only the exact fresh corpus/profile registered in
+  `evaluation_validation_profile.py` supports FreeBudgetV3; generic V3 and paid
+  V3 remain refused. `evaluation_validation.py` checks independently reviewed
+  hard criteria plus raw no-echo/canonical-marker requirements before any V3
+  remaining draft or execution. No new inference without a fresh exact grant.
 
 - `app.py` exports `create_app` and the ASGI app, and launches localhost Uvicorn.
 - `agora/application.py` composes the app. Explicit Settings/Runtime/Store injection

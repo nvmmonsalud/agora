@@ -2,7 +2,7 @@
 
 import json
 
-from agora.evaluation import validate_plan
+from agora.evaluation import VERSION_V3, validate_plan
 from agora.evaluation_evidence import validate_completed_result
 from agora.evaluation_free_budget import _timestamp, free_preflight, read_free_budget
 from agora.provenance import content_hash
@@ -167,6 +167,13 @@ def validate_free_canary(envelope, remaining_budget_envelope, evidence, *, allow
                 or remaining.canary_review_sha256 != evidence["review"]["sha256"]
                 or not remaining.canary_review_reference.strip()):
             _fail()
+        if validate_plan(envelope)["version"] == VERSION_V3:
+            from agora.evaluation_validation import validate_study_acceptance
+
+            summary["registered_study_acceptance"] = validate_study_acceptance(
+                envelope, evidence["result"], evidence["review"],
+                allow_synthetic=allow_synthetic,
+            )
         return summary
     except Exception:
         _fail()

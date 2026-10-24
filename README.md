@@ -633,4 +633,8 @@ The explicit [V2 protocol](docs/evaluation-protocol-v2.md) adds reasoning headro
 and strict finish handling while preserving V1 history; it needs a new exact approval.
 An [offline V3 policy candidate](docs/evaluation-policy-remediation.md) adds generic
 source-fidelity/no-echo guidance and versioned citation compatibility. Production
-defaults and actual V2 ratings remain unchanged; V3 live budget adapters are blocked.
+defaults and actual V2 ratings remain unchanged. The separate
+[registered fresh V3 study](docs/evaluation-remediation-validation.md) supports
+blocked Free-quota drafts and strict independent-review acceptance before any
+remaining-scope proposal; generic V3 and paid V3 remain unsupported. No new
+inference or quality improvement is established by this preparation.
