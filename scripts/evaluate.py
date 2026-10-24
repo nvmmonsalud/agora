@@ -8,6 +8,7 @@ from pathlib import Path
 
 from agora.evaluation import Completion, execute_plan, export_evidence, make_plan, validate_plan
 from agora.evaluation_budget import draft_budget, preflight
+from agora.evaluation_provider import execution_readiness
 from agora.provenance import canonical
 from scripts.check_evaluation import CORPUS
 
@@ -41,6 +42,9 @@ def main(argv=None):
     pre = sub.add_parser("preflight", help="report budget gates without account/network access")
     pre.add_argument("--plan", required=True, type=Path)
     pre.add_argument("--budget", required=True, type=Path)
+    readiness = sub.add_parser("readiness", help="inspect offline execution blockers; cannot enable live execution")
+    readiness.add_argument("--plan", required=True, type=Path)
+    readiness.add_argument("--budget", required=True, type=Path)
     args = parser.parse_args(argv)
     if args.command == "plan":
         envelope = make_plan(json.loads(CORPUS.read_text(encoding="utf-8")))
@@ -58,6 +62,10 @@ def main(argv=None):
         elif args.command == "preflight":
             budget = json.loads(args.budget.read_text(encoding="utf-8"))
             print(canonical(preflight(envelope, budget)))
+        elif args.command == "readiness":
+            budget = json.loads(args.budget.read_text(encoding="utf-8"))
+            report = execution_readiness(envelope, budget)
+            print(canonical({**report, "live_enabled": False}))
         else:
             # Refuse before executing if the destination already exists.
             if args.output.exists():

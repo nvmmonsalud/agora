@@ -1,0 +1,117 @@
+{
+  "manifest_ready": false,
+  "execution_ready": false,
+  "preflight": {
+    "budget_sha256": "2dd2c652221eb78a11e582a883bb2eff8e9aa1b672ad0761e5130569d2aeb570",
+    "plan_sha256": "d5e75ee4b1905b25d940b93674f2bc2c45ed99d916f7f10927c07c41b6cf928e",
+    "ready": false,
+    "blockers": [
+      "verification_missing",
+      "credit_pricing_account_unverified",
+      "insufficient_existing_credits",
+      "model_or_rates_unverified:nemotron-3-nano:30b-cloud",
+      "input_accounting_unverified:nemotron-3-nano:30b-cloud",
+      "reasoning_output_limit_unverified:nemotron-3-nano:30b-cloud",
+      "model_or_rates_unverified:gpt-oss:120b-cloud",
+      "input_accounting_unverified:gpt-oss:120b-cloud",
+      "reasoning_output_limit_unverified:gpt-oss:120b-cloud",
+      "model_or_rates_unverified:nemotron-3-ultra",
+      "input_accounting_unverified:nemotron-3-ultra",
+      "reasoning_output_limit_unverified:nemotron-3-ultra"
+    ],
+    "max_calls": 13,
+    "max_requested_output_tokens": 9216,
+    "conditional_max_cost_nusd": 28057600,
+    "full_scope_fits_allowance": true,
+    "allowance_nusd": 1000000000,
+    "model_calls": 0,
+    "account_accessed": false,
+    "assurance": "Conditional on verified token accounting, rates and provider enforcement; not a provider-side billing cap."
+  },
+  "plan_sha256": "d5e75ee4b1905b25d940b93674f2bc2c45ed99d916f7f10927c07c41b6cf928e",
+  "budget_sha256": "2dd2c652221eb78a11e582a883bb2eff8e9aa1b672ad0761e5130569d2aeb570",
+  "blockers": [
+    {
+      "code": "verification_missing",
+      "action": "Record fresh trusted verification evidence before execution."
+    },
+    {
+      "code": "credit_pricing_account_unverified",
+      "action": "Verify the existing-credit account and pricing evidence."
+    },
+    {
+      "code": "insufficient_existing_credits",
+      "action": "Verify sufficient existing credits; purchases are not permitted."
+    },
+    {
+      "code": "model_or_rates_unverified",
+      "action": "Verify the model and its rates with current evidence.",
+      "subject": "nemotron-3-nano:30b-cloud"
+    },
+    {
+      "code": "input_accounting_unverified",
+      "action": "Verify input accounting and register its trusted counter.",
+      "subject": "nemotron-3-nano:30b-cloud"
+    },
+    {
+      "code": "reasoning_output_limit_unverified",
+      "action": "Verify reasoning-inclusive output accounting and limits.",
+      "subject": "nemotron-3-nano:30b-cloud"
+    },
+    {
+      "code": "model_or_rates_unverified",
+      "action": "Verify the model and its rates with current evidence.",
+      "subject": "gpt-oss:120b-cloud"
+    },
+    {
+      "code": "input_accounting_unverified",
+      "action": "Verify input accounting and register its trusted counter.",
+      "subject": "gpt-oss:120b-cloud"
+    },
+    {
+      "code": "reasoning_output_limit_unverified",
+      "action": "Verify reasoning-inclusive output accounting and limits.",
+      "subject": "gpt-oss:120b-cloud"
+    },
+    {
+      "code": "model_or_rates_unverified",
+      "action": "Verify the model and its rates with current evidence.",
+      "subject": "nemotron-3-ultra"
+    },
+    {
+      "code": "input_accounting_unverified",
+      "action": "Verify input accounting and register its trusted counter.",
+      "subject": "nemotron-3-ultra"
+    },
+    {
+      "code": "reasoning_output_limit_unverified",
+      "action": "Verify reasoning-inclusive output accounting and limits.",
+      "subject": "nemotron-3-ultra"
+    },
+    {
+      "code": "approval_missing_or_mismatched",
+      "action": "Supply explicit approval matching this exact budget SHA-256."
+    },
+    {
+      "code": "counter_missing",
+      "action": "Register the trusted InputCounter under its exact wire-model key.",
+      "model": "nemotron-3-nano:30b-cloud"
+    },
+    {
+      "code": "counter_missing",
+      "action": "Register the trusted InputCounter under its exact wire-model key.",
+      "model": "gpt-oss:120b-cloud"
+    },
+    {
+      "code": "counter_missing",
+      "action": "Register the trusted InputCounter under its exact wire-model key.",
+      "model": "nemotron-3-ultra"
+    },
+    {
+      "code": "explicit_api_key_missing",
+      "action": "Supply an explicit API key to the trusted Python execution call."
+    }
+  ],
+  "assurance": "Conditional on trusted manifest attestations and supplied Python code; filesystem observations can change before execution.",
+  "live_enabled": false
+}

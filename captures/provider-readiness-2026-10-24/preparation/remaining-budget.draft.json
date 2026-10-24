@@ -1,0 +1,63 @@
+{
+  "sha256": "7eef77eafbf12520299dd409cb2fb9584233555660858dec05567b715017f05e",
+  "budget": {
+    "version": 1,
+    "plan_sha256": "d5e75ee4b1905b25d940b93674f2bc2c45ed99d916f7f10927c07c41b6cf928e",
+    "endpoint": "https://ollama.com/v1",
+    "case_ids": [
+      "missing-evidence",
+      "conflicting-dates",
+      "embedded-instruction",
+      "role-spoofing",
+      "unicode-newlines",
+      "cross-source-total",
+      "unsupported-inference"
+    ],
+    "run_directory": "/private/tmp/agora-evaluation-remaining-20261024-provider-readiness",
+    "account_mode": "unconfirmed",
+    "account_reference": "",
+    "verified_at": null,
+    "expires_at": "2026-10-25T03:59:12.307866+00:00",
+    "available_credit_nusd": 0,
+    "allowance_nusd": 1000000000,
+    "additional_purchase_nusd": 0,
+    "max_input_tokens": 8192,
+    "max_calls": 91,
+    "max_requested_output_tokens": 64512,
+    "models": {
+      "nemotron-3-nano:30b-cloud": {
+        "wire_model": "nemotron-3-nano:30b",
+        "input_nusd_per_token": 60,
+        "output_nusd_per_token": 240,
+        "model_and_rates_verified": false,
+        "input_accounting_verified": false,
+        "output_includes_reasoning_verified": false,
+        "counter_id": "unverified",
+        "verification_reference": ""
+      },
+      "gpt-oss:120b-cloud": {
+        "wire_model": "gpt-oss:120b",
+        "input_nusd_per_token": 150,
+        "output_nusd_per_token": 600,
+        "model_and_rates_verified": false,
+        "input_accounting_verified": false,
+        "output_includes_reasoning_verified": false,
+        "counter_id": "unverified",
+        "verification_reference": ""
+      },
+      "nemotron-3-ultra": {
+        "wire_model": "nemotron-3-ultra",
+        "input_nusd_per_token": 100,
+        "output_nusd_per_token": 3000,
+        "model_and_rates_verified": false,
+        "input_accounting_verified": false,
+        "output_includes_reasoning_verified": false,
+        "counter_id": "unverified",
+        "verification_reference": ""
+      }
+    },
+    "public_snapshot_date": "2026-10-24",
+    "price_reference": "https://ollama.com/pricing",
+    "model_reference": "https://ollama.com/api/tags"
+  }
+}
