@@ -6,7 +6,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from agora.evaluation import scoped_cases, validate_plan
+from agora.evaluation import VERSION, scoped_cases, validate_plan
 from agora.provenance import content_hash
 
 ENDPOINT = "https://ollama.com/v1"
@@ -77,6 +77,8 @@ def seal_budget(payload):
 
 def draft_budget(envelope, run_directory, *, case_ids=None, now=None):
     plan = validate_plan(envelope)
+    if plan["version"] != VERSION:
+        raise ValueError("paid-credit budget supports evaluation protocol 1 only")
     cases = scoped_cases(plan, case_ids)
     ids = [case["id"] for case in cases]
     models = {}
@@ -98,6 +100,8 @@ def draft_budget(envelope, run_directory, *, case_ids=None, now=None):
 
 def read_budget(envelope, budget_envelope):
     plan = validate_plan(envelope)
+    if plan["version"] != VERSION:
+        raise ValueError("paid-credit budget supports evaluation protocol 1 only")
     payload = budget_envelope["budget"]
     budget = Budget.model_validate(payload)
     # Compare canonical digests too: bool/int and float/int aliases must fail.

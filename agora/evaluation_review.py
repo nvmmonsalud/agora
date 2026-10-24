@@ -276,6 +276,7 @@ def make_skeptic_plan(envelope, scopes, *, hypothesis, case_ids):
         _fail()
 
     members = {member["id"]: member["model"] for member in plan["members"]}
+    output_each = plan["protocol"]["council_call_output_tokens"]
     free_quota = summary["funding_kind"] == "free-starter-quota"
     marginal_cost = None if free_quota else 0
     for case_id in ([] if free_quota else case_ids):
@@ -289,7 +290,7 @@ def make_skeptic_plan(envelope, scopes, *, hypothesis, case_ids):
             config = budget["models"][members[member_id]]
             marginal_cost += (
                 budget["max_input_tokens"] * config["input_nusd_per_token"]
-                + 512 * config["output_nusd_per_token"]
+                + output_each * config["output_nusd_per_token"]
             )
 
     skeptic_payload = {
@@ -301,15 +302,15 @@ def make_skeptic_plan(envelope, scopes, *, hypothesis, case_ids):
         "case_ids": case_ids,
         "calls_per_case": 2,
         "calls": ["Sage critique", "Arbiter revision"],
-        "output_tokens_each": 512,
+        "output_tokens_each": output_each,
         "max_calls": 2 * len(case_ids),
-        "max_requested_output_tokens": 1024 * len(case_ids),
+        "max_requested_output_tokens": 2 * output_each * len(case_ids),
         "retries": 0,
         "marginal_cost_upper_bound_nusd": marginal_cost,
         "marginal_cost_basis": (
             "Free-quota input and hidden reasoning bounds remain unknown; no token-derived cost upper bound is claimed."
             if free_quota else
-            "Per selected case: manifest max input bound plus 512 output tokens "
+            "Per selected case: manifest max input bound plus the planned output tokens "
             "for Sage and Arbiter; conditional, not a provider quote."
         ),
         "control": "reuse baseline grounded answers",

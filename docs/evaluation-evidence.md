@@ -97,7 +97,8 @@ Unequal call counts, models and input/output capacities remain material limits.
 It freezes a hypothesis, selected cases, control result/review hashes, source
 policy, models and prompts before any new outcomes exist. The proposed marginal
 experiment adds one Sage critique and one Arbiter revision per case, each with a
-512-token requested output ceiling. Reusing baseline controls means unequal total
+requested output ceiling inherited from the baseline (512 for V1, 2048 for V2).
+Reusing baseline controls means unequal total
 output and cost; the plan discloses this. It is blocked planning evidence, with
 no provider budget, spending permission or skeptic executor supplied here.
 

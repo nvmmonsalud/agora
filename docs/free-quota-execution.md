@@ -4,6 +4,9 @@ This is a separate execution contract for the frozen evaluation. It preserves
 its eight cases, three experimental arms and 104 calls, divided into a 13-call
 canary and a separately approved 91-call remaining scope. The paid-credit adapter
 retains its existing counter, reasoning and allowance requirements.
+The [explicit V2 protocol](evaluation-protocol-v2.md) uses a matching Free budget
+version with larger requested output and resource limits. V1 remains the default;
+every version and scope needs its own exact approval.
 
 Official [pricing](https://ollama.com/pricing) describes included credits being
 consumed before purchased credits. For a freshly verified Free account with zero

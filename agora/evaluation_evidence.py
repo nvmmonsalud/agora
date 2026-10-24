@@ -9,7 +9,7 @@ import json
 import re
 
 from agora.citations import citation_report
-from agora.evaluation import MODES, _request, scoped_cases, validate_plan
+from agora.evaluation import MODES, VERSION_V2, _request, scoped_cases, validate_plan
 from agora.evaluation_budget import _timestamp, preflight, read_budget
 from agora.provenance import content_hash
 
@@ -96,11 +96,16 @@ def validate_completed_result(envelope, result, *, allow_synthetic=False):
         if not isinstance(calls, list) or len(calls) != len(expected):
             _fail()
         total = 0
+        call_fields = {
+            "id", "case_id", "mode", "round", "member_id", "request", "request_sha256",
+            "status", "text", "response_sha256", "elapsed_seconds", "usage", "usage_source", "error",
+        }
+        if plan["version"] == VERSION_V2:
+            call_fields.add("finish_reason")
         for call, spec in zip(calls, expected):
             call_id, case_id, mode, rnd, member, request = spec
-            if (not isinstance(call, dict) or set(call) != {
-                    "id", "case_id", "mode", "round", "member_id", "request", "request_sha256",
-                    "status", "text", "response_sha256", "elapsed_seconds", "usage", "usage_source", "error"}
+            if (not isinstance(call, dict) or set(call) != call_fields
+                    or (plan["version"] == VERSION_V2 and call.get("finish_reason") != "stop")
                     or type(call["round"]) is not int
                     or (call["id"], call["case_id"], call["mode"], call["round"], call["member_id"])
                     != (call_id, case_id, mode, rnd, member)
@@ -299,7 +304,7 @@ def validate_execution_evidence(envelope, budget_envelope, result, journal, *, a
     if not isinstance(budget_envelope, dict) or not isinstance(budget_envelope.get("budget"), dict):
         _fail()
     version = budget_envelope["budget"].get("version")
-    if version == "agora-free-quota-budget-1":
+    if type(version) is str and version in {"agora-free-quota-budget-1", "agora-free-quota-budget-2"}:
         from agora.evaluation_free_evidence import validate_free_provider_evidence
         return validate_free_provider_evidence(
             envelope, budget_envelope, result, journal, allow_synthetic=allow_synthetic,

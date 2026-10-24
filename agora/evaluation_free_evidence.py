@@ -93,6 +93,9 @@ def validate_free_provider_evidence(envelope, budget_envelope, result, journal, 
                     or choices[0]["message"].get("content") != call["text"]
                     or choices[0]["message"].get("tool_calls")):
                 _fail()
+            if (plan["protocol"].get("finish_policy") == "require-stop"
+                    and choices[0].get("finish_reason") != "stop"):
+                _fail()
             cost = counts[0] * config.nominal_input_nusd_per_token + counts[1] * config.nominal_output_nusd_per_token
             if not _integer(outcome["nominal_usage_nusd"]) or outcome["nominal_usage_nusd"] != cost:
                 _fail()

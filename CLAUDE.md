@@ -38,6 +38,10 @@ never run it as an offline check. Never send live Telegram notices during tests.
   validates its journal and preceding canary review. Nominal usage is not a
   verified cash bill; private funding/key evidence and exact scope approval are
   caller inputs. Keep the paid adapter's accounting gates unchanged.
+- Evaluation protocol V1 remains the default historical contract. Explicit V2
+  plans/budgets add output headroom and require a `stop` finish; sanitized
+  `evaluation_failures.py` carries known usage from failed answers without
+  creating successful completions or selecting partial/hidden-reasoning text.
 
 - `app.py` exports `create_app` and the ASGI app, and launches localhost Uvicorn.
 - `agora/application.py` composes the app. Explicit Settings/Runtime/Store injection

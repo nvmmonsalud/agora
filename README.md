@@ -629,3 +629,5 @@ optional skeptic experiments remain future work.
 A separate [conditional Free-quota adapter](docs/free-quota-execution.md) requires
 fresh private funding/key evidence and exact approval of its residual funding
 assumption. It records nominal usage separately from unverified cash charges.
+The explicit [V2 protocol](docs/evaluation-protocol-v2.md) adds reasoning headroom
+and strict finish handling while preserving V1 history; it needs a new exact approval.

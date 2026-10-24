@@ -10,11 +10,12 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from agora.evaluation import validate_plan
+from agora.evaluation import VERSION_V2 as PROTOCOL_V2, validate_plan
 from agora.evaluation_budget import DRAFT_MODELS, ENDPOINT, NUSD_PER_USD, PRICE_REFERENCE
 from agora.provenance import content_hash
 
 VERSION = "agora-free-quota-budget-1"
+VERSION_V2 = "agora-free-quota-budget-2"
 ACCOUNT_MODE = "free-starter-quota"
 FUNDING_ASSUMPTION = (
     "Conditional prepaid-funding interpretation: with a freshly observed Free account, zero purchased balance, and auto-reload disabled, no additional cash charge is expected under the ordinary prepaid interpretation. Provider terms do not explicitly establish Free-only overdraft or fallback-charge behavior; provider-side cash cap is unverified."
@@ -71,6 +72,11 @@ class FreeBudget(StrictModel):
     canary_review_reference: str = Field(default="", max_length=2000)
 
 
+class FreeBudgetV2(FreeBudget):
+    version: Literal["agora-free-quota-budget-2"] = VERSION_V2
+    max_requested_output_tokens: int = Field(ge=1, le=294912)
+
+
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -121,8 +127,9 @@ def _strict_literal_types(payload):
 
 def _validate(payload):
     _strict_literal_types(payload)
+    model = FreeBudgetV2 if isinstance(payload, dict) and payload.get("version") == VERSION_V2 else FreeBudget
     try:
-        budget = FreeBudget.model_validate(payload)
+        budget = model.model_validate(payload)
     except (ValidationError, TypeError, ValueError):
         raise ValueError("invalid free budget") from None
     normalized = budget.model_dump()
@@ -157,6 +164,7 @@ def _scope(plan, stage):
 
 def draft_free_budget(envelope, run_directory, *, stage="canary", now=None):
     plan = validate_plan(envelope)
+    budget_model = FreeBudgetV2 if plan["version"] == PROTOCOL_V2 else FreeBudget
     cases = _scope(plan, stage)
     models = {}
     for member in plan["members"]:
@@ -165,10 +173,12 @@ def draft_free_budget(envelope, run_directory, *, stage="canary", now=None):
             wire_model=wire, nominal_input_nusd_per_token=input_rate,
             nominal_output_nusd_per_token=output_rate,
         ).model_dump()
-    payload = FreeBudget(
+    payload = budget_model(
+        version=VERSION_V2 if budget_model is FreeBudgetV2 else VERSION,
         plan_sha256=envelope["sha256"], stage=stage, case_ids=cases,
         run_directory=str(Path(run_directory).resolve()),
-        max_calls=len(cases) * 13, max_requested_output_tokens=len(cases) * 9216,
+        max_calls=len(cases) * 13,
+        max_requested_output_tokens=len(cases) * plan["limits"]["max_requested_output_tokens"] // len(plan["corpus"]["cases"]),
         expires_at=((now or utc_now()) + timedelta(hours=1)).isoformat(), models=models,
     ).model_dump()
     return seal_free_budget(payload)
@@ -186,7 +196,9 @@ def read_free_budget(envelope, budget_envelope):
     if (budget.plan_sha256 != envelope["sha256"] or budget.case_ids != scope
             or set(budget.models) != {member["model"] for member in plan["members"]}
             or budget.max_calls != len(scope) * 13
-            or budget.max_requested_output_tokens != len(scope) * 9216):
+            or budget.max_requested_output_tokens != len(scope) * (
+                plan["limits"]["max_requested_output_tokens"] // len(plan["corpus"]["cases"])
+            ) or (plan["version"] == PROTOCOL_V2) != (budget.version == VERSION_V2)):
         raise ValueError("free budget does not match frozen plan/scope")
     if (budget.stage == "canary"
             and (budget.canary_review_verified is not False

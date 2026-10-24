@@ -14,6 +14,7 @@ import httpx
 
 from agora.evaluation import Completion, EvaluationRefusal, execute_plan, export_evidence
 from agora.evaluation_budget import _timestamp, utc_now
+from agora.evaluation_failures import EvaluationAnswerFailure
 from agora.provenance import canonical, content_hash
 
 FUNDING_ASSURANCE = (
@@ -146,7 +147,10 @@ class FreeQuotaOllama:
                     or [message["role"] for message in request["messages"]]
                        not in (["system", "user"], ["system", "user", "user"])
                     or type(request["max_tokens"]) is not int
-                    or request["max_tokens"] not in {512, 3072}
+                    or request["max_tokens"] not in {
+                        self.envelope["plan"]["protocol"]["single_output_tokens"],
+                        self.envelope["plan"]["protocol"]["council_call_output_tokens"],
+                    }
                     or type(request["temperature"]) is not int or request["temperature"] != 0
                     or request["stream"] is not False):
                 raise EvaluationRefusal("request_invalid")
@@ -203,24 +207,56 @@ class FreeQuotaOllama:
                         or counts[1] > wire["max_tokens"]):
                     entry["status"] = "overrun"
                     self._journal({"event": "outcome", **entry})
-                    raise FreeProviderStopped("usage_overrun")
+                    raise EvaluationAnswerFailure(
+                        "reported_output_overrun", prompt_tokens=counts[0],
+                        completion_tokens=counts[1], total_tokens=counts[2],
+                    )
                 choices = payload.get("choices")
                 if (not isinstance(choices, list) or len(choices) != 1
                         or not isinstance(choices[0], dict)
                         or not isinstance(choices[0].get("message"), dict)):
-                    raise FreeProviderStopped("invalid_answer")
+                    raise EvaluationAnswerFailure(
+                        "invalid_answer", prompt_tokens=counts[0],
+                        completion_tokens=counts[1], total_tokens=counts[2],
+                    )
                 message = choices[0]["message"]
                 text = message.get("content")
-                if not isinstance(text, str) or not text.strip() or message.get("tool_calls"):
-                    raise FreeProviderStopped("invalid_answer")
+                if not isinstance(text, str) or message.get("tool_calls"):
+                    raise EvaluationAnswerFailure(
+                        "invalid_answer", prompt_tokens=counts[0],
+                        completion_tokens=counts[1], total_tokens=counts[2],
+                    )
+                if self.envelope["plan"]["version"] == "agora-evaluation-2":
+                    finish_reason = choices[0].get("finish_reason")
+                    if finish_reason == "length":
+                        reason = "length_truncated_answer" if text.strip() else "empty_final_at_output_limit"
+                    elif finish_reason != "stop":
+                        reason = "unexpected_finish_reason"
+                    elif not text.strip():
+                        reason = "empty_final_answer"
+                    else:
+                        reason = None
+                    if reason is not None:
+                        raise EvaluationAnswerFailure(
+                            reason, prompt_tokens=counts[0],
+                            completion_tokens=counts[1], total_tokens=counts[2],
+                        )
+                elif not text.strip():
+                    raise EvaluationAnswerFailure(
+                        "invalid_answer", prompt_tokens=counts[0],
+                        completion_tokens=counts[1], total_tokens=counts[2],
+                    )
                 if len(text.encode("utf-8")) > self.envelope["plan"]["limits"]["max_response_bytes"]:
-                    raise FreeProviderStopped("response_too_large")
+                    raise EvaluationAnswerFailure(
+                        "response_too_large", prompt_tokens=counts[0],
+                        completion_tokens=counts[1], total_tokens=counts[2],
+                    )
                 entry.update(status="completed")
                 self._journal({"event": "outcome", **entry})
-                return Completion(text, *counts)
+                return Completion(text, *counts, finish_reason=choices[0].get("finish_reason"))
             except BaseException as exc:
                 self.stopped = True
-                reason = str(exc) if isinstance(exc, FreeProviderStopped) else (
+                reason = exc.reason if isinstance(exc, EvaluationAnswerFailure) else str(exc) if isinstance(exc, FreeProviderStopped) else (
                     "cancelled" if isinstance(exc, asyncio.CancelledError) else "provider_error"
                 )
                 if isinstance(exc, OSError):
@@ -232,6 +268,8 @@ class FreeQuotaOllama:
                 except OSError:
                     pass
                 if isinstance(exc, asyncio.CancelledError):
+                    raise
+                if isinstance(exc, EvaluationAnswerFailure):
                     raise
                 raise FreeProviderStopped(reason) from None
 
