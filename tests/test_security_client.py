@@ -77,8 +77,11 @@ const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const controls = [];
 const phases = [];
-const elements = {go:{disabled:false}, q:{value:'q'}, budget:{value:'0'}, bgRun:{checked:false}, footprint:{textContent:''}, 'source-status':{textContent:''}};
-const context = vm.createContext({window:{}, document:{getElementById:id=>elements[id]},
+const elements = {go:{disabled:false}, q:{value:'q'}, budget:{value:'0'}, bgRun:{checked:false},
+  forceAll:{checked:false}, skipR2:{checked:false}, skipVote:{checked:false},
+  footprint:{textContent:''}, 'source-status':{textContent:''}, 'run-feedback':{},
+  'stop-run':{addEventListener(){}}, 'stop-help':{}, 'answer-workspace':{}, 'empty-state':{}, 'member-details':{}};
+const context = vm.createContext({window:{}, AbortController, document:{getElementById:id=>elements[id]},
     templateSelect:{value:''}, reset:()=>{}, collectSources:async()=>[], renderSources:()=>{}, setControlsDisabled:x=>{controls.push(x); elements.go.disabled=x;},
     setPhase:x=>phases.push(x), agoraFetch:async()=>({ok:false,status:422,
         json:async()=>({detail:[{msg:'Input should be a valid boolean'}]})})});

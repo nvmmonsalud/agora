@@ -85,6 +85,20 @@ const council = [
   {id:"arbiter",   emoji:"👑", name:"The Arbiter",  role:"Final word"},
 ];
 
+function renderParticipantRoster(memberIds = null, names = window._councilNames || {}) {
+  const roster = document.getElementById("participant-roster");
+  if (!roster) return;
+  roster.innerHTML = "";
+  council.filter(member => !memberIds || memberIds.includes(member.id)).forEach(member => {
+    const name = names[member.id] || member.name;
+    const chip = document.createElement("span");
+    chip.className = "participant";
+    chip.textContent = name;
+    roster.appendChild(chip);
+  });
+}
+renderParticipantRoster();
+
 const grid = document.getElementById("grid");
 const cards = {};
 council.forEach(m => {
@@ -160,8 +174,7 @@ setInterval(() => {
     if (!c || c.card.dataset.finished === "1") return;
     const secs = Math.round((now - t0) / 1000);
     if (secs >= 5) {
-      c.meta.textContent = "working… " + secs + "s" +
-        (secs > 30 ? " (cold start can take ~90s)" : "");
+      c.meta.textContent = "working… " + secs + "s";
     }
   });
 }, 1000);
@@ -185,8 +198,21 @@ function reset() {
   document.getElementById("vote-detail").innerHTML = "";
   document.getElementById("vote-buttons").innerHTML = "";
   document.getElementById("vote-status").textContent = "";
+  const answer = document.getElementById("answer-content");
+  if (answer) answer.textContent = "";
+  const answerStatus = document.getElementById("answer-status");
+  if (answerStatus) answerStatus.textContent = "Waiting for the Arbiter's synthesis.";
+  const answerCitations = document.getElementById("answer-citations");
+  if (answerCitations) answerCitations.innerHTML = "";
+  const dissent = document.getElementById("answer-dissent");
+  if (dissent) dissent.textContent = "";
+  arbiterResponses = [];
   setPhase("idle");
-  applyCouncilSkin(null);
+  const selectedTemplate = (window._templateMap || {})[document.getElementById("template").value];
+  if (selectedTemplate) applyCouncilSkin(selectedTemplate);
+  else applyCouncilSkin(null);
+  const answerJump = document.getElementById("read-answer");
+  if (answerJump) answerJump.hidden = true;
   renderSources([], "not submitted");
   window._sessTokens = 0;
   window._sessCalls = 0;
@@ -206,6 +232,10 @@ function reset() {
 function renderCitations(memberId, report, sessionId) {
   const box = document.getElementById("citations-" + memberId);
   if (!box) return;
+  renderCitationReport(box, report, sessionId);
+}
+
+function renderCitationReport(box, report, sessionId) {
   box.innerHTML = "";
   box.hidden = !report || report.status === "not_applicable";
   if (box.hidden) return;
@@ -247,6 +277,55 @@ function renderSources(sources, status) {
     text.textContent = source.text;
     details.appendChild(summary); details.appendChild(text); items.appendChild(details);
   });
+}
+
+// The final answer is always the Arbiter's response. Preserve the earlier
+// Arbiter round when a later round was skipped; never promote peer text.
+function answerFor(memberId, text, citations, sessionId, state = "available") {
+  if (memberId !== "arbiter") return;
+  const content = document.getElementById("answer-content");
+  const status = document.getElementById("answer-status");
+  if (content) {
+    try { content.innerHTML = renderMarkdown(text || ""); highlightMarkdown(content); }
+    catch (_) { content.textContent = text || ""; }
+  }
+  if (status) status.textContent = state === "available" && text ? "Arbiter synthesis" : state;
+  const box = document.getElementById("answer-citations");
+  if (box) renderCitationReport(box, citations, sessionId);
+}
+
+// Unsourced terminal events have no citation projection. Keep the streamed
+// Arbiter rounds independently; a supplied terminal projection replaces them.
+let arbiterResponses = [];
+function rememberArbiterResponse(response) {
+  if (response.member_id !== "arbiter") return;
+  const previous = arbiterResponses.find(row => row.round === response.round) || {};
+  arbiterResponses = arbiterResponses.filter(row => row.round !== response.round);
+  arbiterResponses.push({...previous, ...response});
+}
+
+function renderAnswerOutcome(sessionStatus, responses, sessionId) {
+  const rows = responses.filter(row => row.member_id === "arbiter")
+    .slice().sort((left, right) => left.round - right.round);
+  const answer = rows.filter(row => row.text && row.text.trim()).slice(-1)[0];
+  const latest = rows.slice(-1)[0];
+  answerFor("arbiter", answer ? answer.text : "", answer && answer.citations, sessionId);
+  const status = document.getElementById("answer-status");
+  if (!status) return;
+  const run = sessionStatus === "completed" ? "Completed" : "Session " + sessionStatus;
+  if (!answer) {
+    status.textContent = run + " · final answer unavailable; review member responses below";
+    return;
+  }
+  const outcome = answer.status === "running"
+    ? "unfinished; terminal member status unavailable" : (answer.status || "status unknown");
+  let retained = "";
+  if (latest.round > answer.round) {
+    retained = latest.round === 2 && latest.status === "skipped"
+      ? " retained; round two skipped"
+      : " retained; round " + latest.round + " " + (latest.status || "status unknown");
+  }
+  status.textContent = run + " · Arbiter round " + answer.round + " answer " + outcome + retained;
 }
 
 async function collectSources() {
@@ -291,32 +370,123 @@ function setControlsDisabled(state) {
 // Only the current observation may mutate run-specific UI after awaiting I/O.
 // Superseding observation stops polling/rendering, not the durable background job.
 let displayGeneration = 0;
+let foregroundController = null;
+let foregroundStopRequested = false;
+let observingBackground = false;
+let backgroundSessionKnown = false;
+let backgroundQueuePending = false;
+
+function compactAcceptedSetup() {
+  ["source-inputs", "run-options"].forEach(id => {
+    const details = document.getElementById(id);
+    if (details) details.open = false;
+  });
+}
+
+function showObservationFailure(message, status = "Session status unknown") {
+  setFeedback(message);
+  const answerStatus = document.getElementById("answer-status");
+  if (answerStatus) answerStatus.textContent = status + " · results unavailable; reopen the session to retry.";
+}
+
+function setFeedback(message) {
+  const feedback = document.getElementById("run-feedback");
+  if (feedback) {
+    feedback.textContent = message || "";
+    feedback.hidden = !message;
+  }
+}
+
+function setRunning(running, background = false) {
+  const stop = document.getElementById("stop-run");
+  if (stop) {
+    stop.hidden = !running;
+    stop.textContent = background ? "Stop watching" : "Stop run";
+  }
+  const help = document.getElementById("stop-help");
+  if (help) help.textContent = running
+    ? (background ? "Once queued, the background job continues after you stop watching." : "Stopping requests cancellation and ends this browser stream.") : "";
+  const ws = document.getElementById("answer-workspace");
+  if (ws) ws.hidden = false;
+  const empty = document.getElementById("empty-state");
+  if (empty && running) empty.hidden = true;
+  const members = document.getElementById("member-details");
+  if (members && running) members.open = true;
+  if (members && !running) members.open = false;
+  const technical = document.getElementById("technical-details");
+  if (technical && !running) technical.open = false;
+}
+
+function stopWatching() {
+  if (observingBackground) {
+    const known = backgroundSessionKnown;
+    const pending = backgroundQueuePending;
+    ++displayGeneration;
+    setControlsDisabled(false);
+    setRunning(false);
+    observingBackground = false;
+    backgroundQueuePending = false;
+    setFeedback(known
+      ? "Stopped watching. The background job continues running."
+      : pending
+        ? "Stopped watching while the queue request was pending. If accepted, the background job continues running."
+        : "Stopped before the background job was queued; no job was started.");
+    setPhase(known ? "background job continues" : (pending ? "queue request pending" : "stopped before queue"));
+    return;
+  }
+  if (!foregroundController) return;
+  foregroundStopRequested = true;
+  setFeedback("Cancellation requested. The browser is stopping observation; durable server cancellation is not confirmed.");
+  foregroundController.abort();
+}
+const stopButton = document.getElementById("stop-run");
+if (stopButton) stopButton.addEventListener("click", stopWatching);
 
 async function convene(opts) {
   if (document.getElementById("go").disabled) return;
   const q = document.getElementById("q").value.trim();
-  if (!q) return;
+  if (!q) { setFeedback("Enter a question before running analysis."); document.getElementById("q").focus(); return; }
   const generation = ++displayGeneration;
   setControlsDisabled(true);
+  setFeedback("");
+  const background = document.getElementById("bgRun").checked;
+  observingBackground = background;
+  backgroundSessionKnown = false;
+  backgroundQueuePending = false;
+  setRunning(true, background);
+  foregroundController = background ? null : new AbortController();
+  foregroundStopRequested = false;
   reset();
   setPhase("classifying");
 
   const budget = parseInt(document.getElementById("budget").value || "0", 10) || 0;
   const body = {
     question: q,
-    force_all: opts.force_all,
-    skip_round2: opts.skip_round2,
-    skip_vote: opts.skip_vote,
+    force_all: document.getElementById("forceAll").checked,
+    skip_round2: document.getElementById("skipR2").checked,
+    skip_vote: document.getElementById("skipVote").checked,
     max_session_tokens: budget,
   };
   try {
     body.sources = await collectSources();
+    if (generation !== displayGeneration) return;
+    if (foregroundStopRequested) {
+      setControlsDisabled(false);
+      setRunning(false);
+      const answerStatus = document.getElementById("answer-status");
+      if (answerStatus) answerStatus.textContent = "Stopped before dispatch; no session status is available.";
+      foregroundController = null;
+      return;
+    }
     renderSources(body.sources, "selected for submission; IDs appear in the stored record");
     document.getElementById("source-status").textContent = body.sources.length + " sources selected.";
   } catch (error) {
+    if (generation !== displayGeneration) return;
     setPhase("sources rejected");
     document.getElementById("source-status").textContent = error.message;
     setControlsDisabled(false);
+    setRunning(false);
+    setFeedback(error.message);
     return;
   }
   if (window._imageDataUrl) body.image_data_url = window._imageDataUrl;
@@ -337,6 +507,7 @@ async function convene(opts) {
   if (document.getElementById("bgRun").checked) {
     setPhase("queuing");
     try {
+      backgroundQueuePending = true;
       const resp = await agoraFetch("/api/council/async", {
         method: "POST",
         headers: {"Content-Type": "application/json"},
@@ -344,10 +515,13 @@ async function convene(opts) {
       });
       const start = await resp.json().catch(() => ({}));
       if (generation !== displayGeneration) return;
+      backgroundQueuePending = false;
       if (!resp.ok || !start.session_id) {
         throw new Error(start.error || `Request rejected (${resp.status})`);
       }
       rememberSession(start.session_id);
+      compactAcceptedSetup();
+      backgroundSessionKnown = true;
       document.getElementById("footprint").textContent =
         "queued as " + start.session_id + " — you can close this tab; it keeps running.";
       await pollBackground(start.session_id, generation);
@@ -355,8 +529,14 @@ async function convene(opts) {
       if (generation !== displayGeneration) return;
       setPhase("background error");
       document.getElementById("footprint").textContent = err.message;
+      setFeedback(err.message || "Background request failed.");
+      setRunning(false);
+      backgroundQueuePending = false;
     } finally {
-      if (generation === displayGeneration) setControlsDisabled(false);
+      if (generation === displayGeneration) {
+        setControlsDisabled(false); setRunning(false);
+        observingBackground = false; backgroundSessionKnown = false; backgroundQueuePending = false;
+      }
     }
     return;
   }
@@ -365,6 +545,7 @@ async function convene(opts) {
   try {
     resp = await agoraFetch(endpoint, {
       method: "POST",
+      signal: foregroundController.signal,
       headers: {"Content-Type": "application/json"},
       body: JSON.stringify(body),
     });
@@ -375,11 +556,17 @@ async function convene(opts) {
         ? rejected.detail.map(item => item.msg).join("; ") : rejected.detail;
       throw new Error(rejected.error || detail || `Request rejected (${resp.status})`);
     }
+    compactAcceptedSetup();
   } catch (err) {
     if (generation !== displayGeneration) return;
     setPhase("request rejected");
     document.getElementById("footprint").textContent = err.message;
+    setFeedback(foregroundStopRequested ? "Cancellation requested. Browser observation stopped; server cancellation is not confirmed." : err.message || "Request failed.");
+    const answerStatus = document.getElementById("answer-status");
+    if (answerStatus) answerStatus.textContent = foregroundStopRequested ? "Observation stopped; terminal session status unknown." : "Run request failed before a final answer was available.";
     setControlsDisabled(false);
+    setRunning(false);
+    foregroundController = null;
     return;
   }
   try {
@@ -405,10 +592,17 @@ async function convene(opts) {
     if (generation !== displayGeneration) return;
     setPhase("stream interrupted");
     document.getElementById("footprint").textContent = err.message || "stream interrupted";
+    setFeedback(foregroundStopRequested ? "Cancellation requested. Browser observation stopped; server cancellation is not confirmed." : err.message || "Stream interrupted.");
+    const answerStatus = document.getElementById("answer-status");
+    if (answerStatus) answerStatus.textContent = foregroundStopRequested ? "Observation stopped; terminal session status unknown." : "Stream interrupted; final session status unknown.";
   } finally {
-    if (generation === displayGeneration) setControlsDisabled(false);
+    if (generation === displayGeneration) { setControlsDisabled(false); setRunning(false); }
+    foregroundController = null;
   }
   if (generation !== displayGeneration) return;
+  observingBackground = false;
+  backgroundSessionKnown = false;
+  if (foregroundStopRequested) return;
   // EOF is NOT a terminal outcome. Only a session_end event can say the run
   // finished — and it says WHICH outcome. Without one, never claim "complete".
   let fpText = document.getElementById("footprint").textContent;
@@ -426,30 +620,39 @@ async function convene(opts) {
   setPhase("stream ended — no terminal status");
   document.getElementById("footprint").textContent =
     (fpText ? fpText + " · " : "") + "stream ended without a terminal session status";
+  setFeedback("The stream ended without a terminal session status.");
+  const answerStatus = document.getElementById("answer-status");
+  if (answerStatus) answerStatus.textContent = "No terminal session status; visible Arbiter output may be partial.";
 }
 
 // Keyboard shortcuts (Phase 8)
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+    if (e.target && /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(e.target.tagName) && e.target.id !== "q") return;
     e.preventDefault();
     document.getElementById('go').click();
   }
   if (e.key >= '1' && e.key <= '6' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    const target = e.target.tagName;
-    if (target !== 'INPUT' && target !== 'TEXTAREA') {
+    const target = e.target && e.target.tagName;
+    if (!/^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(target || "")) {
       const idx = parseInt(e.key) - 1;
       const allCards = document.querySelectorAll('.card');
       if (allCards[idx]) {
+        const details = document.getElementById('member-details');
+        if (details) details.open = true;
+        allCards[idx].setAttribute('tabindex', '-1');
         allCards[idx].scrollIntoView({ behavior: 'smooth', block: 'center' });
         allCards[idx].focus();
       }
     }
   }
   if (e.key === 'v' && !e.ctrlKey && !e.metaKey && !e.altKey) {
-    const tgt = e.target.tagName;
-    if (tgt !== 'INPUT' && tgt !== 'TEXTAREA') {
+    const tgt = e.target && e.target.tagName;
+    if (!/^(INPUT|TEXTAREA|SELECT|BUTTON|SUMMARY)$/.test(tgt || "")) {
+      const details = document.getElementById('technical-details');
+      if (details) details.open = true;
       const panel = document.getElementById('voting-panel');
-      if (panel) panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
+      if (panel) panel.style.display = 'block';
     }
   }
   if (e.key === 'Escape') {
@@ -475,6 +678,7 @@ agoraFetch("/api/templates").then(r => r.json()).then(data => {
 // Re-skin the cards immediately when a council is chosen, so the switch is
 // visible before anything runs. Base council is restored for "auto-routed".
 function applyCouncilSkin(t) {
+  const names = {};
   council.forEach(base => {
     const ov = t ? (t.members || []).find(m => m.id === base.id) : null;
     const set = (sel, val) => {
@@ -484,7 +688,9 @@ function applyCouncilSkin(t) {
     set(".name", (ov && ov.name) || base.name);
     set(".mark", mark((ov && ov.name) || base.name));
     set(".role", (ov && ov.role) || base.role);
+    names[base.id] = (ov && ov.name) || base.name;
   });
+  renderParticipantRoster(t ? (t.members || []).map(member => member.id) : null, names);
 }
 templateSelect.addEventListener("change", () => {
   const t = window._templateMap[templateSelect.value];
@@ -493,10 +699,7 @@ templateSelect.addEventListener("change", () => {
   applyCouncilSkin(t || null);
 });
 
-document.getElementById("go").onclick = () => convene({force_all: false, skip_round2: false, skip_vote: false});
-document.getElementById("forceAll").onclick = () => convene({force_all: true, skip_round2: false, skip_vote: false});
-document.getElementById("skipR2").onclick = () => convene({force_all: false, skip_round2: true, skip_vote: false});
-document.getElementById("skipVote").onclick = () => convene({force_all: false, skip_round2: false, skip_vote: true});
+document.getElementById("go").onclick = () => convene({});
 
 // Image upload
 document.getElementById("imgBtn").onclick = () => document.getElementById("img").click();
@@ -608,6 +811,7 @@ function pollBackground(sid, generation = ++displayGeneration) {
           document.getElementById("footprint").textContent =
             (s && (s.error || s.detail)) ||
             "polling failed (HTTP " + (resp ? resp.status : "network error") + ")";
+          showObservationFailure(document.getElementById("footprint").textContent);
           return resolve();
         }
         setPhase("background poll retrying (" + httpFailures + "/" + POLL_MAX_HTTP_FAILURES + ")");
@@ -627,6 +831,7 @@ function pollBackground(sid, generation = ++displayGeneration) {
         setPhase("unknown background status: " + status);
         document.getElementById("footprint").textContent =
           "poll returned unrecognized status '" + status + "'; stopped polling.";
+        showObservationFailure(document.getElementById("footprint").textContent);
         return resolve();
       }
       // Terminal outcome from the authoritative poll endpoint. Render stored
@@ -640,6 +845,7 @@ function pollBackground(sid, generation = ++displayGeneration) {
         document.getElementById("footprint").textContent =
           status + (s.error_code ? " · " + s.error_code : "") +
           " · results unavailable: " + ((e && e.message) || e);
+        showObservationFailure(document.getElementById("footprint").textContent, "Session " + status);
       }
       return resolve();
     };
@@ -659,6 +865,7 @@ async function loadFinishedSession(sid, pollStatus, generation = displayGenerati
   if (generation !== displayGeneration) return;
   if (!session) {
     setPhase((pollStatus || "session") + " — results unavailable");
+    showObservationFailure("Saved results could not be loaded. Reopen this session to retry.", "Session " + (pollStatus || "status unknown"));
     return;
   }
   let votes = null;
@@ -679,14 +886,26 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
   const pollError = pollOutcome && pollOutcome.error_code;
   const pollMetric = (pollOutcome && pollOutcome.metric_status) || "unavailable";
   reset();
+  setRunning(false);
   renderSources(session.sources || [], session.source_status || "unavailable");
   // Only an explicit "completed" status reads as a complete run. Legacy rows
   // carry no status; trust the poll outcome that led us here, and label
   // anything else honestly.
   const status = session.status || pollStatus || "legacy_unverified";
+  observingBackground = false;
+  backgroundSessionKnown = false;
+  const workspace = document.getElementById("answer-workspace");
+  if (workspace) workspace.hidden = false;
+  const empty = document.getElementById("empty-state");
+  if (empty) empty.hidden = true;
+  const runningMembers = document.getElementById("member-details");
+  if (runningMembers) runningMembers.open = false;
   const names = {};
   (session.responses || []).forEach(r => { names[r.member_id] = r.member_name; });
   window._councilNames = Object.assign({}, window._councilNames, names);
+  renderParticipantRoster(session.route || [...new Set((session.responses || []).map(response => response.member_id))]);
+  const answerJump = document.getElementById("read-answer");
+  if (answerJump) answerJump.hidden = false;
 
   (session.responses || []).forEach(r => {
     if (r.tokens != null) window._sessTokens += r.tokens;
@@ -757,6 +976,9 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
     fp += " · convergence metric " + metric;
   }
   document.getElementById("footprint").textContent = fp;
+  renderAnswerOutcome(status, session.responses || [], session.id);
+  if (status !== "completed") setFeedback("Session " + status + (errorCode ? " · " + errorCode : "") + ". Review partial results below.");
+  else setFeedback("");
 }
 
 function handleEvent(evt) {
@@ -774,6 +996,7 @@ function handleEvent(evt) {
         set(".role", m.role);
       });
     }
+    renderParticipantRoster(evt.route);
     setPhase("round 1");
     document.getElementById("kv-intent").textContent = evt.intent;
     const routeEl = document.getElementById("kv-route");
@@ -888,6 +1111,7 @@ function handleEvent(evt) {
     return;
   }
   if (evt.type === "skip" && cards[evt.member]) {
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:"skipped", text:""});
     const c = cards[evt.member];
     c.status.textContent = "skipped";
     c.status.className = "status skip";
@@ -918,6 +1142,8 @@ function handleEvent(evt) {
       + `</div>`
       + `<div style="margin-top:14px"><span class="k">Main fault line</span><div style="margin-top:4px">${esc(evt.fault_line)}</div></div>`
       + `<div class="caveat">Scored by a neutral judge (the router model, which never answers) reading both rounds. The DIRECTION of movement is the signal; the absolute 0-100 scale is one judge's estimate and is not calibrated across models.</div>`;
+    const dissent = document.getElementById("answer-dissent");
+    if (dissent) dissent.textContent = evt.fault_line ? "Disagreement: " + evt.fault_line : "";
     return;
   }
   if (evt.type === "budget_exceeded") {
@@ -964,6 +1190,11 @@ function handleEvent(evt) {
       renderCitations(response.member_id, response.citations, evt.session_id);
     });
     const st = evt.status || "unknown";
+    const answerJump = document.getElementById("read-answer");
+    if (answerJump) answerJump.hidden = false;
+    renderAnswerOutcome(st, evt.citation_responses || arbiterResponses, evt.session_id);
+    setRunning(false);
+    setFeedback(st === "completed" ? "" : "Session " + st + (evt.error_code ? " · " + evt.error_code : "") + ". Partial output is shown where available.");
     setPhase(st === "completed" ? "complete" : st);
     let fp = "session " + st;
     if (evt.usage) {
@@ -1015,6 +1246,8 @@ function handleEvent(evt) {
       mElapsed + " · " + mTokens + (evt.error_code ? " · " + evt.error_code : "");
     if (evt.tokens != null) window._sessTokens = (window._sessTokens || 0) + evt.tokens;
     renderCitations(evt.member, evt.citations, window._currentSessionId);
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:mst, text:mtext, citations:evt.citations});
+    answerFor(evt.member, mtext, evt.citations, window._currentSessionId, mst);
     return;
   }
   if (evt.type === "waiting") {
@@ -1033,6 +1266,7 @@ function handleEvent(evt) {
   const c = cards[evt.member];
   if (!c) return;
   if (evt.type === "start") {
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:"running", text:"", citations:null});
     renderCitations(evt.member, window._sourceCount ? {status:"pending", resolved_count:0, invalid_count:0, items:[]} : null, window._currentSessionId);
     c.status.textContent = evt.round === 2 ? "round 2..." : "speaking...";
     c.status.className = evt.round === 2 ? "status live-r2" : "status live";
@@ -1054,12 +1288,14 @@ function handleEvent(evt) {
     }
     // Accumulate raw markdown and re-render (Phase 6: streaming markdown)
     c.buffer = (c.buffer || "") + evt.text;
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:"running", text:c.buffer});
     try {
       c.body.innerHTML = renderMarkdown(c.buffer);
       highlightMarkdown(c.body);
     } catch (e) {
       c.body.textContent = c.buffer;
     }
+    answerFor(evt.member, c.buffer, null, window._currentSessionId, "streaming");
   } else if (evt.type === "thinking") {
     c.think.style.display = "block";
     c.think.textContent += evt.text;
@@ -1078,6 +1314,8 @@ function handleEvent(evt) {
     const dTokens = evt.tokens != null ? evt.tokens + " tokens" : "tokens unknown";
     c.meta.textContent = `R${evt.round} · ${dElapsed} · ${dTokens}${ttft}`;
     c.card.classList.remove("active");
+    rememberArbiterResponse({member_id:evt.member, round:evt.round || 1, status:evt.status || "completed", text:c.buffer, citations:evt.citations});
+    answerFor(evt.member, c.buffer, evt.citations, window._currentSessionId, dStatus === "done" ? "available" : dStatus);
   } else if (evt.type === "error") {
     c.body.textContent = evt.error;
     c.status.textContent = "error";
@@ -1091,9 +1329,15 @@ function handleEvent(evt) {
   if (!sid) return;
   rememberSession(sid);
   setControlsDisabled(true);
+  observingBackground = true;
+  backgroundSessionKnown = true;
+  setRunning(true, true);
   setPhase("loading session " + sid);
   const generation = ++displayGeneration;
   window._reopenPromise = pollBackground(sid, generation).finally(() => {
-    if (generation === displayGeneration) setControlsDisabled(false);
+    if (generation === displayGeneration) {
+      setControlsDisabled(false); setRunning(false);
+      observingBackground = false; backgroundSessionKnown = false;
+    }
   });
 })();

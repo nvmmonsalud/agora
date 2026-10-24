@@ -34,6 +34,17 @@ routed regardless of classification.
 the same six model tags and override names, emoji, roles and system prompts. Pick
 one from the dropdown; the cards re-skin accordingly.
 
+The workspace has one **Run analysis** action. Open **Run options** to include
+all members, skip round two, or skip the council vote before starting. Completed
+sessions lead with the **Council answer**, source passages and unresolved dissent;
+member responses and technical voting details are expandable. Consensus does
+not establish truth, and resolved citations do not establish claim support.
+
+**Stop run** ends foreground observation and requests cancellation through the
+existing disconnect behavior; the browser does not confirm a durable server
+outcome. **Stop watching** leaves background work running. Reopen it from Sessions
+to inspect its stored status and results.
+
 ## Quick start
 
 ```bash

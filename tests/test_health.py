@@ -48,7 +48,8 @@ def test_sessions_and_stats_pages_render(fake_client):
     # Both pages must carry the shared design tokens, not their own one-off palette.
     assert 'href="/static/pages.css"' in sessions.text
     assert 'href="/static/pages.css"' in stats.text
-    assert css.status_code == 200 and "--void:#08090a" in css.text
+    assert css.status_code == 200 and "color-scheme: light" in css.text
+    assert "--canvas: #f7f8fa" in css.text and "--ink: #1c2430" in css.text
 
 
 def test_unknown_session_is_404(fake_client):
