@@ -22,7 +22,8 @@ from agora.evaluation_failures import EvaluationAnswerFailure
 
 VERSION = "agora-evaluation-1"
 VERSION_V2 = "agora-evaluation-2"
-SUPPORTED_VERSIONS = (VERSION, VERSION_V2)
+VERSION_V3 = "agora-evaluation-3"
+SUPPORTED_VERSIONS = (VERSION, VERSION_V2, VERSION_V3)
 MODES = ("single-model", "ordinary-council", "grounded-council")
 MEMBERS = ("scholar", "sage", "arbiter")
 PROMPTS = {
@@ -44,25 +45,32 @@ def make_plan(corpus, *, protocol_version=VERSION, call_timeout=None, batch_time
     validate_corpus(corpus)
     if protocol_version not in SUPPORTED_VERSIONS:
         raise ValueError("unsupported evaluation protocol")
-    is_v2 = protocol_version == VERSION_V2
+    uses_reasoning_budget = protocol_version in (VERSION_V2, VERSION_V3)
     if call_timeout is None:
-        call_timeout = 120.0 if is_v2 else 30.0
+        call_timeout = 120.0 if uses_reasoning_budget else 30.0
     if batch_timeout is None:
-        batch_timeout = 2700.0 if is_v2 else 600.0
+        batch_timeout = 2700.0 if uses_reasoning_budget else 600.0
     for value, ceiling in ((call_timeout, 120), (batch_timeout, 3600)):
         if type(value) not in (float, int) or not 0 < value <= ceiling:
             raise ValueError("invalid evaluation timeout")
     protocol = {
         "modes": list(MODES), "rounds": 2, "temperature": 0,
-        "single_output_tokens": 12288 if is_v2 else 3072,
-        "council_call_output_tokens": 2048 if is_v2 else 512,
+        "single_output_tokens": 12288 if uses_reasoning_budget else 3072,
+        "council_call_output_tokens": 2048 if uses_reasoning_budget else 512,
         "answer_selection": "arbiter, last round",
         "routing": False, "voting": False, "judge": False, "skeptic": False,
         "retries": 0,
     }
-    if is_v2:
+    if uses_reasoning_budget:
         protocol.update({"reasoning_policy": "provider-default", "finish_policy": "require-stop"})
-    output_per_case = (12288 + 2 * 3 * 2 * 2048) if is_v2 else (3 * 3072)
+    output_per_case = (12288 + 2 * 3 * 2 * 2048) if uses_reasoning_budget else (3 * 3072)
+    source_policy = {**SOURCE_POLICY, "instruction": SOURCE_INSTRUCTION}
+    citation_policy = copy.deepcopy(CITATION_POLICY)
+    if protocol_version == VERSION_V3:
+        from agora.remediation_policies import citation_policy_v2, source_policy_v2
+
+        source_policy = source_policy_v2()
+        citation_policy = citation_policy_v2()
     payload = {
         "version": protocol_version,
         "corpus": copy.deepcopy(corpus),
@@ -70,14 +78,14 @@ def make_plan(corpus, *, protocol_version=VERSION, call_timeout=None, batch_time
         "sources": {c["id"]: prepare_sources(c["sources"]) for c in corpus["cases"]},
         "members": [copy.deepcopy(COUNCIL_BY_ID[mid]) for mid in MEMBERS],
         "prompts": dict(PROMPTS),
-        "source_policy": {**SOURCE_POLICY, "instruction": SOURCE_INSTRUCTION},
-        "citation_policy": copy.deepcopy(CITATION_POLICY),
+        "source_policy": source_policy,
+        "citation_policy": citation_policy,
         "protocol": protocol,
         "limits": {
             "max_calls": len(corpus["cases"]) * 13,
             "max_requested_output_tokens": len(corpus["cases"]) * output_per_case,
             "max_request_bytes": 65536, "max_response_bytes": 32768,
-            "recorded_token_stop": 500000 if is_v2 else 100000,
+            "recorded_token_stop": 500000 if uses_reasoning_budget else 100000,
             "call_timeout": call_timeout, "batch_timeout": batch_timeout,
         },
         "live_enabled": False,
@@ -91,13 +99,17 @@ def make_plan(corpus, *, protocol_version=VERSION, call_timeout=None, batch_time
             "Live execution needs a separately approved adapter, prices and dollar ceiling.",
         ],
     }
-    if is_v2:
+    if uses_reasoning_budget:
         payload["limitations"][1] = (
             "Equal aggregate requested output allowances; input, actual reasoning, capacity, "
             "latency, cash and quality are not equalized."
         )
         payload["limitations"][5] = (
             "Live execution needs a separately approved funding contract, account evidence and exact scope."
+        )
+    if protocol_version == VERSION_V3:
+        payload["limitations"].append(
+            "Offline policy candidate only; live execution requires a separately reviewed contract and approval."
         )
     return {"sha256": content_hash(payload), "plan": payload}
 
@@ -171,10 +183,16 @@ def _request(plan, case, mode, member, round_num, peers):
             {"role": "user", "content": instruction + "\nQuestion: " + case["question"]},
         ],
     }
-    return attach_context(
-        kwargs, source_context(plan["sources"][case["id"]]),
-        plan["citation_policy"]["instruction"] if mode == "grounded-council" else "",
+    context = source_context(plan["sources"][case["id"]])
+    answer_instruction = (
+        plan["citation_policy"]["instruction"] if mode == "grounded-council" else ""
     )
+    if plan["version"] == VERSION_V3:
+        return attach_context(
+            kwargs, context, answer_instruction,
+            source_instruction=plan["source_policy"]["instruction"],
+        )
+    return attach_context(kwargs, context, answer_instruction)
 
 
 def scoped_cases(plan, case_ids=None):
@@ -223,7 +241,7 @@ async def execute_plan(envelope, complete, *, synthetic, case_ids=None):
                         "usage": dict(prompt_tokens=None, completion_tokens=None, total_tokens=None),
                         "usage_source": "unknown", "error": None,
                     }
-                    if plan["version"] == VERSION_V2:
+                    if plan["protocol"].get("finish_policy") == "require-stop":
                         call["finish_reason"] = None
                     calls.append(call)
                     if stop_reason:
@@ -242,13 +260,14 @@ async def execute_plan(envelope, complete, *, synthetic, case_ids=None):
                             reply = await complete(copy.deepcopy(request))
                         if not isinstance(reply, Completion):
                             raise ValueError("invalid_completion")
-                        if plan["version"] == VERSION_V2:
+                        requires_stop = plan["protocol"].get("finish_policy") == "require-stop"
+                        if requires_stop:
                             call["finish_reason"] = (
                                 reply.finish_reason
                                 if type(reply.finish_reason) is str
                                 and reply.finish_reason in ("stop", "length") else None
                             )
-                        if plan["version"] == VERSION_V2 and (
+                        if requires_stop and (
                                 reply.finish_reason != "stop"
                                 or not isinstance(reply.text, str) or not reply.text.strip()):
                             if reply.finish_reason == "length":

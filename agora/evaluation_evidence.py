@@ -9,7 +9,7 @@ import json
 import re
 
 from agora.citations import citation_report
-from agora.evaluation import MODES, VERSION_V2, _request, scoped_cases, validate_plan
+from agora.evaluation import MODES, _request, scoped_cases, validate_plan
 from agora.evaluation_budget import _timestamp, preflight, read_budget
 from agora.provenance import content_hash
 
@@ -100,12 +100,13 @@ def validate_completed_result(envelope, result, *, allow_synthetic=False):
             "id", "case_id", "mode", "round", "member_id", "request", "request_sha256",
             "status", "text", "response_sha256", "elapsed_seconds", "usage", "usage_source", "error",
         }
-        if plan["version"] == VERSION_V2:
+        requires_stop = plan["protocol"].get("finish_policy") == "require-stop"
+        if requires_stop:
             call_fields.add("finish_reason")
         for call, spec in zip(calls, expected):
             call_id, case_id, mode, rnd, member, request = spec
             if (not isinstance(call, dict) or set(call) != call_fields
-                    or (plan["version"] == VERSION_V2 and call.get("finish_reason") != "stop")
+                    or (requires_stop and call.get("finish_reason") != "stop")
                     or type(call["round"]) is not int
                     or (call["id"], call["case_id"], call["mode"], call["round"], call["member_id"])
                     != (call_id, case_id, mode, rnd, member)

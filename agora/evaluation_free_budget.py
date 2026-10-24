@@ -10,7 +10,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from agora.evaluation import VERSION_V2 as PROTOCOL_V2, validate_plan
+from agora.evaluation import VERSION as PROTOCOL_V1, VERSION_V2 as PROTOCOL_V2, validate_plan
 from agora.evaluation_budget import DRAFT_MODELS, ENDPOINT, NUSD_PER_USD, PRICE_REFERENCE
 from agora.provenance import content_hash
 
@@ -164,6 +164,8 @@ def _scope(plan, stage):
 
 def draft_free_budget(envelope, run_directory, *, stage="canary", now=None):
     plan = validate_plan(envelope)
+    if plan["version"] not in (PROTOCOL_V1, PROTOCOL_V2):
+        raise ValueError("unsupported free execution protocol; offline candidate only")
     budget_model = FreeBudgetV2 if plan["version"] == PROTOCOL_V2 else FreeBudget
     cases = _scope(plan, stage)
     models = {}
@@ -186,6 +188,8 @@ def draft_free_budget(envelope, run_directory, *, stage="canary", now=None):
 
 def read_free_budget(envelope, budget_envelope):
     plan = validate_plan(envelope)
+    if plan["version"] not in (PROTOCOL_V1, PROTOCOL_V2):
+        raise ValueError("unsupported free execution protocol; offline candidate only")
     if not isinstance(budget_envelope, dict) or set(budget_envelope) != {"sha256", "budget"}:
         raise ValueError("invalid free budget envelope")
     payload = budget_envelope["budget"]

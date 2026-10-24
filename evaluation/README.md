@@ -187,3 +187,10 @@ and explicit acceptance of the prepaid-funding assumption. It preserves the
 13-call canary/91-call remaining split and requires the actual independently
 reviewed canary before the remaining scope. It never purchases credits or changes
 billing. See [Free-quota execution](../docs/free-quota-execution.md).
+
+## Offline policy candidate
+
+Explicit protocol V3 captures the separately versioned remediation policies.
+The shipped live budget adapters reject it. Synthetic checks establish request,
+parser and artifact mechanics only; they do not improve or replace the actual V2
+ratings or the M4 hold. See the [candidate guide](../docs/evaluation-policy-remediation.md).

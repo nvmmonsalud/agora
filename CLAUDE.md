@@ -42,6 +42,10 @@ never run it as an offline check. Never send live Telegram notices during tests.
   plans/budgets add output headroom and require a `stop` finish; sanitized
   `evaluation_failures.py` carries known usage from failed answers without
   creating successful completions or selecting partial/hidden-reasoning text.
+- Explicit V3 is an offline policy candidate using leaf `remediation_policies.py`;
+  production source/citation defaults stay legacy. Citation policy V2 preserves
+  raw markers/hashes and reports noncanonical wrappers without asserting coverage
+  or compliance. Live budget adapters reject V3 pending a new reviewed contract.
 
 - `app.py` exports `create_app` and the ASGI app, and launches localhost Uvicorn.
 - `agora/application.py` composes the app. Explicit Settings/Runtime/Store injection

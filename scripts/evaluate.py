@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 
 from agora.evaluation import (
-    VERSION, VERSION_V2, Completion, execute_plan, export_evidence, make_plan, validate_plan,
+    VERSION, SUPPORTED_VERSIONS, Completion, execute_plan, export_evidence, make_plan, validate_plan,
 )
 from agora.evaluation_budget import draft_budget, preflight
 from agora.evaluation_free_budget import draft_free_budget, free_preflight
@@ -62,7 +62,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     plan = sub.add_parser("plan", help="freeze the offline comparison plan")
     plan.add_argument("--output", required=True, type=Path)
-    plan.add_argument("--protocol-version", choices=(VERSION, VERSION_V2), default=VERSION)
+    plan.add_argument("--protocol-version", choices=SUPPORTED_VERSIONS, default=VERSION)
     run = sub.add_parser("fake", help="exercise a saved plan with synthetic completions")
     run.add_argument("--plan", required=True, type=Path)
     run.add_argument("--output", required=True, type=Path)
