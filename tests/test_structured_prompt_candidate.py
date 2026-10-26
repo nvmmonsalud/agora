@@ -63,7 +63,8 @@ def test_package_is_distinct_from_the_frozen_schema_study():
     assert candidate["candidate_id"] != candidate["distinct_from_protocol"]
     assert candidate["distinct_from_protocol"] == "agora-structured-study-protocol-1"
     assert candidate["corpus"]["excluded_corpora"] == [
-        "evaluation/structured_response_cases_v1.json"]
+        "evaluation/structured_response_cases_v1.json",
+        "evaluation/answer_focus_cases_v5.json"]
     instruction = candidate["treatment"]["instruction"].lower()
     assert "response_format" not in instruction
     assert "no schema is supplied or enforced" in instruction
@@ -115,6 +116,10 @@ MUTATIONS = [
     lambda c: c["corpus"].update(reuse_v1_case_ids=True),
     lambda c: c["corpus"].update(decision="reuse-registered-cases"),
     lambda c: c["corpus"].update(excluded_case_groups=[]),
+    lambda c: c["corpus"].update(
+        excluded_corpora=["evaluation/structured_response_cases_v1.json"]),
+    lambda c: c["invalid_object_policy"].update(applies_to="both-variants"),
+    lambda c: c["invalid_object_policy"].update(control="assessed"),
     lambda c: c["invalid_object_policy"].update(repair=True),
     lambda c: c["invalid_object_policy"].update(strip=True),
     lambda c: c["invalid_object_policy"].update(malformed_records="full parser message"),
@@ -159,32 +164,61 @@ def test_edited_instruction_is_refused_even_when_the_package_is_resealed(tmp_pat
         checker.check_candidate(root)
 
 
-def test_instruction_naming_a_transport_field_is_refused_beyond_the_pin(tmp_path, monkeypatch):
-    """Exercises the guard even if a future version re-pins the instruction digest."""
-    root = copied_root(tmp_path)
+def rewrite_both_copies(root, monkeypatch, tail):
+    """Change the frozen instruction in BOTH the package and the design prose.
 
-    def edit(candidate):
-        instruction = candidate["treatment"]["instruction"] + " Set response_format for enforcement."
-        candidate["treatment"]["instruction"] = instruction
-        candidate["treatment"]["instruction_sha256"] = checker._hash(instruction.encode())
-
-    digest = resealed(root, edit)
-    candidate = json.loads((root / checker.PACKAGE_PATH).read_text(encoding="utf-8"))
-    monkeypatch.setattr(checker, "PACKAGE_SHA256", digest)
+    Moving both copies, the files map and every pin leaves only the transport-field
+    guard able to refuse, so the test proves the guard and not an earlier digest
+    mismatch.
+    """
+    design = root / checker.DESIGN_PATH
+    design.write_text(
+        design.read_text(encoding="utf-8").replace(
+            "> the JSON shape may be malformed.",
+            f"> the JSON shape may be malformed. {tail}"),
+        encoding="utf-8")
+    package = root / checker.PACKAGE_PATH
+    envelope = json.loads(package.read_text(encoding="utf-8"))
+    candidate = envelope["candidate"]
+    instruction = candidate["treatment"]["instruction"] + " " + tail
+    candidate["treatment"]["instruction"] = instruction
+    candidate["treatment"]["instruction_sha256"] = checker._hash(instruction.encode())
+    candidate["files"][checker.DESIGN_PATH] = checker._hash(design.read_bytes())
+    envelope["sha256"] = checker._hash(checker._canonical(candidate))
+    package.write_text(json.dumps(envelope, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                       encoding="utf-8")
+    monkeypatch.setattr(checker, "PACKAGE_SHA256", envelope["sha256"])
     monkeypatch.setattr(checker, "INSTRUCTION_SHA256",
-                        candidate["candidate"]["treatment"]["instruction_sha256"])
+                        candidate["treatment"]["instruction_sha256"])
+    monkeypatch.setitem(checker.PINNED_FILES, checker.DESIGN_PATH,
+                        candidate["files"][checker.DESIGN_PATH])
+    return candidate
+
+
+def test_transport_field_guard_refuses_when_every_pin_and_the_prose_agree(tmp_path, monkeypatch):
+    root = copied_root(tmp_path)
+    rewrite_both_copies(root, monkeypatch, "Set response_format for enforcement.")
     with pytest.raises(ValueError, match=REFUSAL):
         checker.check_candidate(root)
 
 
-def test_prose_drift_is_refused_even_when_the_document_digest_is_moved(tmp_path, monkeypatch):
+def test_prose_drift_is_refused_even_when_every_digest_matches(tmp_path, monkeypatch):
+    """Only the prose/package equality can refuse here, so it must be the thing that does."""
     root = copied_root(tmp_path)
     design = root / checker.DESIGN_PATH
-    text = design.read_text(encoding="utf-8").replace(
-        "the JSON shape may be malformed.", "the JSON shape is always valid.")
-    design.write_text(text, encoding="utf-8")
+    design.write_text(
+        design.read_text(encoding="utf-8").replace(
+            "the JSON shape may be malformed.", "the JSON shape is always valid."),
+        encoding="utf-8")
+    package = root / checker.PACKAGE_PATH
+    envelope = json.loads(package.read_text(encoding="utf-8"))
+    envelope["candidate"]["files"][checker.DESIGN_PATH] = checker._hash(design.read_bytes())
+    envelope["sha256"] = checker._hash(checker._canonical(envelope["candidate"]))
+    package.write_text(json.dumps(envelope, indent=2, ensure_ascii=False, sort_keys=True) + "\n",
+                       encoding="utf-8")
+    monkeypatch.setattr(checker, "PACKAGE_SHA256", envelope["sha256"])
     monkeypatch.setitem(checker.PINNED_FILES, checker.DESIGN_PATH,
-                        checker._hash(design.read_bytes()))
+                        envelope["candidate"]["files"][checker.DESIGN_PATH])
     with pytest.raises(ValueError, match=REFUSAL):
         checker.check_candidate(root)
 

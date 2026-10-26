@@ -25,7 +25,8 @@
         "structured_response_cases_v1_all_twelve"
       ],
       "excluded_corpora": [
-        "evaluation/structured_response_cases_v1.json"
+        "evaluation/structured_response_cases_v1.json",
+        "evaluation/answer_focus_cases_v5.json"
       ],
       "exposure_status": "developer-visible-not-blinded",
       "reuse_v1_case_ids": false,
@@ -45,8 +46,8 @@
     "design_only": true,
     "distinct_from_protocol": "agora-structured-study-protocol-1",
     "files": {
-      "docs/milestones/2026-10-26-structured-prompt-only-candidate.md": "a30d9998ddc73fbae2210a127b259d90c861b78b06bec98e8fc1fe1e55b83885",
-      "docs/plans/2026-10-26-structured-prompt-only-candidate-design.md": "17d55cfd5cd766b4a30d87d5e3b864432bbac76623fa3f05b01580a43bcc27c5"
+      "docs/milestones/2026-10-26-structured-prompt-only-candidate.md": "8a7a687a54d2e5d11acf3c82e6f486414b271921c76c2c53d572db8897068c2e",
+      "docs/plans/2026-10-26-structured-prompt-only-candidate-design.md": "682d6e00fd868bd9c40c05b22d91567351e36e027c89bc7a0839299189e41cfc"
     },
     "gates": [
       "all-raw-no-echo",
@@ -56,6 +57,8 @@
       "descriptive-comparison-only"
     ],
     "invalid_object_policy": {
+      "applies_to": "prompt-only-json",
+      "control": "never-assessed",
       "malformed_affects": "format_gate_and_semantic_eligibility_not_content",
       "malformed_records": "bounded parser error class only",
       "outcomes": [
@@ -103,7 +106,6 @@
       "variants": 2
     },
     "selected_surface": {
-      "malformed": "selected-raw-only-dimensions-na",
       "ordinary-text-control": "complete-text",
       "prompt-only-json": "answer"
     },
@@ -148,5 +150,5 @@
     ],
     "version": "agora-structured-prompt-only-candidate-1"
   },
-  "sha256": "f0c2a0e7a40e23546c65e24e4b17aa1f988c96da207717d894f6b9839b82e74a"
+  "sha256": "1b0ff511e413c38047e198577f79238a70989faff9aab9bcd06b4ce4c713ed01"
 }

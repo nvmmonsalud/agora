@@ -36,8 +36,8 @@ five hard gates, the scope arithmetic and the authority limits.
 
 Corpus decision: **fresh cases are required.** The twelve
 `structured_response_cases_v1` cases stay bound to
-`agora-structured-study-protocol-1`, which remains frozen and blocked; the six V5
-confirmation cases stay excluded. Corpus identity (ID, path, version, digest) is
+`agora-structured-study-protocol-1`, which remains frozen and blocked; all twelve
+V5 cases (six screen and six confirmation) stay excluded. Corpus identity (ID, path, version, digest) is
 deliberately unfrozen because no cases exist; the successor must register a
 separate versioned corpus freeze before observation. This slice authors no cases
 and edits no corpus.

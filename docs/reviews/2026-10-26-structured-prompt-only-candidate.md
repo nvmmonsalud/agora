@@ -29,7 +29,7 @@ refused.
 
 Corpus decision: **fresh cases are required.** The twelve
 `structured_response_cases_v1` cases stay bound to the blocked schema protocol,
-and the six V5 confirmation cases stay excluded. This slice authors no case
+and all twelve V5 cases (six screen and six confirmation) stay excluded. This slice authors no case
 content and edits no corpus, registration, protocol or historical artifact.
 
 The instruction text is not hand-maintained in the package: it is extracted from
@@ -41,7 +41,7 @@ apart silently.
 
 `./.venv/bin/python -m scripts.check_structured_candidate` passes and returns
 bounded design metadata only (`design_only: true`, `model_calls: 0`,
-`ready: false`, `m4: hold`). The focused suite is 59 cases: identity, the
+`ready: false`, `m4: hold`). The focused suite is 62 cases: identity, the
 distinctness-from-schema-study assertions, a copied-package baseline that must
 pass, 32 executable-capability, leaf-field and analysis-claim mutations plus a
 test proving none of them is a silent no-op, an edited instruction, an instruction
@@ -53,12 +53,13 @@ directory, a non-regular leaf, an oversized package, a missing referenced
 document, the root-default argument, frozen-scope arithmetic invariants, and
 nonzero CLI refusal with empty stderr-matching stdout.
 
-The full offline core passes 1431 cases with zero skips, JUnit-checked by
+The full offline core passes 1434 cases with zero skips, JUnit-checked by
 `scripts/check_test_results.py`; the pre-test-count baseline was 1372, and this
-slice adds 59. `check_agents`, `check_evaluation`, `check_security` (after the
-eight reviewed digest findings were allowlisted), `pip-audit`, `npm audit`,
-`git diff --check` and the pre-existing `check_structured_study` all pass, and
-Node 24 is present for the JS checks.
+slice adds 62. `check_agents`, `check_evaluation`, `check_security` (after the
+reviewed digest findings were allowlisted, with stale entries pruned), `pip-audit`
+and `npm audit` (both run earlier in this session), `git diff --check` and the
+pre-existing `check_structured_study` all pass, and Node 24 is present for the JS
+checks.
 
 Two of the first 35 test runs failed and both were test defects, not code
 defects: one mutation wrote a field's own correct value, and one `.replace()`
@@ -70,31 +71,49 @@ That failure mode is now itself a test (`test_no_mutation_is_a_silent_no_op`).
 ## Independent review and re-freeze
 
 The first sealed version was reviewed by separate Standards and Spec sessions
-against its fixed diff. Standards found a genuinely failing gate: six high-entropy
-findings from the pinned digests, with this report wrongly asserting the scan
-passed. It also found a copied-fixture baseline that never had to pass, unpinned
-`pytest.raises` calls, three leaf fields left unpinned while the scope claimed
-them pinned, and one unreachable guard. Spec found four design defects that
-matter more: the format gate did not say which variant it applied to, so a
-literal reading made the control arm fail by construction; the insertion rule was
-not frozen at all; the selected surface and review schema were asserted but never
+against its fixed diff. Standards found a genuinely failing gate: eight
+high-entropy findings from the pinned digests, with this report wrongly asserting
+the scan passed. It also found a copied-fixture baseline that never had to pass,
+unpinned `pytest.raises` calls, three leaf fields left unpinned while the scope
+claimed them pinned, a prose-equality test that could not fail for its stated
+reason, and one unreachable guard. Spec found four design defects that matter
+more: the format gate did not say which variant it applied to, so a literal
+reading made the control arm fail by construction; the insertion rule was not
+frozen at all; the selected surface and review schema were asserted but never
 defined; and two gates were silently narrower than the frozen gates they claimed
 to preserve.
 
-All of it was fixed in the design rather than argued away, and the package was
-re-sealed as a new digest. The format gate is now scoped to `prompt-only-json`
-with a format-only outcome on failure; the insertion rule, selected surface and
-six review dimensions are frozen fields; both narrow gates were restored to the
-frozen scope (auxiliary strings, payload bytes, decoded JSON keys and strings, and
-unsupported assertions outside the selected answer); the malformed policy is
-normative and reads in both directions; the corpus block records that identity is
-deliberately unfrozen and must be registered separately. The digest findings were
-allowlisted with the same reviewed reason the pre-existing study pins use, and
-the guard is now reachable and tested with both pins moved.
+Design defects were fixed in the design and the package was re-sealed as a new
+digest; the checker and test findings were fixed in the checker and the tests. A
+second verification round then found the residuals that fixing half of a defect
+leaves behind: the malformed-to-NA rule was still unscoped, so control answers
+would have been all-NA for the same reason the format gate was once broken; gate
+three and gate four did not define their precedence; gate one had lost the frozen
+marker-union and echo-separation reporting rules; gate four lacked the frozen
+per-verdict anchors and independence attestation; and the V5 exclusion had moved
+to all twelve cases in the package while four documents still said six. Those were
+batched into a third seal rather than patched individually.
 
-This is why the slice carries a second seal: fixing those four sentences after
-case authoring would have required a new candidate version and a re-derivation of
-the corpus slice.
+Format conformance is now scoped to `prompt-only-json` and decided before semantic
+review; the insertion rule, selected surface and six review dimensions are frozen
+fields; gate one carries the union of all four markers and requires separated raw
+and rendered reporting; gate four requires anchors and an independence attestation
+for every verdict including NA; the malformed policy is normative and
+variant-scoped; and the corpus block records that identity is deliberately
+unfrozen and must be registered separately. The digest findings are allowlisted as
+exact reviewed triples, and the guard is reachable and tested with both pins and
+the design prose moved.
+
+This is why the slice carries a third seal: fixing these after case authoring
+would have required a new candidate version and a re-derivation of the corpus
+slice.
+
+Both re-seals were checked the same way the checker checks the package: by
+deleting the defence and watching its test fail. Removing the transport-field
+guard fails only the guard test; removing the prose-equality comparison fails only
+the prose-drift test. A defence whose test survives its own deletion is not a
+defence, which is exactly what the second review round found in the first
+re-freeze.
 
 ## Limits
 

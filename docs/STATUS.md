@@ -224,7 +224,7 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    repaired), hard gates, proposed scope and authority flags are bound under one
    digest in `captures/structured-prompt-only-2026-10-26/candidate.json` and
    checked by `scripts/check_structured_candidate.py`. Corpus decision: fresh
-   cases are required; the twelve schema cases and six V5 confirmation cases stay
+   cases are required; the twelve schema cases and all twelve V5 cases stay
    excluded and unchanged. This authors no cases, implements no protocol and
    grants nothing; `M4` stays hold. See the
    [verification report](reviews/2026-10-26-structured-prompt-only-candidate.md).

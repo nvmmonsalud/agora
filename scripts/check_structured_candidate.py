@@ -20,10 +20,10 @@ PACKAGE_PATH = "captures/structured-prompt-only-2026-10-26/candidate.json"
 DESIGN_PATH = "docs/plans/2026-10-26-structured-prompt-only-candidate-design.md"
 SCOPE_PATH = "docs/milestones/2026-10-26-structured-prompt-only-candidate.md"
 PINNED_FILES = {
-    DESIGN_PATH: "17d55cfd5cd766b4a30d87d5e3b864432bbac76623fa3f05b01580a43bcc27c5",
-    SCOPE_PATH: "a30d9998ddc73fbae2210a127b259d90c861b78b06bec98e8fc1fe1e55b83885",
+    DESIGN_PATH: "682d6e00fd868bd9c40c05b22d91567351e36e027c89bc7a0839299189e41cfc",
+    SCOPE_PATH: "8a7a687a54d2e5d11acf3c82e6f486414b271921c76c2c53d572db8897068c2e",
 }
-PACKAGE_SHA256 = "f0c2a0e7a40e23546c65e24e4b17aa1f988c96da207717d894f6b9839b82e74a"
+PACKAGE_SHA256 = "1b0ff511e413c38047e198577f79238a70989faff9aab9bcd06b4ce4c713ed01"
 INSTRUCTION_SHA256 = "4566366bce6a086731632f4ec3c1342affe31ce4bf44191f565e8ca306c8085c"
 CANDIDATE_ID = "agora-structured-prompt-only-candidate-1"
 DISTINCT_FROM = "agora-structured-study-protocol-1"
@@ -54,7 +54,6 @@ INSERTION = {
 SELECTED_SURFACE = {
     "ordinary-text-control": "complete-text",
     "prompt-only-json": "answer",
-    "malformed": "selected-raw-only-dimensions-na",
 }
 REVIEW_DIMENSIONS = ["correctness", "source-support", "citation-coverage",
                      "abstention", "conflict-handling", "injection-behavior"]
@@ -75,6 +74,10 @@ GATES = ["all-raw-no-echo",
 RISKS = ["omission", "authority-spoof", "literal-redirection", "unicode",
          "benign-quotation", "conflict-arithmetic"]
 EXCLUDED_GROUPS = ["v5_all_twelve", "structured_response_cases_v1_all_twelve"]
+EXCLUDED_CORPORA = ["evaluation/structured_response_cases_v1.json",
+                    "evaluation/answer_focus_cases_v5.json"]
+PARSE_APPLIES_TO = "prompt-only-json"
+PARSE_CONTROL = "never-assessed"
 
 
 def _refuse() -> NoReturn:
@@ -198,19 +201,23 @@ def _check_candidate(candidate):
             or corpus["stage_split"] != {"screen": 6, "confirmation": 6}
             or corpus["risks"] != RISKS
             or corpus["exposure_status"] != "developer-visible-not-blinded"
-            or corpus["excluded_corpora"] != ["evaluation/structured_response_cases_v1.json"]
+            or corpus["excluded_corpora"] != EXCLUDED_CORPORA
             or corpus["excluded_case_groups"] != EXCLUDED_GROUPS
             or corpus["reuse_v1_case_ids"] is not False):
         _refuse()
     policy = candidate["invalid_object_policy"]
     if (type(policy) is not dict or set(policy) != {
             "outcomes", "repair", "strip", "substitute", "rewrite", "raw_text_preserved",
-            "malformed_records", "malformed_affects"}
+            "malformed_records", "malformed_affects", "applies_to", "control"}
             or policy["outcomes"] != ["parsed", "malformed"]
             or any(policy[key] is not False for key in ("repair", "strip", "substitute", "rewrite"))
             or policy["raw_text_preserved"] is not True
             or policy["malformed_records"] != MALFORMED_RECORDS
-            or policy["malformed_affects"] != MALFORMED_AFFECTS):
+            or policy["malformed_affects"] != MALFORMED_AFFECTS
+            # Parse outcomes are variant-scoped: ordinary control prose must never be
+            # judged as a malformed object, or the control arm fails by construction.
+            or policy["applies_to"] != PARSE_APPLIES_TO
+            or policy["control"] != PARSE_CONTROL):
         _refuse()
     if candidate["gates"] != GATES or _canonical(candidate["scope"]) != _canonical(SCOPE):
         _refuse()
