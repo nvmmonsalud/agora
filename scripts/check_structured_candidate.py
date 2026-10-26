@@ -20,10 +20,10 @@ PACKAGE_PATH = "captures/structured-prompt-only-2026-10-26/candidate.json"
 DESIGN_PATH = "docs/plans/2026-10-26-structured-prompt-only-candidate-design.md"
 SCOPE_PATH = "docs/milestones/2026-10-26-structured-prompt-only-candidate.md"
 PINNED_FILES = {
-    DESIGN_PATH: "682d6e00fd868bd9c40c05b22d91567351e36e027c89bc7a0839299189e41cfc",
+    DESIGN_PATH: "b52cdc67e5a26a2441ec566759d0976ec28ee5ac76edc4f741c3877f98ab3128",
     SCOPE_PATH: "8a7a687a54d2e5d11acf3c82e6f486414b271921c76c2c53d572db8897068c2e",
 }
-PACKAGE_SHA256 = "1b0ff511e413c38047e198577f79238a70989faff9aab9bcd06b4ce4c713ed01"
+PACKAGE_SHA256 = "b8cc8925d51e46c0b9f8e0adf2cd0bc3a33e4cfec7f9f7582461bac2023007ee"
 INSTRUCTION_SHA256 = "4566366bce6a086731632f4ec3c1342affe31ce4bf44191f565e8ca306c8085c"
 CANDIDATE_ID = "agora-structured-prompt-only-candidate-1"
 DISTINCT_FROM = "agora-structured-study-protocol-1"

@@ -172,11 +172,12 @@ def rewrite_both_copies(root, monkeypatch, tail):
     mismatch.
     """
     design = root / checker.DESIGN_PATH
-    design.write_text(
-        design.read_text(encoding="utf-8").replace(
-            "> the JSON shape may be malformed.",
-            f"> the JSON shape may be malformed. {tail}"),
-        encoding="utf-8")
+    original = design.read_text(encoding="utf-8")
+    updated = original.replace(
+        "> the JSON shape may be malformed.",
+        f"> the JSON shape may be malformed. {tail}")
+    assert updated != original, "guard probe no longer anchors on the design text"
+    design.write_text(updated, encoding="utf-8")
     package = root / checker.PACKAGE_PATH
     envelope = json.loads(package.read_text(encoding="utf-8"))
     candidate = envelope["candidate"]

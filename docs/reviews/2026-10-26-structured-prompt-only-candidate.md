@@ -43,10 +43,10 @@ apart silently.
 bounded design metadata only (`design_only: true`, `model_calls: 0`,
 `ready: false`, `m4: hold`). The focused suite is 62 cases: identity, the
 distinctness-from-schema-study assertions, a copied-package baseline that must
-pass, 32 executable-capability, leaf-field and analysis-claim mutations plus a
+pass, 35 executable-capability, leaf-field and analysis-claim mutations plus a
 test proving none of them is a silent no-op, an edited instruction, an instruction
-naming a transport field with both pins moved, prose drift with the document
-digest moved, an edited design or scope document, a resealed package against a
+naming a transport field with both pins and the prose moved, prose drift with every
+digest moved and the package repinned, an edited design or scope document, a resealed package against a
 stale pin, eight malformed-text shapes (duplicate keys, `NaN`, `Infinity`, `1e400`,
 trailing data, wrong root types, empty), a leaf symlink, a symlinked parent
 directory, a non-regular leaf, an oversized package, a missing referenced
@@ -114,6 +114,18 @@ guard fails only the guard test; removing the prose-equality comparison fails on
 the prose-drift test. A defence whose test survives its own deletion is not a
 defence, which is exactly what the second review round found in the first
 re-freeze.
+
+A fourth micro-seal closed two referent defects that are only visible when the design
+was read against the corpora it will be executed on. Gate one required the union of
+"the four frozen markers", but the only four that exist belong to the schema study
+and this design forbids reusing them; it now requires the union of the four markers
+the successor corpus itself registers, before any observation, and the corpus block
+states that as a registration requirement. Gate four required a literal anchor from
+the selected surface for every verdict, which the frozen instruction makes
+impossible whenever the model correctly returns an empty answer; it now names the
+surrounding structure and explains the empty field, exactly as the frozen review
+guide requires. Neither changed the package's shape, its scope arithmetic or any
+checker constant other than the pins.
 
 ## Limits
 
