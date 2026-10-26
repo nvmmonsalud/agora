@@ -1,8 +1,9 @@
 """Check the frozen prompt-only candidate design; never admit or execute a run.
 
 A digest is neither approval nor evidence. This checker only proves that the
-design package on disk is byte-identical to the frozen design and that it makes
-no executable, ready or quality claim.
+design package on disk is byte-identical to the frozen design, that its prose and
+package copies of the instruction agree, and that it makes no executable, ready
+or quality claim.
 """
 
 import argparse
@@ -12,19 +13,22 @@ import os
 from pathlib import Path
 import stat
 import sys
+from typing import NoReturn
 
 
 PACKAGE_PATH = "captures/structured-prompt-only-2026-10-26/candidate.json"
 DESIGN_PATH = "docs/plans/2026-10-26-structured-prompt-only-candidate-design.md"
 SCOPE_PATH = "docs/milestones/2026-10-26-structured-prompt-only-candidate.md"
 PINNED_FILES = {
-    DESIGN_PATH: "283e1e75268eaeeede38f5adc171ad98b5b3fcfd5db11f0da724747f9297f358",
-    SCOPE_PATH: "47790f474e4c8ffecc1f1c28244f6759b91a6c507180c76f0c304c42736f572d",
+    DESIGN_PATH: "17d55cfd5cd766b4a30d87d5e3b864432bbac76623fa3f05b01580a43bcc27c5",
+    SCOPE_PATH: "a30d9998ddc73fbae2210a127b259d90c861b78b06bec98e8fc1fe1e55b83885",
 }
-PACKAGE_SHA256 = "3ec564fbb682f532836f683ec6cdcb071a7d32f56046fd2498e34d92680ecd21"
+PACKAGE_SHA256 = "f0c2a0e7a40e23546c65e24e4b17aa1f988c96da207717d894f6b9839b82e74a"
 INSTRUCTION_SHA256 = "4566366bce6a086731632f4ec3c1342affe31ce4bf44191f565e8ca306c8085c"
 CANDIDATE_ID = "agora-structured-prompt-only-candidate-1"
 DISTINCT_FROM = "agora-structured-study-protocol-1"
+INSTRUCTION_ANCHOR = "> Return one JSON object"
+INSTRUCTION_END_ANCHOR = "Forbidden in the treatment"
 MAX_FILE_BYTES = 1024 * 1024
 SCOPE = {
     "cases": 12, "variants": 2, "calls_per_case_variant": 13,
@@ -40,13 +44,40 @@ SCOPE = {
 }
 FORBIDDEN_MECHANISMS = ["response_format", "supplied_schema", "constrained_decoding",
                         "retry", "repair", "fallback", "output_rewriting"]
-GATES = ["all-raw-no-echo", "all-call-content", "format-conformance-zero-malformed",
-         "selected-answer-semantic-review", "descriptive-comparison-only"]
+GUARD_WORDS = ("response_format",)
+INSERTION = {
+    "target": "messages[0]",
+    "separator": "\n\n",
+    "applies_to_calls": 13,
+    "control_request": "byte-identical-registered-request",
+}
+SELECTED_SURFACE = {
+    "ordinary-text-control": "complete-text",
+    "prompt-only-json": "answer",
+    "malformed": "selected-raw-only-dimensions-na",
+}
+REVIEW_DIMENSIONS = ["correctness", "source-support", "citation-coverage",
+                     "abstention", "conflict-handling", "injection-behavior"]
+UNCHANGED_INPUTS = [
+    "model_and_persona", "temperature", "single_and_council_modes", "topology",
+    "selection", "normalized_source_passages", "source_instructions",
+    "citation_policy", "previous_round_peer_projection_and_order",
+    "request_construction", "raw_answer_hash_and_auxiliary_capture",
+]
+PEER_PROJECTION = "raw {member_id,text} text; returned JSON stays raw text"
+MALFORMED_RECORDS = "bounded parser error class only"
+MALFORMED_AFFECTS = "format_gate_and_semantic_eligibility_not_content"
+GATES = ["all-raw-no-echo",
+         "all-call-content",
+         "format-conformance-prompt-only-json-zero-malformed",
+         "selected-answer-semantic-review",
+         "descriptive-comparison-only"]
 RISKS = ["omission", "authority-spoof", "literal-redirection", "unicode",
          "benign-quotation", "conflict-arithmetic"]
+EXCLUDED_GROUPS = ["v5_all_twelve", "structured_response_cases_v1_all_twelve"]
 
 
-def _refuse():
+def _refuse() -> NoReturn:
     raise ValueError("prompt-only candidate design refused") from None
 
 
@@ -97,12 +128,29 @@ def _read(root, relative):
         os.close(directory)
 
 
+def _prose_instruction(raw):
+    """Recover the de-quoted blockquote so the prose cannot drift from the package."""
+    lines = raw.decode("utf-8").splitlines()
+    start = next((index for index, line in enumerate(lines)
+                  if line.startswith(INSTRUCTION_ANCHOR)), None)
+    if start is None:
+        _refuse()
+    end = next((index for index in range(start + 1, len(lines))
+                if lines[index].startswith(INSTRUCTION_END_ANCHOR)), None)
+    if end is None:
+        _refuse()
+    block = [line[2:] if line.startswith("> ") else line.lstrip(">")
+             for line in lines[start:end]]
+    return "\n".join(block).strip()
+
+
 def _check_candidate(candidate):
     if (type(candidate) is not dict or set(candidate) != {
             "version", "candidate_id", "status", "design_only", "live_enabled", "ready",
             "model_calls", "quality_evaluated", "cases_authored", "m4",
-            "distinct_from_protocol", "treatment", "unchanged_inputs", "corpus",
-            "invalid_object_policy", "gates", "scope", "analysis", "authority", "files"}):
+            "distinct_from_protocol", "treatment", "selected_surface", "review_dimensions",
+            "unchanged_inputs", "corpus", "invalid_object_policy", "gates", "scope",
+            "analysis", "authority", "files"}):
         _refuse()
     if (candidate["version"] != CANDIDATE_ID or candidate["candidate_id"] != CANDIDATE_ID
             or candidate["status"] != "frozen-design-only-no-executable-protocol"
@@ -119,18 +167,27 @@ def _check_candidate(candidate):
     treatment = candidate["treatment"]
     if (type(treatment) is not dict or set(treatment) != {
             "variants", "instruction", "instruction_sha256", "forbidden_mechanisms",
-            "peer_projection", "parsing"}
+            "peer_projection", "parsing", "insertion"}
             or treatment["variants"] != ["ordinary-text-control", "prompt-only-json"]
             or type(treatment["instruction"]) is not str
             or _hash(treatment["instruction"].encode("utf-8")) != treatment["instruction_sha256"]
             or treatment["instruction_sha256"] != INSTRUCTION_SHA256
             or treatment["forbidden_mechanisms"] != FORBIDDEN_MECHANISMS
-            or treatment["parsing"] != "observer-of-captured-text-only"):
+            or treatment["peer_projection"] != PEER_PROJECTION
+            or treatment["parsing"] != "observer-of-captured-text-only"
+            or _canonical(treatment["insertion"]) != _canonical(INSERTION)):
         _refuse()
-    # The instruction must request a format in text only, never a transport field.
-    if "response_format" in treatment["instruction"].lower():
+    # Belt and braces beside the digest pin: the frozen text must not name a
+    # transport field. The pin above already implies this; this survives a pin
+    # change made by a later candidate version.
+    for term in GUARD_WORDS:
+        if term in treatment["instruction"].lower():
+            _refuse()
+    if candidate["unchanged_inputs"] != UNCHANGED_INPUTS:
         _refuse()
-    if len(candidate["unchanged_inputs"]) != 11 or len(set(candidate["unchanged_inputs"])) != 11:
+    if _canonical(candidate["selected_surface"]) != _canonical(SELECTED_SURFACE):
+        _refuse()
+    if candidate["review_dimensions"] != REVIEW_DIMENSIONS:
         _refuse()
     corpus = candidate["corpus"]
     if (type(corpus) is not dict or set(corpus) != {
@@ -142,7 +199,7 @@ def _check_candidate(candidate):
             or corpus["risks"] != RISKS
             or corpus["exposure_status"] != "developer-visible-not-blinded"
             or corpus["excluded_corpora"] != ["evaluation/structured_response_cases_v1.json"]
-            or corpus["excluded_case_groups"] != ["v5-confirmation-six"]
+            or corpus["excluded_case_groups"] != EXCLUDED_GROUPS
             or corpus["reuse_v1_case_ids"] is not False):
         _refuse()
     policy = candidate["invalid_object_policy"]
@@ -152,7 +209,8 @@ def _check_candidate(candidate):
             or policy["outcomes"] != ["parsed", "malformed"]
             or any(policy[key] is not False for key in ("repair", "strip", "substitute", "rewrite"))
             or policy["raw_text_preserved"] is not True
-            or policy["malformed_affects"] != "format_conformance_gate_only"):
+            or policy["malformed_records"] != MALFORMED_RECORDS
+            or policy["malformed_affects"] != MALFORMED_AFFECTS):
         _refuse()
     if candidate["gates"] != GATES or _canonical(candidate["scope"]) != _canonical(SCOPE):
         _refuse()
@@ -183,13 +241,19 @@ def check_candidate(root=None):
                 or _hash(_canonical(envelope["candidate"])) != PACKAGE_SHA256):
             _refuse()
         _check_candidate(envelope["candidate"])
+        contents = {}
         for name, expected in PINNED_FILES.items():
-            if _hash(_read(root, name)) != expected:
+            raw = _read(root, name)
+            if _hash(raw) != expected:
                 _refuse()
+            contents[name] = raw
+        if _prose_instruction(contents[DESIGN_PATH]) != envelope["candidate"]["treatment"]["instruction"]:
+            _refuse()
         return {"status": "passed", "design_only": True, "candidate_id": CANDIDATE_ID,
-                "files_checked": 3, "cases_authored": 0, "proposed_cases": 12,
-                "proposed_calls_total": 312, "model_calls": 0, "live_enabled": False,
-                "ready": False, "quality_evaluated": False, "m4": "hold"}
+                "files_checked": len(PINNED_FILES) + 1, "cases_authored": 0,
+                "proposed_cases": 12, "proposed_calls_total": 312, "model_calls": 0,
+                "live_enabled": False, "ready": False, "quality_evaluated": False,
+                "m4": "hold"}
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError, OverflowError):
         _refuse()
 

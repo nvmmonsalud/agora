@@ -144,3 +144,13 @@ For the next design-only route/treatment decision, read the
 [feasibility proposal](../plans/2026-10-26-structured-route-treatment-feasibility.md)
 and provider assessment above. It recommends a separate offline prompt-only
 candidate design; it changes no registered protocol and grants no execution.
+
+For the frozen prompt-only candidate design, read its
+[scope](../milestones/2026-10-26-structured-prompt-only-candidate.md),
+[design](../plans/2026-10-26-structured-prompt-only-candidate-design.md) and
+[verification report](../reviews/2026-10-26-structured-prompt-only-candidate.md).
+`captures/structured-prompt-only-2026-10-26/candidate.json` is the frozen package
+and `scripts/check_structured_candidate.py` checks its digest, its pinned design and
+scope documents, and the prose/package instruction equality. The package declares
+fresh cases required, authors none and grants nothing; corpus identity must be
+registered in a separate freeze before any observation.

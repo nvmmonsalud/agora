@@ -11,11 +11,14 @@ observation, a grant or a quality result.
 `captures/structured-prompt-only-2026-10-26/candidate.json` binds, under one
 canonical SHA256, the candidate identity
 `agora-structured-prompt-only-candidate-1`, the single treatment variable (the
-added instruction and its digest), the forbidden mechanisms
-(`response_format`, supplied schema, constrained decoding, retry, repair,
-fallback, output rewriting), the eleven unchanged inputs, the invalid-object
-policy, the five hard gates, the proposed scope arithmetic, the analysis limits
-and the authority flags.
+added instruction and its digest), the insertion rule (`"\n\n"` plus the
+instruction appended to the first system message of all 13 submissions), the
+forbidden mechanisms (`response_format`, supplied schema, constrained decoding,
+retry, repair, fallback, output rewriting), the eleven unchanged inputs, the
+selected surface per variant, the six review dimensions, the invalid-object
+policy, the five hard gates (with the format gate scoped to `prompt-only-json`
+calls only), the proposed scope arithmetic, the analysis limits and the authority
+flags.
 
 Three claims are structurally refused rather than merely documented:
 `live_enabled`, `ready` and `quality_evaluated` must be false; `model_calls` and
@@ -38,24 +41,60 @@ apart silently.
 
 `./.venv/bin/python -m scripts.check_structured_candidate` passes and returns
 bounded design metadata only (`design_only: true`, `model_calls: 0`,
-`ready: false`, `m4: hold`). The focused suite is 35 cases: identity, the
-distinctness-from-schema-study assertions, 21 executable-capability and
-analysis-claim mutations, an edited instruction, an edited design or scope
-document, a resealed package against a stale pin, five malformed-text shapes
-(duplicate keys, non-finite numbers, trailing data, wrong root types), a
-symlinked package, an oversized package, a missing referenced document, and
-nonzero CLI refusal with empty stdout.
+`ready: false`, `m4: hold`). The focused suite is 59 cases: identity, the
+distinctness-from-schema-study assertions, a copied-package baseline that must
+pass, 32 executable-capability, leaf-field and analysis-claim mutations plus a
+test proving none of them is a silent no-op, an edited instruction, an instruction
+naming a transport field with both pins moved, prose drift with the document
+digest moved, an edited design or scope document, a resealed package against a
+stale pin, eight malformed-text shapes (duplicate keys, `NaN`, `Infinity`, `1e400`,
+trailing data, wrong root types, empty), a leaf symlink, a symlinked parent
+directory, a non-regular leaf, an oversized package, a missing referenced
+document, the root-default argument, frozen-scope arithmetic invariants, and
+nonzero CLI refusal with empty stderr-matching stdout.
 
-The full offline core passes 1407 cases with zero skips, JUnit-checked by
-`scripts/check_test_results.py`; the pre-existing suite was 1372, and this slice
-adds 35. `check_agents`, `check_evaluation`, `check_security` and
-`git diff --check` pass, and Node 24 is present for the JS checks.
+The full offline core passes 1431 cases with zero skips, JUnit-checked by
+`scripts/check_test_results.py`; the pre-test-count baseline was 1372, and this
+slice adds 59. `check_agents`, `check_evaluation`, `check_security` (after the
+eight reviewed digest findings were allowlisted), `pip-audit`, `npm audit`,
+`git diff --check` and the pre-existing `check_structured_study` all pass, and
+Node 24 is present for the JS checks.
 
 Two of the first 35 test runs failed and both were test defects, not code
 defects: one mutation wrote a field's own correct value, and one `.replace()`
 matched nothing because the instruction wraps across lines, so neither mutated
 anything. The mutations were corrected to actually change the package; no
 assertion was relaxed, and the checked module was not altered to make them pass.
+That failure mode is now itself a test (`test_no_mutation_is_a_silent_no_op`).
+
+## Independent review and re-freeze
+
+The first sealed version was reviewed by separate Standards and Spec sessions
+against its fixed diff. Standards found a genuinely failing gate: six high-entropy
+findings from the pinned digests, with this report wrongly asserting the scan
+passed. It also found a copied-fixture baseline that never had to pass, unpinned
+`pytest.raises` calls, three leaf fields left unpinned while the scope claimed
+them pinned, and one unreachable guard. Spec found four design defects that
+matter more: the format gate did not say which variant it applied to, so a
+literal reading made the control arm fail by construction; the insertion rule was
+not frozen at all; the selected surface and review schema were asserted but never
+defined; and two gates were silently narrower than the frozen gates they claimed
+to preserve.
+
+All of it was fixed in the design rather than argued away, and the package was
+re-sealed as a new digest. The format gate is now scoped to `prompt-only-json`
+with a format-only outcome on failure; the insertion rule, selected surface and
+six review dimensions are frozen fields; both narrow gates were restored to the
+frozen scope (auxiliary strings, payload bytes, decoded JSON keys and strings, and
+unsupported assertions outside the selected answer); the malformed policy is
+normative and reads in both directions; the corpus block records that identity is
+deliberately unfrozen and must be registered separately. The digest findings were
+allowlisted with the same reviewed reason the pre-existing study pins use, and
+the guard is now reachable and tested with both pins moved.
+
+This is why the slice carries a second seal: fixing those four sentences after
+case authoring would have required a new candidate version and a re-derivation of
+the corpus slice.
 
 ## Limits
 

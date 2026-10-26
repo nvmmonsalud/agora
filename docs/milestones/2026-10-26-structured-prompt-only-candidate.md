@@ -37,8 +37,19 @@ five hard gates, the scope arithmetic and the authority limits.
 Corpus decision: **fresh cases are required.** The twelve
 `structured_response_cases_v1` cases stay bound to
 `agora-structured-study-protocol-1`, which remains frozen and blocked; the six V5
-confirmation cases stay excluded. This slice authors no cases and edits no
-corpus.
+confirmation cases stay excluded. Corpus identity (ID, path, version, digest) is
+deliberately unfrozen because no cases exist; the successor must register a
+separate versioned corpus freeze before observation. This slice authors no cases
+and edits no corpus.
+
+Three further surfaces are frozen here so they cannot be settled after output
+exists: the insertion rule (`"\n\n"` plus the instruction, appended to the first
+system message of every one of the 13 submissions, with control byte-identical
+to the registered request), the selected surface (`answer` for the prompt variant,
+complete text for control, with malformed calls selected and reviewed as raw
+only), and the format gate's scope (assessed on `prompt-only-json` calls only,
+with a failure reported as a format-only finding and no semantic or paired
+comparison following).
 
 The candidate must not pass, or be described as, the frozen schema study's
 validators. It declares that distinction explicitly and the checker refuses a
