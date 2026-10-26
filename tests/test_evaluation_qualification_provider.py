@@ -356,3 +356,65 @@ async def test_all_exported_evidence_is_private_under_permissive_umask(study, tm
         assert {p.name for p in evidence.iterdir()} == {
             'plan.json', 'results.json', 'review.json', 'metrics.csv'}
         assert all(p.stat().st_mode & 0o777 == 0o600 for p in evidence.iterdir())
+
+
+@pytest.mark.parametrize('earlier_calls', [0, 1])
+async def test_control_expiry_after_journal_blocks_candidate_and_stage_reuse(
+    study, tmp_path, monkeypatch, earlier_calls,
+):
+    from datetime import datetime
+    from agora import evaluation_free_provider as provider
+    from agora.evaluation_evidence import validate_completed_result
+    from agora.evaluation_qualification_evidence import validate_qualification_execution
+
+    directory = tmp_path / 'expiry-stage'
+    budget = ready_budget(study, directory)
+    clock = [provider.utc_now()]
+    original_journal = provider.FreeQuotaOllama._journal
+    attempts = 0
+
+    def journal_then_expire(adapter, event):
+        original_journal(adapter, event)
+        if event['event'] == 'submission' and event['number'] == earlier_calls + 1:
+            clock[0] = datetime.fromisoformat(budget['budget']['expires_at'])
+
+    def transport(request):
+        nonlocal attempts
+        attempts += 1
+        return reply(request)
+
+    monkeypatch.setattr(provider, 'utc_now', lambda: clock[0])
+    monkeypatch.setattr(provider.FreeQuotaOllama, '_journal', journal_then_expire)
+    execution = await run_qualification_stage(
+        study, budget, approval_sha256=budget['sha256'],
+        funding_assumption_accepted=True, api_key='synthetic-key',
+        transport=httpx.MockTransport(transport))
+    body = execution['execution']
+    report = body['results']['control']['report']
+    events = [json.loads(line) for line in
+              (directory / 'control' / 'calls.jsonl').read_text().splitlines()]
+    assert attempts == body['submitted_calls'] == report['submitted_calls'] == earlier_calls
+    assert body['requested_output_tokens'] == sum(
+        call['request']['max_tokens'] for call in report['calls']
+        if call['status'] == 'completed')
+    assert body['status'] == report['status'] == 'stopped'
+    assert report['stop_reason'] == 'expired_before_send'
+    assert report['calls'][earlier_calls]['status'] == 'not_run'
+    assert events[-2]['event'] == 'aborted'
+    assert events[-2]['status'] == 'not_submitted'
+    assert events[-2]['reason'] == events[-1]['stop_reason'] == 'expired_before_send'
+    assert body['results']['qualification'] is None
+    assert not (directory / 'qualification').exists()
+    with pytest.raises(ValueError, match="invalid evaluation evidence"):
+        validate_completed_result(study['study']['plans']['control'],
+                                  body['results']['control'], allow_synthetic=True)
+    with pytest.raises(ValueError, match="invalid qualification evidence"):
+        validate_qualification_execution(
+            study, budget, execution, {'control': events, 'qualification': []},
+            allow_synthetic=True)
+    with pytest.raises(ValueError):
+        await run_qualification_stage(
+            study, budget, approval_sha256=budget['sha256'],
+            funding_assumption_accepted=True, api_key='synthetic-key',
+            transport=httpx.MockTransport(transport))
+    assert attempts == earlier_calls

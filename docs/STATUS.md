@@ -5,19 +5,21 @@ This index routes work; it is not execution approval or proof of private artifac
 
 ## Branch boundaries
 
-- Merged-main reference at setup: `ddd273a` (answer workspace / PR #11).
-- Active implementation base: `5c4cf64` on `feat/agora-remediation-validation`.
-- Release candidate includes the preserved agent, V4/V5 and structured-study overlay.
-- Current user instruction authorizes checks and integration to main; the earlier
-  November merge deferral is superseded for this candidate. Hosted checks remain
-  subject to GitHub account availability and are never reported as passing if blocked.
-- The Orca `nvmmonsalud/bunyip` worktree remains on the older merged-main base.
-  Do not run V3 tasks there without explicitly selecting a suitable base.
+- Current merged-main reference: `de73cc6` (PR #18, 2026-10-26).
+- PR #18 integrated readiness/evidence/conditional-Free/V2/V3 and the V4/V5,
+  agent-guidance, timing and structured-study implementation stack.
+- Current local hardening task: `fix/agora-provider-expiry-boundary`, based on
+  `de73cc6`; read its [scope](milestones/2026-10-26-provider-expiry-boundary.md).
+  Recheck the actual branch/HEAD rather than assuming this task branch is active.
+- Earlier `ddd273a` / `5c4cf64` references in dated milestones and study reports
+  remain historical implementation bases, not instructions to switch checkouts.
+- Other worktrees can have older bases; establish their HEAD/status before use.
 
-The active stack includes readiness, artifact/review validation, conditional Free
-execution, reasoning-aware V2, V2 results, versioned policy remediation and registered
-V3 validation. These feature commits are not represented as merged release clearance.
-See [execution plan](plans/2026-10-24-milestones-2-5.md).
+The integrated implementation is merged, but hosted checks did not run because
+GitHub reported billing/spending-limit startup failures. Local test/review evidence
+and merge state are separate from hosted CI, live quality, readiness or M4 clearance.
+See the [integration report](reviews/2026-10-26-integration-release.md) and
+[execution plan](plans/2026-10-24-milestones-2-5.md).
 
 ## Delivered versus evidence
 
@@ -207,12 +209,20 @@ See [execution plan](plans/2026-10-24-milestones-2-5.md).
    candidate design before implementation or any new readiness/execution request.
 20. A future live experiment needs its own preregistration, fresh actual private
    observations and exact scope/digest/funding approval. Consumed grants do not recur.
+21. The [expiry hardening scope](milestones/2026-10-26-provider-expiry-boundary.md)
+   corrects the post-journal expiry window in both paid and Free adapters. Expired
+   intents remain durable and explicitly unsent; previous accounting and one-use
+   leases are preserved. Paired V4/V5 control aborts prevent candidate execution.
+   This is a local correction, not a live grant or merged change. See its
+   [verification report](reviews/2026-10-26-provider-expiry-boundary.md) for current
+   test/review results and limitations.
 
 ## Release and operational limits
 
 The earlier project plan deferred formal CI/PR checks and merges to November2026.
-The current user request explicitly authorizes checks and merging this aggregate
-candidate now. Run fresh local verification and independent integration review;
-record hosted CI independently, including any account/billing startup failure.
-Local review does not claim formal GitHub approval or a hosted CI pass. No billing changes, live database
-migration, deployment or public exposure is part of agent setup.
+The user separately authorized PR #18 integration on 2026-10-26 after local checks
+and independent reviews; that merge does not turn billing-blocked hosted jobs
+into passing checks or authorize subsequent publication/live execution implicitly.
+Current implementation work uses fresh local verification and independent review.
+No billing change, live database migration, deployment or public exposure follows.
+M4 and all fresh exact execution-approval boundaries remain in force.

@@ -182,7 +182,25 @@ class FreeQuotaOllama:
             except OSError:
                 self.stopped = True
                 self.stop_reason = "journal_failure"
+                # Pre-existing path: the refusal stays generic here, unlike the
+                # abort write below, which surfaces journal_failure directly.
+                # Frozen by the expiry scope; unifying the two is separate work.
                 raise EvaluationRefusal("adapter_stopped") from None
+            # The durable intent write may have crossed the approved expiry.
+            # Recheck as the final operation before entering the HTTP context.
+            # Keep the original submission intent immutable: the abort record
+            # restates it rather than rewriting it.
+            if utc_now() >= _timestamp(self.budget.expires_at):
+                self.stopped = True
+                self.stop_reason = "expired_before_send"
+                aborted = {"event": "aborted", **entry,
+                           "status": "not_submitted", "reason": "expired_before_send"}
+                try:
+                    self._journal(aborted)
+                except OSError:
+                    self.stop_reason = "journal_failure"
+                    raise EvaluationRefusal("journal_failure") from None
+                raise EvaluationRefusal("expired_before_send")
             self.entries.append(entry)
             self.requested_output_tokens += request["max_tokens"]
             try:

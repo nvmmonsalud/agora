@@ -4,12 +4,15 @@ import hashlib
 import asyncio
 import json
 import os
+from datetime import timedelta
 
 import httpx
 import pytest
 from pathlib import Path
 
-from agora.evaluation import make_plan
+from agora.evaluation import EvaluationRefusal, make_plan
+from agora import evaluation_free_provider
+from agora.evaluation_free_evidence import validate_free_provider_evidence
 from agora.evaluation_free_budget import draft_free_budget, seal_free_budget, utc_now
 from agora.evaluation_review import make_review, validate_review
 from agora.evaluation_free_provider import FreeQuotaOllama, run_free_quota
@@ -140,6 +143,232 @@ async def test_fsync_submission_precedes_http_and_custom_transport_is_synthetic(
     assert journal[0]["version"] == "agora-free-quota-provider-1"
     assert journal[-1] == {"event": "summary", **account}
     assert "synthetic-key" not in json.dumps(journal)
+
+
+def free_request(plan):
+    member = plan["plan"]["members"][-1]
+    return {
+        "model": member["model"],
+        "messages": [
+            {"role": "system", "content": member["system"]},
+            {"role": "user", "content": "Synthetic expiry boundary request"},
+        ],
+        "max_tokens": plan["plan"]["protocol"]["single_output_tokens"],
+        "temperature": 0,
+        "stream": False,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prior_successes", [0, 1])
+@pytest.mark.parametrize("boundary", ["equal", "past"])
+async def test_expiry_after_durable_intent_is_checked_before_http(
+    plan, tmp_path, monkeypatch, prior_successes, boundary,
+):
+    run = tmp_path / f"run-{prior_successes}-{boundary}"
+    expires = utc_now() + timedelta(hours=1)
+    budget = ready_budget(plan, run, expires_at=expires.isoformat())
+    clock = [expires - timedelta(seconds=1)]
+    monkeypatch.setattr(evaluation_free_provider, "utc_now", lambda: clock[0])
+    original = FreeQuotaOllama._journal
+    submissions = 0
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return reply(request)
+
+    adapter = FreeQuotaOllama(
+        plan, budget, approval_sha256=budget["sha256"],
+        funding_assumption_accepted=True, api_key="synthetic-key",
+        transport=httpx.MockTransport(handler),
+    )
+
+    def advance_after_intent(self, event):
+        nonlocal submissions
+        original(self, event)
+        if event["event"] == "submission":
+            submissions += 1
+            if submissions == prior_successes + 1:
+                clock[0] = {
+                    "equal": expires,
+                    "past": expires + timedelta(microseconds=1),
+                }[boundary]
+
+    monkeypatch.setattr(FreeQuotaOllama, "_journal", advance_after_intent)
+    request = free_request(plan)
+    for _ in range(prior_successes):
+        await adapter(request)
+    prior_nominal = adapter.known_nominal_usage_nusd
+    prior_output = adapter.requested_output_tokens
+
+    with pytest.raises(EvaluationRefusal) as refused:
+        await adapter(request)
+    assert refused.value.reason == "expired_before_send"
+    events = [json.loads(line) for line in (run / "calls.jsonl").read_text().splitlines()]
+    intent, abort = events[-2:]
+    assert intent["event"] == "submission" and intent["status"] == "submitted"
+    assert intent["response"] is None
+    assert abort["event"] == "aborted"
+    assert abort["status"] == "not_submitted"
+    assert abort["reason"] == "expired_before_send"
+    assert {key: value for key, value in abort.items() if key != "event"} == {
+        **{key: value for key, value in intent.items() if key != "event"},
+        "status": "not_submitted", "reason": "expired_before_send",
+    }
+    assert len(seen) == prior_successes
+    assert adapter.summary()["submitted_calls"] == prior_successes
+    assert adapter.summary()["requested_output_tokens"] == prior_output
+    assert adapter.summary()["known_nominal_usage_nusd"] == prior_nominal
+    assert adapter.summary()["uncertain_calls"] == 0
+    assert adapter.stop_reason == "expired_before_send"
+    with pytest.raises(EvaluationRefusal) as stopped:
+        await adapter(request)
+    assert stopped.value.reason == "adapter_stopped"
+    assert len(seen) == prior_successes
+    await adapter.close()
+
+    # Expiry leaves the run directory consumed; preflight refuses reusing it.
+    with pytest.raises(ValueError, match="readiness blocked"):
+        FreeQuotaOllama(
+            plan, budget, approval_sha256=budget["sha256"],
+            funding_assumption_accepted=True, api_key="synthetic-key",
+            transport=httpx.MockTransport(handler),
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("prior_successes", [0, 1])
+async def test_expiry_immediately_before_boundary_still_sends(
+    plan, tmp_path, monkeypatch, prior_successes,
+):
+    run = tmp_path / f"run-before-{prior_successes}"
+    expires = utc_now() + timedelta(hours=1)
+    budget = ready_budget(plan, run, expires_at=expires.isoformat())
+    clock = [expires - timedelta(seconds=1)]
+    monkeypatch.setattr(evaluation_free_provider, "utc_now", lambda: clock[0])
+    original = FreeQuotaOllama._journal
+    submissions = 0
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return reply(request)
+
+    adapter = FreeQuotaOllama(
+        plan, budget, approval_sha256=budget["sha256"],
+        funding_assumption_accepted=True, api_key="synthetic-key",
+        transport=httpx.MockTransport(handler),
+    )
+
+    def set_last_valid_after_intent(self, event):
+        nonlocal submissions
+        original(self, event)
+        if event["event"] == "submission":
+            submissions += 1
+            if submissions == prior_successes + 1:
+                clock[0] = expires - timedelta(microseconds=1)
+
+    monkeypatch.setattr(FreeQuotaOllama, "_journal", set_last_valid_after_intent)
+    request = free_request(plan)
+    for _ in range(prior_successes + 1):
+        await adapter(request)
+    summary = adapter.summary()
+    assert len(seen) == summary["submitted_calls"] == prior_successes + 1
+    assert summary["requested_output_tokens"] == (prior_successes + 1) * request["max_tokens"]
+    assert summary["known_nominal_usage_nusd"] > 0
+    assert summary["uncertain_calls"] == 0
+    assert summary["stopped"] is False and summary["stop_reason"] is None
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_completed_free_bundle_with_an_extra_abort_record_is_refused(plan, tmp_path):
+    directory = tmp_path / "run-extra-abort"
+    budget = ready_budget(plan, directory)
+    result = await run_free_quota(
+        plan, budget, approval_sha256=budget["sha256"],
+        funding_assumption_accepted=True, api_key="synthetic-key",
+        transport=httpx.MockTransport(lambda request: reply(request)),
+    )
+    assert result["report"]["status"] == "completed"
+    journal = [json.loads(line) for line in (directory / "calls.jsonl").read_text().splitlines()]
+    # The genuine completed journal validates; the extra abort event must not.
+    validate_free_provider_evidence(plan, budget, result, journal, allow_synthetic=True)
+    intent = next(event for event in journal if event["event"] == "submission")
+    tampered = journal + [{"event": "aborted", **intent,
+                           "status": "not_submitted", "reason": "expired_before_send"}]
+    with pytest.raises(ValueError, match="invalid free evaluation evidence"):
+        validate_free_provider_evidence(plan, budget, result, tampered, allow_synthetic=True)
+
+
+@pytest.mark.asyncio
+async def test_expiry_abort_journal_failure_stops_without_http_or_error_leak(
+    plan, tmp_path, monkeypatch,
+):
+    run = tmp_path / "run-abort-write-failure"
+    expires = utc_now() + timedelta(hours=1)
+    budget = ready_budget(plan, run, expires_at=expires.isoformat())
+    clock = [expires - timedelta(seconds=1)]
+    monkeypatch.setattr(evaluation_free_provider, "utc_now", lambda: clock[0])
+    original = FreeQuotaOllama._journal
+    seen = []
+
+    def fail_abort(self, event):
+        if event["event"] == "submission":
+            original(self, event)
+            clock[0] = expires
+            return
+        if event["event"] == "aborted":
+            raise OSError("synthetic sensitive filesystem detail")
+        return original(self, event)
+
+    monkeypatch.setattr(FreeQuotaOllama, "_journal", fail_abort)
+    adapter = FreeQuotaOllama(
+        plan, budget, approval_sha256=budget["sha256"],
+        funding_assumption_accepted=True, api_key="synthetic-key",
+        transport=httpx.MockTransport(lambda request: seen.append(request)),
+    )
+    with pytest.raises(EvaluationRefusal) as caught:
+        await adapter(free_request(plan))
+    assert caught.value.reason == "journal_failure"
+    assert adapter.stop_reason == "journal_failure"
+    assert not seen and adapter.summary()["submitted_calls"] == 0
+    journal = (run / "calls.jsonl").read_text()
+    assert "synthetic sensitive filesystem detail" not in journal
+    assert [json.loads(line)["event"] for line in journal.splitlines()] == [
+        "budget", "submission",
+    ]
+    await adapter.close()
+
+
+@pytest.mark.asyncio
+async def test_aborted_free_run_is_refused_as_completed_provider_evidence(plan, tmp_path, monkeypatch):
+    run = tmp_path / "run-aborted-evidence"
+    expires = utc_now() + timedelta(hours=1)
+    budget = ready_budget(plan, run, expires_at=expires.isoformat())
+    clock = [expires - timedelta(seconds=1)]
+    monkeypatch.setattr(evaluation_free_provider, "utc_now", lambda: clock[0])
+    original = FreeQuotaOllama._journal
+
+    def expire_after_intent(self, event):
+        original(self, event)
+        if event["event"] == "submission":
+            clock[0] = expires
+
+    monkeypatch.setattr(FreeQuotaOllama, "_journal", expire_after_intent)
+    result = await run_free_quota(
+        plan, budget, approval_sha256=budget["sha256"],
+        funding_assumption_accepted=True, api_key="synthetic-key",
+        transport=httpx.MockTransport(lambda request: pytest.fail("HTTP after expiry")),
+    )
+    journal = [json.loads(line) for line in (run / "calls.jsonl").read_text().splitlines()]
+    assert result["report"]["status"] == "stopped"
+    assert [event["event"] for event in journal] == [
+        "budget", "submission", "aborted", "summary",
+    ]
+    with pytest.raises(ValueError):
+        validate_free_provider_evidence(plan, budget, result, journal, allow_synthetic=True)
 
 
 @pytest.mark.asyncio
