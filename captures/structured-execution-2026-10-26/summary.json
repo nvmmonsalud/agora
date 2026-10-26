@@ -1,0 +1,55 @@
+{
+  "version": "agora-structured-execution-verification-1",
+  "base": "5c4cf64",
+  "synthetic": true,
+  "core": {
+    "tests": 1348,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "new_focused_cases": 45,
+  "local_standards_review": "P2 test finding independently reproduced closed; no outstanding actionable findings",
+  "local_spec_review": "P2 test finding independently reproduced closed; no outstanding actionable findings",
+  "audit_demo": {
+    "synthetic": true,
+    "stage": "screen",
+    "fake_callbacks": 156,
+    "journal_events": 312,
+    "utc_samples": 474,
+    "utc_jumps": true,
+    "monotonic_clock": "default actual nanoseconds",
+    "stage_elapsed_ns": 2000236959,
+    "variant_elapsed_ns": {
+      "text-control": 978015458,
+      "structured-answer": 1020741709
+    },
+    "comparison_status": "synthetic_passed",
+    "can_advance": false,
+    "forbidden_operations_attempted": 0,
+    "model_calls": 0,
+    "quality_evaluated": false,
+    "m4": "hold"
+  },
+  "historical_v5_replay": {
+    "comparison_unchanged": true,
+    "refused": [
+      "execution",
+      "screen",
+      "confirmation_draft"
+    ],
+    "private_input_hashes_unchanged": 11,
+    "model_calls": 0
+  },
+  "registered_files_unchanged": 4,
+  "new_secret_allowlist_entries": 0,
+  "model_calls": 0,
+  "live_enabled": false,
+  "can_advance": false,
+  "quality_evaluated": false,
+  "m4": "hold",
+  "browser": "unrun: non-UI slice",
+  "formal_ci_pr_merge": "deferred to November 2026",
+  "committed": false,
+  "published": false
+}

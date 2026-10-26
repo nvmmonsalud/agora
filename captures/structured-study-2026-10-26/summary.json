@@ -1,0 +1,43 @@
+{
+  "version": "agora-structured-study-registration-verification-1",
+  "base": "5c4cf64",
+  "design_only": true,
+  "core": {
+    "tests": 1229,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "new_registration_tests": 30,
+  "case_count": 12,
+  "stages": 2,
+  "developer_visible": true,
+  "analyst_blinded": false,
+  "historical_v5_confirmation_reused": false,
+  "proposed_scope": {
+    "calls_per_stage": 156,
+    "calls_total": 312,
+    "requested_output_tokens_per_stage": 442368,
+    "requested_output_tokens_total": 884736
+  },
+  "known_private_v5_screen_check": {
+    "policies": 2,
+    "cases_per_policy": 6,
+    "confirmation_ids_present": 0,
+    "unchanged_input_hashes": 11,
+    "global_provider_history_audited": false
+  },
+  "local_standards_review": "no actionable findings",
+  "local_spec_review": "no actionable findings",
+  "checker_forbidden_operations_attempted": 0,
+  "exact_public_digest_allowlist_additions": 14,
+  "model_calls": 0,
+  "live_enabled": false,
+  "ready": false,
+  "quality_evaluated": false,
+  "m4": "hold",
+  "browser": "unrun: non-UI slice",
+  "formal_ci_pr_merge": "deferred to November 2026",
+  "committed": false,
+  "published": false
+}

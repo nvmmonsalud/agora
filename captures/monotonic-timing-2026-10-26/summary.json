@@ -1,0 +1,50 @@
+{
+  "date": "2026-10-26",
+  "scope": "offline standalone monotonic capture/validator and structural-response design proposal",
+  "timing_version": "agora-evaluation-timing-1",
+  "full_offline_core": {
+    "passed": 1102,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "new_timing_cases": 41
+  },
+  "checks": {
+    "agent_setup": "passed-structural-only",
+    "historical_protocol": "passed-zero-model-runs",
+    "tracked_secret_scan": "passed",
+    "fixed_slice_hashes": "matched",
+    "standards_review": "no outstanding actionable findings",
+    "spec_review": "no outstanding actionable findings"
+  },
+  "corrected_review_findings": [
+    "ambient Decimal context could admit an overrun; replaced arithmetic with exact integer-ratio ceiling",
+    "zero-length intervals passed; strict positive intervals required"
+  ],
+  "historical_v5_replay": {
+    "comparison_unchanged": true,
+    "refused": [
+      "execution",
+      "screen",
+      "confirmation_draft"
+    ],
+    "checked_private_inputs_unchanged": 11,
+    "legacy_python_sources_unchanged": true,
+    "model_calls": 0
+  },
+  "model_calls": 0,
+  "credentials_accessed": false,
+  "historical_runners_modified": false,
+  "live_adapter_integrated": false,
+  "proposal_implemented": false,
+  "browser_tests": "unrun-non-UI-slice",
+  "formal_ci_pr": "deferred-November-2026",
+  "publication": "none",
+  "m4": "hold",
+  "limits": [
+    "Synthetic regressions establish measurement behavior, not real provider capture, authenticity or model quality.",
+    "Standalone timing utility does not clear historical V5 gates or authorize execution.",
+    "Future executor integration needs separate frozen execution/evidence/budget contracts.",
+    "Structured response proposal preserves raw text and raw no-echo gates; no new study/corpus frozen."
+  ]
+}

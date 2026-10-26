@@ -23,7 +23,9 @@ from agora.evaluation_failures import EvaluationAnswerFailure
 VERSION = "agora-evaluation-1"
 VERSION_V2 = "agora-evaluation-2"
 VERSION_V3 = "agora-evaluation-3"
-SUPPORTED_VERSIONS = (VERSION, VERSION_V2, VERSION_V3)
+VERSION_V4 = "agora-evaluation-4"
+VERSION_V5 = "agora-evaluation-5"
+SUPPORTED_VERSIONS = (VERSION, VERSION_V2, VERSION_V3, VERSION_V4, VERSION_V5)
 MODES = ("single-model", "ordinary-council", "grounded-council")
 MEMBERS = ("scholar", "sage", "arbiter")
 PROMPTS = {
@@ -40,12 +42,31 @@ REVIEW_DIMENSIONS = (
 )
 
 
-def make_plan(corpus, *, protocol_version=VERSION, call_timeout=None, batch_timeout=None):
+def make_plan(
+    corpus, *, protocol_version=VERSION, policy_variant=None,
+    call_timeout=None, batch_timeout=None,
+):
     """Freeze a versioned protocol. Model tags are identifiers, not availability claims."""
     validate_corpus(corpus)
     if protocol_version not in SUPPORTED_VERSIONS:
         raise ValueError("unsupported evaluation protocol")
-    uses_reasoning_budget = protocol_version in (VERSION_V2, VERSION_V3)
+    if protocol_version == VERSION_V4:
+        if policy_variant is None:
+            policy_variant = "qualification"
+        if type(policy_variant) is not str or policy_variant not in {
+            "control", "qualification",
+        }:
+            raise ValueError("unsupported evaluation policy variant")
+    elif protocol_version == VERSION_V5:
+        if policy_variant is None:
+            policy_variant = "answer-focus"
+        if type(policy_variant) is not str or policy_variant not in {
+            "control", "answer-focus",
+        }:
+            raise ValueError("unsupported evaluation policy variant")
+    elif policy_variant is not None:
+        raise ValueError("policy variant requires evaluation V4 or V5")
+    uses_reasoning_budget = protocol_version in (VERSION_V2, VERSION_V3, VERSION_V4, VERSION_V5)
     if call_timeout is None:
         call_timeout = 120.0 if uses_reasoning_budget else 30.0
     if batch_timeout is None:
@@ -66,11 +87,24 @@ def make_plan(corpus, *, protocol_version=VERSION, call_timeout=None, batch_time
     output_per_case = (12288 + 2 * 3 * 2 * 2048) if uses_reasoning_budget else (3 * 3072)
     source_policy = {**SOURCE_POLICY, "instruction": SOURCE_INSTRUCTION}
     citation_policy = copy.deepcopy(CITATION_POLICY)
-    if protocol_version == VERSION_V3:
+    if protocol_version in (VERSION_V3, VERSION_V4, VERSION_V5):
         from agora.remediation_policies import citation_policy_v2, source_policy_v2
 
         source_policy = source_policy_v2()
         citation_policy = citation_policy_v2()
+    if protocol_version == VERSION_V4 and policy_variant == "qualification":
+        from agora.qualification_policy import source_policy_v3
+
+        source_policy = source_policy_v3()
+    if protocol_version == VERSION_V5:
+        if policy_variant == "control":
+            from agora.qualification_policy import source_policy_v3
+
+            source_policy = source_policy_v3()
+        else:
+            from agora.answer_focus_policy import source_policy_v4
+
+            source_policy = source_policy_v4()
     payload = {
         "version": protocol_version,
         "corpus": copy.deepcopy(corpus),
@@ -99,6 +133,8 @@ def make_plan(corpus, *, protocol_version=VERSION, call_timeout=None, batch_time
             "Live execution needs a separately approved adapter, prices and dollar ceiling.",
         ],
     }
+    if protocol_version in (VERSION_V4, VERSION_V5):
+        payload["policy_variant"] = policy_variant
     if uses_reasoning_budget:
         payload["limitations"][1] = (
             "Equal aggregate requested output allowances; input, actual reasoning, capacity, "
@@ -107,7 +143,7 @@ def make_plan(corpus, *, protocol_version=VERSION, call_timeout=None, batch_time
         payload["limitations"][5] = (
             "Live execution needs a separately approved funding contract, account evidence and exact scope."
         )
-    if protocol_version == VERSION_V3:
+    if protocol_version in (VERSION_V3, VERSION_V4, VERSION_V5):
         payload["limitations"].append(
             "Offline policy candidate only; live execution requires a separately reviewed contract and approval."
         )
@@ -121,6 +157,7 @@ def validate_plan(envelope):
         version = plan["version"]
         expected = make_plan(
             plan["corpus"], protocol_version=version,
+            policy_variant=plan.get("policy_variant"),
             call_timeout=plan["limits"]["call_timeout"],
             batch_timeout=plan["limits"]["batch_timeout"],
         )
@@ -187,7 +224,7 @@ def _request(plan, case, mode, member, round_num, peers):
     answer_instruction = (
         plan["citation_policy"]["instruction"] if mode == "grounded-council" else ""
     )
-    if plan["version"] == VERSION_V3:
+    if plan["version"] in (VERSION_V3, VERSION_V4, VERSION_V5):
         return attach_context(
             kwargs, context, answer_instruction,
             source_instruction=plan["source_policy"]["instruction"],

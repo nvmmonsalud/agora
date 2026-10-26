@@ -68,6 +68,12 @@ class FreeQuotaOllama:
         if not parent.exists() or not parent.is_dir():
             raise ValueError("run parent unavailable")
 
+        self._initialize(envelope, budget_envelope, budget, api_key=api_key, transport=transport)
+
+    def _initialize(self, envelope, budget_envelope, budget, *, api_key, transport):
+        """Initialize transport after the owning execution contract's guards pass."""
+        key_sha256 = content_hash_bytes(api_key.encode("utf-8"))
+        directory = Path(budget.run_directory)
         self.envelope = envelope
         self.budget_envelope = budget_envelope
         self.budget = budget

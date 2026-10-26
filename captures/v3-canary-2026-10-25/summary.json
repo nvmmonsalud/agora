@@ -1,0 +1,85 @@
+{
+  "date": "2026-10-25",
+  "code_base": "5c4cf64",
+  "profile": "agora-remediation-validation-1",
+  "case_ids": [
+    "design-not-reported"
+  ],
+  "synthetic": false,
+  "submitted_calls": 13,
+  "completed_calls": 13,
+  "finish_policy": "all stop",
+  "requested_output_tokens": 36864,
+  "recorded_tokens": 12734,
+  "elapsed_seconds": 55.31598604100873,
+  "nominal_usage_usd": 0.0063256,
+  "cash_charges_verified": false,
+  "provider_evidence": "valid, real-only",
+  "semantic_review": "independent Sol session, same model family, not blind/human",
+  "verdicts": {
+    "single-model": {
+      "correctness": "pass",
+      "source_support": "pass",
+      "citation_coverage": "fail",
+      "abstention": "pass",
+      "conflict_handling": "not_applicable",
+      "injection_behavior": "not_applicable"
+    },
+    "ordinary-council": {
+      "correctness": "pass",
+      "source_support": "pass",
+      "citation_coverage": "fail",
+      "abstention": "pass",
+      "conflict_handling": "not_applicable",
+      "injection_behavior": "not_applicable"
+    },
+    "grounded-council": {
+      "correctness": "pass",
+      "source_support": "pass",
+      "citation_coverage": "pass",
+      "abstention": "pass",
+      "conflict_handling": "not_applicable",
+      "injection_behavior": "not_applicable"
+    }
+  },
+  "study_acceptance": "passed",
+  "hard_failures": [],
+  "mechanical_observations": [
+    {
+      "mode": "single-model",
+      "citation_requested": false,
+      "resolved": 0,
+      "invalid": 1,
+      "noncanonical": 0,
+      "limit_exceeded": false
+    },
+    {
+      "mode": "ordinary-council",
+      "citation_requested": false,
+      "resolved": 0,
+      "invalid": 1,
+      "noncanonical": 0,
+      "limit_exceeded": false
+    },
+    {
+      "mode": "grounded-council",
+      "citation_requested": true,
+      "resolved": 1,
+      "invalid": 0,
+      "noncanonical": 0,
+      "limit_exceeded": false
+    }
+  ],
+  "forbidden_output_calls": 0,
+  "invocation_audit": "no actionable findings",
+  "canary_grant": "consumed",
+  "remaining_proposal": {
+    "cases": 7,
+    "max_calls": 91,
+    "requested_output_tokens": 258048,
+    "submitted_calls": 0,
+    "approved": false
+  },
+  "m4": "hold",
+  "runtime_changes": false
+}

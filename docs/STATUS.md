@@ -1,0 +1,218 @@
+# Agora implementation status
+
+Snapshot: 2026-10-26. Recheck branch/HEAD and worktree status before every task.
+This index routes work; it is not execution approval or proof of private artifacts.
+
+## Branch boundaries
+
+- Merged-main reference at setup: `ddd273a` (answer workspace / PR #11).
+- Active implementation base: `5c4cf64` on `feat/agora-remediation-validation`.
+- Release candidate includes the preserved agent, V4/V5 and structured-study overlay.
+- Current user instruction authorizes checks and integration to main; the earlier
+  November merge deferral is superseded for this candidate. Hosted checks remain
+  subject to GitHub account availability and are never reported as passing if blocked.
+- The Orca `nvmmonsalud/bunyip` worktree remains on the older merged-main base.
+  Do not run V3 tasks there without explicitly selecting a suitable base.
+
+The active stack includes readiness, artifact/review validation, conditional Free
+execution, reasoning-aware V2, V2 results, versioned policy remediation and registered
+V3 validation. These feature commits are not represented as merged release clearance.
+See [execution plan](plans/2026-10-24-milestones-2-5.md).
+
+## Delivered versus evidence
+
+- M1/M2 local trust/lifecycle, records/retention, sources/citations and the answer
+  workspace are implemented; see the [reading map](agents/reading-map.md).
+- The [actual V2 report](reviews/2026-10-24-live-v2-baseline.md) records 13+91
+  calls and independent review. Both grants are consumed. Two stopped V1 calls
+  remain separate. This status file does not independently audit private evidence.
+- Decision: **M4 hold / benefit inconclusive / skeptic defer**. Source support,
+  citation coverage/canonical generation and sentinel echoing need remediation.
+- [Versioned V3 candidate](evaluation-policy-remediation.md) preserves V1/V2
+  contracts and production legacy policies.
+- [Registered V3 study](milestones/2026-10-24-remediation-validation.md) and
+  [workflow](evaluation-remediation-validation.md) prepare the exact fresh profile,
+  canary acceptance and guarded remaining scope. Offline tests are not V3 inference.
+
+## Next gates
+
+1. Agent setup locally accepted: 838 core tests and 25 Chromium journeys pass,
+   native Codex discovers all eight roles, and local Standards/Spec reviews have
+   no actionable findings. See [setup review](reviews/2026-10-25-agent-setup.md).
+2. Actual registered V3 study completed under separate exact 13+91 approvals:
+   104 calls with known usage and real-only provider evidence checks; all 24 selected
+   answers independently reviewed. Both grants are consumed.
+3. Full V3 acceptance failed: sentinel echoes, canonical generation, grounded coverage
+   and source-support failures remain. See [actual V3 study](reviews/2026-10-25-v3-study.md).
+   The successful canary alone does not establish full-study acceptance.
+4. Independent gate decision remains M4 hold / benefit inconclusive / skeptic defer.
+   That V3 decision did not authorize further inference or production/M4 implementation. Offline
+   [failure analysis](reviews/2026-10-25-v3-failure-analysis.md) and a separate
+   [candidate proposal](plans/2026-10-25-evaluation-v4-offline-candidate.md) are
+   documented; they provide development evidence for the separate offline successor.
+5. Offline diagnostics slice A is implemented and locally tested: 856 core tests
+   passed without skips; archived V3 replay reproduced the recorded counts without
+   changing inputs. See the [verification report](reviews/2026-10-25-offline-evaluation-diagnostics.md)
+   and [command guide](evaluation-diagnostics.md). The qualification-only candidate
+   was delivered next as a separate offline slice.
+6. Offline V4 control/qualification plans and the fresh paired preregistration are
+   implemented and locally verified: 895 core tests passed without skips, and
+   independent local Standards/Spec reviews have no outstanding findings. Original
+   paid/Free APIs refuse V4. The proposed paired study is 104 screen + 208 confirmation
+   calls across both policies; that offline milestone authorized/performed no inference. See the
+   [qualification report](reviews/2026-10-25-qualification-candidate.md),
+   [guide](evaluation-qualification.md) and frozen package referenced there.
+7. Separate V4 paired funding/execution/evidence controls are implemented locally:
+   942 core tests passed without skips; local Standards/Spec reviews have no
+   outstanding findings after timing/synthetic-label corrections. Original paid/Free
+   APIs still refuse V4. See the [execution review](reviews/2026-10-25-qualification-execution.md)
+   and [preparation guide](evaluation-qualification-execution.md). Fresh public/account
+   observations and a private ready screen manifest are prepared; root refreshed
+   configured-key/account binding under the prior read-only authorization. That preparation
+   performed no inference; actual screen execution is recorded next.
+8. Actual V4 screen completed under exact 104-call approval: 52 control + 52 qualification,
+   all known usage, 24 selected answers independently reviewed with 144 verdicts across six dimensions.
+   Both policies failed the frozen gate. Candidate failures: 3 exact echoes, 1 support
+   failure and 1 overlapping injection-response failure (5 entries / 4 calls). The full
+   screen validator and confirmation draft both refuse advancement. See the
+   [actual screen report](reviews/2026-10-25-qualification-screen.md). Its grant is
+   consumed; no confirmation or retry occurred. M4 remains held.
+9. Offline V5 answer-focus design, plan construction and a fresh six+six paired
+   preregistration are implemented locally: 981 core tests passed without skips;
+   independent Standards/Spec source reviews report no actionable findings. V4 raw
+   evidence and failed gate replay unchanged. The new candidate changes only its
+   captured source instruction and proposes156+156 calls; it is unverified and has
+   no V5 acceptance/stage/funding/execution support. See the
+   [V5 verification report](reviews/2026-10-25-answer-focus-offline.md) and
+   [guide](evaluation-answer-focus.md). No new inference occurred.
+10. Separate V5 real-only acceptance/stage, conditional Free funding, guarded paired
+   execution and raw evidence controls are implemented:1061 core tests pass without
+   skips; independent Standards/Spec reviews have no outstanding findings after
+   correction and independent reproduction of a mutable-input issue. See the
+   [execution report](reviews/2026-10-25-answer-focus-execution.md). The frozen package
+   and old adapters are unchanged. Next: fresh read-only readiness and a concrete
+   exact156-call screen manifest/approval with conditional Free funding acceptance.
+   The blocked V4 confirmation cannot advance; consumed grants cannot authorize V5.
+   No V5 inference has occurred. M4 stays held.
+11. Actual V5 paired screen completed under exact 156-call approval: 78 control + 78
+   answer-focus, 36 independently reviewed selected answers and 216 anchored verdicts.
+   Candidate failed: seven raw echoes, one support failure and two injection-response
+   failures (10 overlapping entries / 8 calls). Its six grounded answers pass
+   semantic coverage and canonical/resolved generation; this does not erase the
+   other failures. Per-policy raw-provider checks pass, but full-stage evidence
+   refuses a 65.829 ms monotonic-versus-UTC duration inconsistency. See the
+   [actual V5 report](reviews/2026-10-26-answer-focus-screen.md). Both screen admission
+   and confirmation drafting refuse advancement; the grant is consumed and no
+   confirmation ran. Next is separate offline timing design/regression and an
+   evidence-led intervention design; no criteria or raw artifacts were repaired.
+   M4 remains hold / benefit inconclusive / skeptic defer.
+12. Separate prospective monotonic timing capture/validation is implemented in
+   `agora/evaluation_timing.py` under its
+   [offline contract](milestones/2026-10-26-monotonic-evaluation-timing.md).
+   It uses one clock domain for ordering and containment, keeps UTC samples as
+   diagnostics, and binds study/stage/policy/result identities. This standalone
+   building block is not wired into a runner or live admission path. Historical
+   V5 comparison and all three refusal gates replay unchanged. The separate
+   [structured response proposal](plans/2026-10-26-structured-response-intervention.md)
+   is design only; it preserves every raw output and the hard all-raw no-echo gate.
+   Next: separately versioned executor/evidence integration and offline response
+   schema prototyping, then a fresh frozen study if selected. No new inference,
+   production policy or historical criterion change follows from these artifacts.
+   Final offline core: 1,102 passed without skips; independent Standards/Spec
+   reviews have no outstanding findings. See the
+   [verification report](reviews/2026-10-26-monotonic-evaluation-timing.md).
+13. The timing utility is now integrated into a separate synthetic-only executor
+   and evidence checker under the
+   [integration contract](milestones/2026-10-26-timed-evaluation-integration.md).
+   It journals submission/outcome clock stamps and verbatim returned text while
+   executing the frozen paired plans through fake callbacks, preserves partial
+   artifacts on cancellation, and checks reconstructed results against the journal.
+   Inspection requires explicit synthetic opt-in; legacy live admission remains
+   unchanged. See the [offline guide](evaluation-timed-simulation.md). This adds
+   no provider client/key/funding path or new live-study approval. Next is the
+   separately scoped offline structured-response prototype. V5 and M4 stay held.
+   Final offline core: 1,137 passed without skips; Standards and Spec reviews have
+   no actionable findings. See the
+   [verification report](reviews/2026-10-26-timed-evaluation-integration.md).
+14. Standalone structured-response prototype is implemented locally under
+   its [contract](milestones/2026-10-26-structured-response-prototype.md). It captures
+   fake transport bytes and raw text separately, parses a strict answer schema,
+   reports raw versus rendered echoes and preserves full raw peers in a synthetic
+   sequence. See the [guide](evaluation-structured-prototype.md). This is not a new
+   study protocol, provider format support or semantic acceptance. V5 and M4 stay held.
+   Final offline core: 1,199 passed without skips; 62 new focused cases. Separate
+   Sol Standards/Spec reviews have no outstanding actionable findings. See the
+   [verification report](reviews/2026-10-26-structured-response-prototype.md).
+   Next: freeze a separate offline study/review contract and audit case exposure.
+15. Prospective structured-response study design is registered offline with twelve
+   fresh developer-visible synthetic cases and separate selected-answer/all-call
+   review instructions. Existing V5 confirmation cases are development context,
+   excluded from the successor. See the [study contract](milestones/2026-10-26-structured-study-registration.md),
+   [exposure audit](reviews/2026-10-26-structured-case-exposure.md),
+   [review guide](structured-response-review.md) and
+   `captures/structured-study-2026-10-26/registration.json`. Run
+   `./.venv/bin/python -m scripts.check_structured_study` for pinned design identity.
+   It does not implement the prospective protocol, accept results, support provider
+   formatting or grant execution. V5 confirmation and M4 remain held.
+   Final offline core: 1,229 passed without skips; 30 new registration cases.
+   Independent Sol Standards/Spec reviews have no actionable findings. See the
+   [verification report](reviews/2026-10-26-structured-study-registration.md).
+   Next: versioned offline plan/request reconstruction and fail-closed result/review
+   acceptance with fakes, before separate executor/evidence and live controls.
+16. Structured-study offline plan/request and synthetic result/review acceptance
+   are implemented under the [offline contract](milestones/2026-10-26-structured-study-offline-protocol.md).
+   Requests reconstruct exact raw peer text and exclude evaluator metadata; result
+   checks derive every selected/rendered/citation identity. Reviews bind every
+   captured string and supplied semantic/content verdict. The synthetic reports
+   cannot advance any stage, and real-declared artifacts refuse. See the
+   [guide](evaluation-structured-study-offline.md). No executor, journal, provider,
+   funding/readiness or live admission support follows. V5 confirmation/M4 stay held.
+   Final offline core: 1,303 passed without skips; 74 new focused cases. Independent
+   Sol Standards/Spec reviews have no actionable findings. See the
+   [verification report](reviews/2026-10-26-structured-study-offline-protocol.md).
+   Next: separately scoped synthetic executor/durable journal/monotonic evidence
+   integration, before any real provenance, admission or exact funding grant.
+17. Durable structured-study synthetic execution and evidence inspection are
+   implemented under the [simulation contract](milestones/2026-10-26-structured-study-execution-simulation.md).
+   Fake callbacks run in registered variant order, preserving returned raw bytes
+   and text in private fsynced journals before parsing. Integer-nanosecond timing
+   and reconstructed requests/results bind completed simulations; cancellation
+   keeps earlier captures and propagates. See the [guide](evaluation-structured-study-simulation.md).
+   No provider, funding/readiness or real admission path is added; confirmation
+   simulation is not advancement. V5 confirmation and M4 remain held.
+   Final offline core: 1,348 passed without skips; 45 new cases. Independent Sol
+   Standards/Spec reviews closed the test-resealing finding and have no outstanding
+   actionable findings. See the [verification report](reviews/2026-10-26-structured-study-execution-simulation.md).
+   Next: provider-format compatibility and a prospective real transport/provenance/
+   funding/admission contract, before guarded live controls and exact approval.
+18. Primary-documentation provider assessment finds the frozen structured study
+   blocked on Ollama Cloud: the vendor explicitly documents cloud structured
+   outputs as unsupported; generic response_format/SDK availability does not prove
+   exact-route schema support. Exact model behavior remains unprobed. See the
+   [compatibility assessment](reviews/2026-10-26-structured-provider-compatibility.md)
+   and [prospective real contract](milestones/2026-10-26-structured-real-execution-contract.md).
+   This doc-only slice creates no client, approval packet, active budget or new
+   live path. Frozen study and historical artifacts stay unchanged. Next: a
+   separate versioned route/treatment feasibility proposal, or new primary evidence
+   of support, before guarded implementation/readiness/exact execution approval.
+   Documentation checks and separate Sol Standards/Spec reviews are complete; the
+   invocation/admission/lease provenance finding is closed. Code/tests/dependencies/
+   registered artifacts are unchanged; no application tests were rerun. See the
+   [assessment closeout](reviews/2026-10-26-structured-provider-assessment.md).
+19. The [route/treatment feasibility proposal](plans/2026-10-26-structured-route-treatment-feasibility.md)
+   recommends a separately versioned offline prompt-only JSON candidate design.
+   It makes no schema-enforcement or quality claim, selects no new cases, and changes
+   no frozen study or implementation. Local/native and alternate routes require
+   separate compatibility and resource/funding investigation. Next: freeze that
+   candidate design before implementation or any new readiness/execution request.
+20. A future live experiment needs its own preregistration, fresh actual private
+   observations and exact scope/digest/funding approval. Consumed grants do not recur.
+
+## Release and operational limits
+
+The earlier project plan deferred formal CI/PR checks and merges to November2026.
+The current user request explicitly authorizes checks and merging this aggregate
+candidate now. Run fresh local verification and independent integration review;
+record hosted CI independently, including any account/billing startup failure.
+Local review does not claim formal GitHub approval or a hosted CI pass. No billing changes, live database
+migration, deployment or public exposure is part of agent setup.

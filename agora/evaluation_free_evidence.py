@@ -16,12 +16,15 @@ def _integer(value):
     return type(value) is int and value >= 0
 
 
-def validate_free_provider_evidence(envelope, budget_envelope, result, journal, *, allow_synthetic=False):
-    """Check supplied content coherence, not execution authenticity or funding truth."""
+def _validate_free_provider_evidence(
+    envelope, budget_envelope, result, journal, *, allow_synthetic=False,
+    budget_reader=read_free_budget, preflight_check=free_preflight,
+):
+    """Shared journal validator; callbacks adapt the budget contract only."""
     try:
         report = validate_completed_result(envelope, result, allow_synthetic=allow_synthetic)
         plan = validate_plan(envelope)
-        budget = read_free_budget(envelope, budget_envelope)
+        budget = budget_reader(envelope, budget_envelope)
         if (report["case_ids"] != budget.case_ids
                 or report.get("budget_sha256") != budget_envelope["sha256"]
                 or not isinstance(journal, list)
@@ -46,7 +49,7 @@ def validate_free_provider_evidence(envelope, budget_envelope, result, journal, 
             _fail()
         started = _timestamp(opening["started_at"])
         expiry = _timestamp(budget.expires_at)
-        preflight = free_preflight(envelope, budget_envelope, now=started)
+        preflight = preflight_check(envelope, budget_envelope, now=started)
         if any(reason != "run_directory_exists" for reason in preflight["blockers"]):
             _fail()
         previous = started
@@ -142,6 +145,14 @@ def validate_free_provider_evidence(envelope, budget_envelope, result, journal, 
         }
     except Exception:
         _fail()
+
+
+def validate_free_provider_evidence(envelope, budget_envelope, result, journal, *, allow_synthetic=False):
+    """Check supplied content coherence, not execution authenticity or funding truth."""
+    return _validate_free_provider_evidence(
+        envelope, budget_envelope, result, journal, allow_synthetic=allow_synthetic,
+        budget_reader=read_free_budget, preflight_check=free_preflight,
+    )
 
 
 def validate_free_canary(envelope, remaining_budget_envelope, evidence, *, allow_synthetic=False):
