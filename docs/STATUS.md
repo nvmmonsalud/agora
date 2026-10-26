@@ -216,6 +216,18 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    This is a local correction, not a live grant or merged change. See its
    [verification report](reviews/2026-10-26-provider-expiry-boundary.md) for current
    test/review results and limitations.
+22. The [prompt-only candidate design](plans/2026-10-26-structured-prompt-only-candidate-design.md)
+   freezes a separately versioned offline candidate that drops the unsupported
+   transport-format dependency: one added instruction requesting a JSON object in
+   ordinary answer text, with no `response_format`, schema, decoder, retry,
+   repair or rewrite. Its treatment variable, invalid-object reporting (never
+   repaired), hard gates, proposed scope and authority flags are bound under one
+   digest in `captures/structured-prompt-only-2026-10-26/candidate.json` and
+   checked by `scripts/check_structured_candidate.py`. Corpus decision: fresh
+   cases are required; the twelve schema cases and six V5 confirmation cases stay
+   excluded and unchanged. This authors no cases, implements no protocol and
+   grants nothing; `M4` stays hold. See the
+   [verification report](reviews/2026-10-26-structured-prompt-only-candidate.md).
 
 ## Release and operational limits
 
