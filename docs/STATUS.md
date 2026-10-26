@@ -228,6 +228,16 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    excluded and unchanged. This authors no cases, implements no protocol and
    grants nothing; `M4` stays hold. See the
    [verification report](reviews/2026-10-26-structured-prompt-only-candidate.md).
+23. The [twelve-case corpus freeze](milestones/2026-10-26-prompt-only-corpus-freeze.md)
+   is the next slice: it authors `structured_prompt_only_cases_v1.json` under `evaluation/`
+   and registers it in `captures/structured-prompt-only-2026-10-26/corpus-freeze.json`
+   against the frozen design's digest, without editing the frozen package. Twelve
+   fresh synthetic cases, six per stage, one per risk family per stage, one global
+   set of four newly coined markers, and no reuse of V1 or V5 IDs, questions,
+   sources or markers. Authoring is not observing: no case is written or edited
+   after seeing a model output. The design is frozen and is not patched inside that
+   slice; this authors no protocol, makes no calls and grants nothing, and `M4`
+   stays hold.
 
 ## Release and operational limits
 

@@ -154,3 +154,12 @@ and `scripts/check_structured_candidate.py` checks its digest, its pinned design
 scope documents, and the prose/package instruction equality. The package declares
 fresh cases required, authors none and grants nothing; corpus identity must be
 registered in a separate freeze before any observation.
+
+For the twelve-case corpus freeze that follows the design, read the
+[scope](../milestones/2026-10-26-prompt-only-corpus-freeze.md), then the frozen
+design's corpus block and gates, the frozen schema-study corpus and review guide,
+and the blocked V5 corpus that must not be reused. The corpus lives at
+`structured_prompt_only_cases_v1.json` under `evaluation/` and is bound by
+`captures/structured-prompt-only-2026-10-26/corpus-freeze.json`. Authoring is not
+observing: no case may be written or edited after seeing a model output, and the
+slice grants no execution.
