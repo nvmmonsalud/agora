@@ -1,0 +1,43 @@
+{
+  "version": "agora-structured-provider-assessment-1",
+  "observed_date": "2026-10-26",
+  "base": "5c4cf64",
+  "scope": "documentation-only primary-source compatibility and prospective contract",
+  "status": "blocked-on-current-cloud-route",
+  "official_sources": [
+    "https://docs.ollama.com/capabilities/structured-outputs",
+    "https://docs.ollama.com/api/openai-compatibility",
+    "https://docs.ollama.com/api/introduction",
+    "https://docs.ollama.com/api/errors",
+    "https://ollama.com/pricing"
+  ],
+  "registered_wire_models": [
+    "nemotron-3-nano:30b",
+    "gpt-oss:120b",
+    "nemotron-3-ultra"
+  ],
+  "model_specific_runtime_behavior": "unprobed",
+  "public_documentation_research": true,
+  "provider_api_calls": 0,
+  "account_operations": 0,
+  "model_calls": 0,
+  "code_changed": false,
+  "tests_changed": false,
+  "dependencies_changed": false,
+  "registered_files_changed": false,
+  "historical_core_tests": 1348,
+  "core_tests_rerun": false,
+  "browser_tests_rerun": false,
+  "local_standards_review": "no actionable findings",
+  "local_spec_review": "P2 provenance binding finding closed; no outstanding actionable findings",
+  "new_secret_allowlist_entries": 0,
+  "live_enabled": false,
+  "ready": false,
+  "active_budget": false,
+  "execution_grant": false,
+  "quality_evaluated": false,
+  "m4": "hold",
+  "formal_ci_pr_merge": "deferred to November 2026",
+  "committed": false,
+  "published": false
+}

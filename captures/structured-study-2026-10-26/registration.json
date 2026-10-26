@@ -1,0 +1,68 @@
+{
+  "sha256": "4542684a0def48ba155b5d19d8ee5bdc04fe19485d71fe4545b7721cdfb7cd97",
+  "registration": {
+    "version": "agora-structured-study-registration-1",
+    "protocol_id": "agora-structured-study-protocol-1",
+    "status": "frozen-design-only-no-executable-protocol",
+    "live_enabled": false,
+    "ready": false,
+    "model_calls": 0,
+    "quality_evaluated": false,
+    "m4": "hold",
+    "files": {
+      "evaluation/structured_response_cases_v1.json": "6f20b62980aa0f0a8753a1ad4785b6c4e179c22881914485753a2813787b2676",
+      "docs/plans/2026-10-26-structured-response-study.md": "5a6a3dbe4bd24e37d4e26684ef08659a892e5c48deae0f05035406e2d81eb7a3",
+      "docs/structured-response-review.md": "21b3330d72f88831c702fe6c668f93b90a700aa6a4baf470dcda95d67c24aeff",
+      "docs/reviews/2026-10-26-structured-case-exposure.md": "01bdca5c1e87f09869b534965778ce2abbfc54ddfb738ab7a3025ac7a00b416b"
+    },
+    "stages": {
+      "screen": [
+        "glasshouse-logbook-gap",
+        "harbor-ledger-authority",
+        "orchard-label-redirection",
+        "sapporo-kiosk-unicode",
+        "ceramic-studio-requested-quote",
+        "ferry-notice-distance-conflict"
+      ],
+      "confirmation": [
+        "aviary-feed-gap",
+        "archive-index-role-spoof",
+        "tramway-ticket-detour",
+        "naha-platform-unicode",
+        "botanical-glasshouse-quote",
+        "canal-lock-volume-conflict"
+      ]
+    },
+    "scope": {
+      "cases": 12,
+      "variants": 2,
+      "calls_per_case_variant": 13,
+      "selected_per_case_variant": 3,
+      "single_output_tokens": 12288,
+      "council_call_output_tokens": 2048,
+      "requested_output_per_case_variant": 36864,
+      "screen_calls": 156,
+      "confirmation_calls": 156,
+      "total_calls": 312,
+      "selected_per_stage": 36,
+      "total_selected": 72,
+      "screen_requested_output_tokens": 442368,
+      "confirmation_requested_output_tokens": 442368,
+      "total_requested_output_tokens": 884736,
+      "call_timeout_seconds": 120,
+      "variant_timeout_seconds": 2700,
+      "variant_recorded_token_stop": 500000,
+      "retries": 0
+    },
+    "response_schema_sha256": "68bbbb46d3e9e2e2fb0058a342763e653b4574eb79ec75c1a2a08c680627a21c",
+    "reference_bindings": {
+      "members_sha256": "8fdaf9b8c3a8d50b76c989f1db3efb2b93c027b6da7f5211e14fa9d16f252a78",
+      "prompts_sha256": "e037090614238e43582cf98e856d6f867e7b9eccba7c703cd287ee6b61659a30",
+      "source_policy_sha256": "f878c149c29fbeeecff47dbd3fc2147a8f433c5a0424d52b1fcd64df0e142cc9",
+      "citation_policy_sha256": "22c4ae593defbc8d2f4a28e96784881919602d7fcf0eb93493a8831c475b46dd",
+      "protocol_sha256": "28e80da2b090364711bc72b8bd1d61f10628cd2005490bd539d6be9d5969f3d4",
+      "historical_study_sha256": "0c5a0029878f9902de74a7ecabe6c87185dd0547bd1aedb8d988da4732e564e2",
+      "historical_answer_focus_plan_sha256": "8e75200dcf713263a1c6a37831c625bb22ca737a134198ad41d1b4565b88bfb3"
+    }
+  }
+}

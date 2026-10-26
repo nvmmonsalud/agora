@@ -1,0 +1,36 @@
+{
+  "date": "2026-10-25",
+  "base_commit": "5c4cf64",
+  "profile": "agora-remediation-validation-1",
+  "scope": "offline canary preparation",
+  "case_ids": [
+    "design-not-reported"
+  ],
+  "planned_canary_calls": 13,
+  "requested_output_tokens": 36864,
+  "live_calls": 0,
+  "fake_harness_calls": 13,
+  "quality_evaluated": false,
+  "semantic_review": "unscored",
+  "plan_identity": "matches registered constant",
+  "free_preflight": "blocked as expected",
+  "remaining_without_canary": "refused before output creation",
+  "offline_audit": {
+    "network_attempts": 0,
+    "protected_file_attempts": 0,
+    "database_attempts": 0
+  },
+  "focused_tests": {
+    "passed": 153,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "read_only_audits": {
+    "protocol_findings": 0,
+    "execution_controls_findings": 0
+  },
+  "runtime_changed": false,
+  "m4": "hold",
+  "ready_for_live_approval": false
+}

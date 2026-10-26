@@ -1,0 +1,58 @@
+{
+  "date": "2026-10-26",
+  "scope": "synthetic-only monotonic executor and evidence integration",
+  "execution_version": "agora-timed-evaluation-execution-1",
+  "full_offline_core": {
+    "passed": 1137,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "new_cases": 35
+  },
+  "local_reviews": {
+    "standards": "no actionable findings",
+    "spec": "no actionable findings",
+    "focused_cases_each": 35
+  },
+  "demo": {
+    "synthetic": true,
+    "fake_callbacks": 156,
+    "journal_events": 312,
+    "model_calls": 0,
+    "guarded_external_operations_attempted": 0,
+    "utc_samples": 319,
+    "private_modes": "0700/0600",
+    "opted_in_evidence": "passed",
+    "live_admission": false,
+    "stage_elapsed_ns": 57957541
+  },
+  "historical_v5_replay": {
+    "comparison_unchanged": true,
+    "refused": [
+      "execution",
+      "screen",
+      "confirmation_draft"
+    ],
+    "private_input_hashes_unchanged": 11,
+    "model_calls": 0
+  },
+  "checks": {
+    "agent_setup": "passed-structural-only",
+    "historical_protocol": "passed-zero-model-runs",
+    "source_scan": "passed",
+    "whitespace_and_links": "passed"
+  },
+  "model_calls": 0,
+  "real_provider_path_added": false,
+  "production_behavior_changed": false,
+  "browser_checks": "unrun-non-UI-slice",
+  "formal_ci_pr": "deferred-November-2026",
+  "publication": "none",
+  "m4": "hold",
+  "limits": [
+    "Injected callbacks are trusted code, not a sandbox; callers must supply fakes.",
+    "Synthetic content/timing coherence does not establish semantic quality, provider authenticity or real stage admission.",
+    "Completion objects do not provide raw provider HTTP payloads; no wire-capture claim.",
+    "V5 confirmation and M4 remain held; consumed grants are not reused."
+  ]
+}

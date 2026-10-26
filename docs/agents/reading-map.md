@@ -1,0 +1,146 @@
+# Agora agent reading map
+
+Read root `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md`, and
+[the workflow](workflow.md) for every task. Instructions and ordinary linked
+documents are not interchangeable: open the governing contract and all
+applicable nested `AGENTS.md` files explicitly before work. Root sessions do
+not imply that descendant instruction files have been read.
+
+## Every task
+
+Read, in this order:
+
+1. `AGENTS.md`, `CLAUDE.md`, `PRODUCT.md`.
+2. `docs/STATUS.md`, then `docs/agents/workflow.md` and this map.
+3. The active milestone/plan and its latest implementation or decision review.
+4. Each applicable nested `AGENTS.md` along the owned file paths.
+5. Role-specific files below, plus tests and callers needed to understand the
+   changed behavior.
+
+Before editing, record branch, `HEAD`, base and worktree status; the contract
+and instructions read; exact owned/excluded paths; offline checks; and open
+dependencies. If an expected path is missing or the checkout differs from the
+task brief, report it to the coordinator before editing.
+
+## Role routes
+
+| Role | Read first | Then follow code, tests, and nested instructions |
+| --- | --- | --- |
+| `agora_protocol` | `docs/milestones/2026-10-24-remediation-validation.md`, `docs/evaluation-policy-remediation.md`, `docs/evaluation-protocol-v2.md`, `docs/evaluation-remediation-validation.md` | `agora/evaluation.py`, `agora/evaluation_corpus.py`, `agora/evaluation_validation_profile.py`, `evaluation/remediation_cases_v3.json`, relevant `tests/test_evaluation*.py` and `tests/test_remediation_citations.py`; read `agora/AGENTS.md`, `evaluation/AGENTS.md`, and `tests/AGENTS.md` for those paths. |
+| `agora_execution_controls` | `docs/evaluation-remediation-validation.md`, `docs/free-quota-execution.md`, `docs/milestones/2026-10-24-free-quota-execution.md`, `docs/milestones/2026-10-24-provider-readiness.md` | `agora/evaluation_budget.py`, `agora/evaluation_free_budget.py`, `agora/evaluation_provider.py`, `agora/evaluation_free_provider.py`, `agora/evaluation_validation.py`; `scripts/evaluate.py` and relevant budget/provider/readiness/V3 tests. For CLI scripts read root `AGENTS.md`, `scripts/AGENTS.md`, and the backend contract in `agora/AGENTS.md`. |
+| `agora_evidence` | `docs/evaluation-evidence.md`, `docs/evaluation-remediation-validation.md`, `docs/reviews/2026-10-24-live-v2-baseline.md` | `agora/evaluation_evidence.py`, `agora/evaluation_free_evidence.py`, `agora/evaluation_review.py`, `agora/provenance.py`, `scripts/evaluate.py`, relevant evidence/review/validation tests. Follow root, `agora/`, `scripts/`, and `tests/` instructions for owned paths. |
+| `agora_grounding` | `docs/milestones/2026-10-23-grounded-source-inputs.md`, `docs/milestones/2026-10-23-source-citations.md`, `docs/evaluation-policy-remediation.md`, `docs/milestones/2026-10-24-remediation-validation.md` | `agora/sources.py`, `agora/citations.py`, `agora/remediation_policies.py`, `agora/evaluation_validation.py`, relevant source/citation/remediation tests. Follow `agora/AGENTS.md` and `tests/AGENTS.md`. |
+| `agora_runtime_records` | `docs/milestones/2026-10-23-explainable-decision-records.md`, `docs/milestones/2026-10-24-answer-workspace.md`, `docs/reviews/2026-10-24-answer-workspace.md` | `agora/application.py`, `agora/config.py`, `agora/storage.py`, `agora/records.py`, `agora/retention.py`, `agora/routes.py`, `agora/service.py`, `agora/runner.py`, `agora/outcomes.py`; relevant lifecycle, records, history, retention, and runner tests. Follow `agora/AGENTS.md` and `tests/AGENTS.md`. |
+| `agora_ui` | `PRODUCT.md`, `DESIGN.md`, `docs/milestones/2026-10-24-answer-workspace.md`, `docs/reviews/2026-10-24-answer-workspace.md` | `agora/ui.py`, `agora/static/agora.js`, `agora/static/records.js`, `agora/static/agora.css`, `agora/static/pages.css`, `agora/browser.py`, relevant UI/browser tests. Follow `agora/AGENTS.md`, `agora/static/AGENTS.md`, `tests/AGENTS.md`, and `tests/browser/AGENTS.md`. |
+| `agora_code_reviewer` | The task's preparation receipt, governing contract, complete proposed diff, and each applicable nested `AGENTS.md` | Inspect implementation and tests independently. Report findings by severity with path/line and concrete evidence; distinguish a finding from an unverified risk. Do not modify the worker's files while reviewing. |
+| `agora_semantic_reviewer` | `docs/evaluation-evidence.md`, `docs/evaluation-remediation-validation.md`, exact plan/results/review schema for the study | Read actual captured selected-answer and normalized-source artifacts directly. Judge every frozen dimension with exact answer and source quote anchors; identify unsupported qualification, missing coverage, injection behavior, and eligible NA separately. Do not score from hashes, declarations, marker counts, generated summaries, or synthetic fixtures. |
+
+## Independent local reviews
+
+Sol's Standards review reads the task receipt, all applicable instructions,
+`PRODUCT.md`, and the relevant security/behavior contracts, then checks the
+diff and verification evidence. Sol's Spec review reads the frozen milestone,
+protocol, acceptance criteria, and relevant implementation review before
+checking the diff. Run these as two separate `agora_code_reviewer` sessions, each independent
+of implementation. These are local independent reviews, not the formal PR
+checks/reviews deferred to the November release gate.
+
+## Current evaluation references
+
+For remediation work, read the milestone above and
+`docs/plans/2026-10-24-milestones-2-5.md` together with
+`docs/reviews/2026-10-24-live-v2-baseline.md`. The milestone is the exact V3
+contract; the plan describes broader unfinished work; the review records the
+actual V2 evidence and M4 decision. The current boundaries are V1 historical
+default, V2 frozen, V3 only for the exact registered fresh corpus under
+conditional FreeBudgetV3, and M4 hold. Potential live validation is 13 calls,
+independent review and acceptance, then a separate exact approval for 91 calls.
+This reading map or any setup task grants no inference.
+
+For offline diagnostics, read the
+[diagnostics contract](../milestones/2026-10-25-offline-evaluation-diagnostics.md),
+[command guide](../evaluation-diagnostics.md), and latest
+[verification report](../reviews/2026-10-25-offline-evaluation-diagnostics.md).
+The analyzer observes completed artifacts. For the separate offline V4 qualification
+candidate, read the [frozen contract](../milestones/2026-10-25-qualification-candidate.md),
+`evaluation/qualification_cases_v4.json`, `agora/evaluation_qualification_profile.py`,
+and `agora/qualification_policy.py`. Original funding adapters refuse V4.
+Follow the [study guide](../evaluation-qualification.md) and
+[verification report](../reviews/2026-10-25-qualification-candidate.md) before the next slice.
+For paired execution work, additionally read the
+[execution contract](../milestones/2026-10-25-qualification-execution.md) and
+[preparation guide](../evaluation-qualification-execution.md). The new separate
+API is guarded; preparation is never a live grant.
+
+After the failed V4 screen, read the [V5 answer-focus contract](../milestones/2026-10-25-answer-focus-offline.md),
+[guide](../evaluation-answer-focus.md) and [verification report](../reviews/2026-10-25-answer-focus-offline.md).
+Source files are `answer_focus_policy.py`, `evaluation_answer_focus_profile.py` and
+`evaluation_answer_focus.py` under `agora/`, plus `evaluation/answer_focus_cases_v5.json`.
+For V5 gates and guarded execution also read the
+[execution contract](../milestones/2026-10-25-answer-focus-execution.md),
+[execution guide](../evaluation-answer-focus-execution.md) and
+[verification report](../reviews/2026-10-25-answer-focus-execution.md), then the
+separate `evaluation_answer_focus_{gates,budget,provider,evidence}.py` modules and
+their tests. Original APIs refuse V5; these separate controls grant no inference.
+
+For details on instruction discovery and inherited subagent permissions, see
+the official [AGENTS.md guidance](https://learn.chatgpt.com/docs/agent-configuration/agents-md)
+and [subagents guidance](https://learn.chatgpt.com/docs/agent-configuration/subagents).
+
+For prospective timing work after the failed V5 screen, read the
+[timing contract](../milestones/2026-10-26-monotonic-evaluation-timing.md),
+`agora/evaluation_timing.py` and its focused tests. The module is standalone and
+does not replace V5 execution/evidence admission. Read the
+[structured response proposal](../plans/2026-10-26-structured-response-intervention.md)
+for the separate quality intervention design; it grants no live execution.
+
+For the synthetic-only timed executor and evidence checker, read the
+[integration contract](../milestones/2026-10-26-timed-evaluation-integration.md),
+[guide](../evaluation-timed-simulation.md), new `evaluation_timed_runner.py` and
+`evaluation_timed_evidence.py`, and their runner/evidence/integration tests.
+Use injected fakes only; passing synthetic inspection never grants real admission.
+
+For the standalone structured-response prototype, read its
+[contract](../milestones/2026-10-26-structured-response-prototype.md),
+[guide](../evaluation-structured-prototype.md), design proposal above and the
+latest timed-integration review. New modules are `evaluation_structured.py` and
+`evaluation_structured_runner.py`; use only injected fakes. Raw capture, parsing
+and echo diagnostics are distinct from semantic review or live-stage admission.
+
+For the prospective structured study registration, read the
+[registration milestone](../milestones/2026-10-26-structured-study-registration.md),
+[study design](../plans/2026-10-26-structured-response-study.md),
+[review instructions](../structured-response-review.md) and
+[case exposure audit](../reviews/2026-10-26-structured-case-exposure.md).
+`evaluation/structured_response_cases_v1.json` is developer-visible synthetic data,
+not an engine-supported corpus. `scripts/check_structured_study.py` checks only
+the pinned offline design; no provider/execution/admission path is added.
+
+For structured-study offline protocol implementation, read its
+[contract](../milestones/2026-10-26-structured-study-offline-protocol.md),
+[guide](../evaluation-structured-study-offline.md), frozen registration/design and
+review rules above. New backend modules are `evaluation_structured_profile.py`,
+`evaluation_structured_plan.py`, `evaluation_structured_result.py` and
+`evaluation_structured_review.py`. These pure APIs refuse real-declared results,
+require literal synthetic inspection opt-in and never grant stage admission.
+
+For durable structured-study simulation, read the
+[contract](../milestones/2026-10-26-structured-study-execution-simulation.md),
+[guide](../evaluation-structured-study-simulation.md) and latest offline protocol
+report. Modules are `evaluation_structured_execution.py` and
+`evaluation_structured_execution_evidence.py`. Callbacks must be fakes; use strict
+JSON loading and literal synthetic opt-in. This new timing version uses integer
+nanoseconds; it does not replace historical timing or real execution admission.
+
+Before prospective real structured execution work, read the
+[assessment scope](../milestones/2026-10-26-structured-provider-assessment.md),
+[compatibility decision](../reviews/2026-10-26-structured-provider-compatibility.md)
+and [design-only real contract](../milestones/2026-10-26-structured-real-execution-contract.md).
+The existing cloud route is documented unsupported for structured outputs; exact
+model behavior remains unprobed. No model/endpoint/format fallback or live probe
+is implied, and current synthetic-only APIs must continue refusing real artifacts.
+
+For the next design-only route/treatment decision, read the
+[feasibility proposal](../plans/2026-10-26-structured-route-treatment-feasibility.md)
+and provider assessment above. It recommends a separate offline prompt-only
+candidate design; it changes no registered protocol and grants no execution.

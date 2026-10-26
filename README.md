@@ -619,6 +619,22 @@ M3.3 now has an [offline comparison harness](evaluation/README.md#offline-compar
 freeze a plan, exercise 104 synthetic calls and export bound evidence plus unscored
 review templates with `python -m scripts.evaluate`. Offline `budget`/`preflight`
 commands prepare a separate allowance for the guarded Python provider adapter.
-It requires an exact approved digest and verified account/token accounting; no
+The offline `readiness` command reports actionable execution blockers separately
+from manifest readiness; see [provider preparation](docs/provider-execution.md).
+After execution, [artifact inspection and independent review](docs/evaluation-evidence.md)
+validate protocol/accounting coherence and combine reviewed scopes by experimental arm.
+The paid-credit adapter requires an exact approved digest and verified account/token accounting; no
 production counters or live CLI are shipped. Empirical model comparisons and
 optional skeptic experiments remain future work.
+A separate [conditional Free-quota adapter](docs/free-quota-execution.md) requires
+fresh private funding/key evidence and exact approval of its residual funding
+assumption. It records nominal usage separately from unverified cash charges.
+The explicit [V2 protocol](docs/evaluation-protocol-v2.md) adds reasoning headroom
+and strict finish handling while preserving V1 history; it needs a new exact approval.
+An [offline V3 policy candidate](docs/evaluation-policy-remediation.md) adds generic
+source-fidelity/no-echo guidance and versioned citation compatibility. Production
+defaults and actual V2 ratings remain unchanged. The separate
+[registered fresh V3 study](docs/evaluation-remediation-validation.md) supports
+blocked Free-quota drafts and strict independent-review acceptance before any
+remaining-scope proposal; generic V3 and paid V3 remain unsupported. No new
+inference or quality improvement is established by this preparation.

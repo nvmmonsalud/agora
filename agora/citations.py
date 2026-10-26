@@ -1,8 +1,11 @@
 """Versioned mechanical source-reference checks; never claim entailment or truth."""
 
 import hashlib
+import json
 import re
 from urllib.parse import quote, urlencode
+
+from agora.remediation_policies import CITATION_POLICY_V2
 
 MAX_CITATIONS = 64
 MAX_SPAN_LINES = 20
@@ -28,6 +31,22 @@ CITATION_POLICY = {
 EXACT_MARKER = re.compile(r"\[(src_[0-9a-f]{16}):L([0-9]{1,5})-L([0-9]{1,5})\]")
 # Include incomplete/oversized/unknown-id candidates so they cannot pass as valid.
 CANDIDATE = re.compile(r"\[src_[^\]\r\n]*(?:\]|(?=[\r\n])|$)", re.IGNORECASE)
+V2_CANDIDATE = re.compile(
+    r"【(?:src_|\[src_)[^】\r\n]*(?:】|(?=[\r\n])|$)|"
+    r"\[src_[^\]\r\n]*(?:\]|(?=[\r\n])|$)",
+    re.IGNORECASE,
+)
+
+
+def _matches_v2_policy(policy):
+    # Python equality aliases 2 with 2.0 and 1 with True. Keep the old V1
+    # comparison unchanged, but bind the new policy's exact captured JSON types.
+    try:
+        return json.dumps(policy, sort_keys=True, ensure_ascii=False, separators=(",", ":")) == json.dumps(
+            CITATION_POLICY_V2, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        )
+    except (TypeError, ValueError):
+        return False
 
 
 def resolve_span(sources, source_id, first, last):
@@ -96,7 +115,18 @@ def citation_report(text, *, sources, source_status, provenance, response_status
             else "not_applicable"
         )
         return report
-    if provenance["status"] != "captured" or policy != CITATION_POLICY:
+    if provenance["status"] != "captured":
+        report["status"] = "policy_unavailable"
+        return report
+    if policy == CITATION_POLICY:
+        policy_v2 = False
+        candidates = CANDIDATE
+    elif _matches_v2_policy(policy):
+        policy_v2 = True
+        candidates = V2_CANDIDATE
+        report["version"] = 2
+        report["noncanonical_marker_count"] = 0
+    else:
         report["status"] = "policy_unavailable"
         return report
     if source_status != "captured" or not sources:
@@ -105,18 +135,31 @@ def citation_report(text, *, sources, source_status, provenance, response_status
     if response_status == "running":
         report["status"] = "pending"
         return report
-    for index, candidate in enumerate(CANDIDATE.finditer(text)):
+    for index, candidate in enumerate(candidates.finditer(text)):
         if index == MAX_CITATIONS:
             report["limit_exceeded"] = True
             break
         marker = candidate.group()
-        match = EXACT_MARKER.fullmatch(marker)
+        wrapped = policy_v2 and marker.startswith("【")
+        if wrapped and marker.endswith("】"):
+            inner = marker[1:-1]
+            match = EXACT_MARKER.fullmatch("[" + inner + "]") if not inner.startswith("[") else None
+        elif wrapped:
+            match = None
+        else:
+            match = EXACT_MARKER.fullmatch(marker)
         item = (
             resolve_span(sources, match[1], int(match[2]), int(match[3]))
             if match
             else {"status": "malformed"}
         )
         item.update(marker=marker[:160], marker_truncated=len(marker) > 160)
+        if policy_v2:
+            item["marker_syntax"] = (
+                "malformed" if match is None else "cjk-brackets" if wrapped else "canonical"
+            )
+            if item["marker_syntax"] == "cjk-brackets":
+                report["noncanonical_marker_count"] += 1
         report["items"].append(item)
         report[
             "resolved_count" if item["status"] == "resolved" else "invalid_count"

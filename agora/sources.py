@@ -158,16 +158,16 @@ def read_bound_sources(raw, provenance):
     return sources
 
 
-def attach_context(kwargs, context, answer_instruction=""):
+def attach_context(kwargs, context, answer_instruction="", *, source_instruction=SOURCE_INSTRUCTION):
     if not context:
         return kwargs
     request = copy.deepcopy(kwargs)
     messages = request["messages"]
     first_system = next((m for m in messages if m["role"] == "system"), None)
     if first_system is None:
-        messages.insert(0, {"role": "system", "content": SOURCE_INSTRUCTION})
+        messages.insert(0, {"role": "system", "content": source_instruction})
     else:
-        first_system["content"] = SOURCE_INSTRUCTION + "\n\n" + first_system["content"]
+        first_system["content"] = source_instruction + "\n\n" + first_system["content"]
     if answer_instruction:
         first_system = next(m for m in messages if m["role"] == "system")
         first_system["content"] += "\n\n" + answer_instruction

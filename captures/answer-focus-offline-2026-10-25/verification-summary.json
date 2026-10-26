@@ -1,0 +1,27 @@
+{
+  "date": "2026-10-25",
+  "base": "5c4cf64",
+  "core_tests": 981,
+  "new_v5_tests": 39,
+  "failures": 0,
+  "skips": 0,
+  "study_sha256": "0c5a0029878f9902de74a7ecabe6c87185dd0547bd1aedb8d988da4732e564e2",
+  "plan_sha256": {
+    "answer-focus": "8e75200dcf713263a1c6a37831c625bb22ca737a134198ad41d1b4565b88bfb3",
+    "control": "8eb118dd89b4f979f4e0155f42a31dfb3df8bf099b6b6caa220840d8b5250043"
+  },
+  "new_model_calls": 0,
+  "ready": false,
+  "live_enabled": false,
+  "quality_evaluated": false,
+  "acceptance_stage_support": "not implemented",
+  "funding_execution_support": "not implemented; existing adapters refuse V5",
+  "real_v4_replay": "unchanged; candidate remains failed 5 entries across4 calls",
+  "local_reviews": {
+    "standards": "no actionable findings",
+    "spec": "no actionable findings"
+  },
+  "browser": "not rerun; no UI/trust behavior change",
+  "formal_ci_pr": "separate November release gate",
+  "m4": "hold"
+}

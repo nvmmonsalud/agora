@@ -1,0 +1,56 @@
+{
+  "sha256": "bcfa622a7643b9ea619b26408e7454bf6072620ca1c4aa37b86515e6e8a8ea96",
+  "packet": {
+    "version": 1,
+    "kind": "offline_preparation",
+    "prepared_at": "2026-10-24T03:59:12.309651+00:00",
+    "plan_file": "plan.json",
+    "plan_sha256": "d5e75ee4b1905b25d940b93674f2bc2c45ed99d916f7f10927c07c41b6cf928e",
+    "scopes": [
+      {
+        "name": "canary",
+        "case_ids": [
+          "supported-price"
+        ],
+        "budget_file": "canary-budget.draft.json",
+        "budget_sha256": "2dd2c652221eb78a11e582a883bb2eff8e9aa1b672ad0761e5130569d2aeb570",
+        "max_calls": 13,
+        "max_requested_output_tokens": 9216,
+        "conditional_max_cost_nusd": 28057600,
+        "approved": false,
+        "executed": false
+      },
+      {
+        "name": "remaining",
+        "case_ids": [
+          "missing-evidence",
+          "conflicting-dates",
+          "embedded-instruction",
+          "role-spoofing",
+          "unicode-newlines",
+          "cross-source-total",
+          "unsupported-inference"
+        ],
+        "budget_file": "remaining-budget.draft.json",
+        "budget_sha256": "7eef77eafbf12520299dd409cb2fb9584233555660858dec05567b715017f05e",
+        "max_calls": 91,
+        "max_requested_output_tokens": 64512,
+        "conditional_max_cost_nusd": 196403200,
+        "approved": false,
+        "executed": false
+      }
+    ],
+    "total_max_calls": 104,
+    "model_calls": 0,
+    "account_accessed": false,
+    "credentials_loaded": false,
+    "production_counter_delivered": false,
+    "quality_evaluated": false,
+    "remaining_requires_canary_review": true,
+    "approval_rule": "Neither draft is approved; fresh verified evidence and exact sealed digest approval are required separately before each scope.",
+    "semantic_review": {
+      "status": "not_started",
+      "requires": "Actual result exports and independent answer/source evidence review; do not score drafts."
+    }
+  }
+}

@@ -88,7 +88,8 @@ provider honoring them. Unknown usage stays unknown, never a zero-cost claim.
 
 Before running the guarded Python adapter, approve endpoint/model availability, maximum
 calls, input/output token policy, provider prices and a concrete dollar ceiling,
-stop rules and artifact privacy. Pricing and availability have not been checked.
+stop rules and artifact privacy. Public draft prices and model IDs have been
+checked; private account access and provider accounting remain separate gates.
 Then run the bounded comparison and conduct independent semantic review. Optional
 skeptic experiments follow the baseline; M4 follows the M3 evidence gate.
 
@@ -165,3 +166,36 @@ See the [budget slice specification](../docs/milestones/2026-10-24-evaluation-bu
 Tests use fake transports/counters exclusively. No real provider accounting,
 private account settings, input tokenizers or semantic answer quality have been
 validated by this implementation.
+
+## Inspecting completed scopes and reviews
+
+Offline `inspect-run`, `review-template`, `check-review` and `compare` commands
+validate the fixed provider export layout. They reconstruct the protocol and
+accounting, require literal answer/source evidence for independent verdicts, and
+combine the canary and remaining scope into three experimental arms without an
+automated quality score. Synthetic evidence needs explicit inspection opt-in and
+cannot open skeptic/M4 baseline gates. See the
+[operator workflow](../docs/evaluation-evidence.md) and
+[frozen evidence contract](../docs/milestones/2026-10-24-evaluation-evidence.md).
+
+## Conditional included-Free-quota contract
+
+The separate `free-budget`/`free-preflight` commands prepare a blocked funding
+contract with truthful unknown input/reasoning/cash-cap disclosures. Its explicit
+Python adapter requires fresh private account/key evidence, exact digest approval
+and explicit acceptance of the prepaid-funding assumption. It preserves the
+13-call canary/91-call remaining split and requires the actual independently
+reviewed canary before the remaining scope. It never purchases credits or changes
+billing. See [Free-quota execution](../docs/free-quota-execution.md).
+
+## Offline policy candidate
+
+Explicit protocol V3 captures the separately versioned remediation policies.
+Generic V3 plans remain unsupported by live budgets. A separately
+[registered fresh study](../docs/evaluation-remediation-validation.md) adds a
+fixed synthetic corpus, preregistered hard acceptance criteria and a narrow
+FreeBudgetV3 contract. Its remaining draft requires a completed independently
+reviewed canary meeting semantic and canonical-generation requirements. Paid V3
+remains refused. Synthetic checks establish request, parser and artifact
+mechanics only; they do not improve or replace the actual V2 ratings or M4 hold.
+See the [candidate guide](../docs/evaluation-policy-remediation.md).

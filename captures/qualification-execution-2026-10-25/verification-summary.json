@@ -1,0 +1,31 @@
+{
+  "date": "2026-10-25",
+  "base": "5c4cf64",
+  "core_tests": 942,
+  "focused_execution_tests": 47,
+  "failures": 0,
+  "skips": 0,
+  "model_calls": 0,
+  "new_scope": {
+    "screen_calls": 104,
+    "screen_requested_output_tokens": 294912,
+    "confirmation_calls": 208,
+    "confirmation_requested_output_tokens": 589824
+  },
+  "private_screen_draft_created": true,
+  "key_binding_verified": true,
+  "exact_stage_grant_recorded": false,
+  "public_readiness_refreshed": true,
+  "authenticated_account_UI_refreshed_read_only": true,
+  "historical_v3_artifacts_unchanged": true,
+  "reviews": {
+    "standards": "no outstanding findings after corrections",
+    "spec": "no outstanding findings after corrections"
+  },
+  "browser_tests": "not rerun; evaluation-only changes",
+  "formal_release_checks": "deferred November gate",
+  "m4": "hold",
+  "manifest_ready": true,
+  "execution_authorized": false,
+  "private_ready_screen_manifest_created": true
+}

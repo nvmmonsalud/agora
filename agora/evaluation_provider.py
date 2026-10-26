@@ -5,6 +5,7 @@ operator inputs, not proofs supplied by this module. Never enables purchases.
 """
 
 import asyncio
+from collections.abc import Mapping
 import copy
 from dataclasses import dataclass
 import json
@@ -29,21 +30,87 @@ class ProviderStopped(Exception):
     """Sanitized budget/provider failure after submission or uncertain billing."""
 
 
+def execution_readiness(envelope, budget_envelope, *, approval_sha256=None,
+                       counters=None, api_key_provided=False, now=None):
+    """Inspect gates without invoking counter functions or creating clients.
+
+    This reports operator assertions and local filesystem observations. It does
+    not verify the truth of manifest attestations, counter behavior, key validity,
+    provider contracts, or future filesystem availability. Registry traversal is
+    trusted operator-supplied code, as in the execution API.
+    """
+    # preflight performs strict plan/budget validation and raises on tampering.
+    check = preflight(envelope, budget_envelope, now=now)
+    budget = read_budget(envelope, budget_envelope)
+    blockers = []
+
+    def add(code, action, **details):
+        blocker = {"code": code, "action": action}
+        if details:
+            blocker.update(details)
+        blockers.append(blocker)
+
+    # Preserve every existing preflight failure while making its remediation
+    # machine-readable. Model-specific blocker suffixes are retained as context.
+    preflight_actions = {
+        "verification_missing": "Record fresh trusted verification evidence before execution.",
+        "verification_stale_or_expired": "Refresh verification evidence and its expiry.",
+        "budget_expired": "Create a fresh budget with a valid expiry.",
+        "credit_pricing_account_unverified": "Verify the existing-credit account and pricing evidence.",
+        "insufficient_existing_credits": "Verify sufficient existing credits; purchases are not permitted.",
+        "run_directory_exists": "Choose a new exclusive run directory.",
+        "unsupported_wire_model": "Use the supported wire model for this frozen plan.",
+        "model_or_rates_unverified": "Verify the model and its rates with current evidence.",
+        "input_accounting_unverified": "Verify input accounting and register its trusted counter.",
+        "reasoning_output_limit_unverified": "Verify reasoning-inclusive output accounting and limits.",
+    }
+    for reason in check["blockers"]:
+        base, sep, subject = reason.partition(":")
+        code = base if base in preflight_actions else "preflight:" + base
+        action = preflight_actions.get(base, "Resolve the corresponding budget preflight failure.")
+        add(code, action, **({"subject": subject} if sep else {}))
+
+    if approval_sha256 != budget_envelope["sha256"]:
+        add("approval_missing_or_mismatched", "Supply explicit approval matching this exact budget SHA-256.")
+
+    counters = counters if isinstance(counters, Mapping) else {}
+    for model, config in budget.models.items():
+        counter = counters.get(config.wire_model)
+        if counter is None:
+            add("counter_missing", "Register the trusted InputCounter under its exact wire-model key.", model=model)
+        elif not isinstance(counter, InputCounter) or counter.identity != config.counter_id:
+            add("counter_identity_mismatch", "Register an InputCounter whose identity exactly matches the manifest.", model=model)
+        elif not callable(counter.count):
+            add("counter_not_callable", "Provide a callable counter implementation for this wire model.", model=model)
+
+    if api_key_provided is not True:
+        add("explicit_api_key_missing", "Supply an explicit API key to the trusted Python execution call.")
+
+    parent = Path(budget.run_directory).parent
+    if not parent.exists() or not parent.is_dir():
+        add("run_parent_unavailable", "Create the run directory's parent directory before execution.", path=str(parent))
+
+    return {
+        "manifest_ready": check["ready"],
+        "execution_ready": check["ready"] and not blockers,
+        "preflight": check,
+        "plan_sha256": check["plan_sha256"],
+        "budget_sha256": check["budget_sha256"],
+        "blockers": blockers,
+        "assurance": "Conditional on trusted manifest attestations and supplied Python code; filesystem observations can change before execution.",
+    }
+
+
 class BudgetedOllama:
     def __init__(self, envelope, budget_envelope, *, approval_sha256, counters,
                  api_key, transport=None):
+        ready = execution_readiness(
+            envelope, budget_envelope, approval_sha256=approval_sha256,
+            counters=counters, api_key_provided=isinstance(api_key, str) and bool(api_key.strip()),
+        )
+        if not ready["execution_ready"]:
+            raise ValueError("execution readiness blocked")
         self.budget = read_budget(envelope, budget_envelope)
-        check = preflight(envelope, budget_envelope)
-        if not check["ready"]:
-            raise ValueError("budget preflight blocked")
-        if approval_sha256 != budget_envelope["sha256"]:
-            raise ValueError("exact budget approval required")
-        for config in self.budget.models.values():
-            counter = counters.get(config.wire_model)
-            if not isinstance(counter, InputCounter) or counter.identity != config.counter_id:
-                raise ValueError("verified input counter unavailable")
-        if not isinstance(api_key, str) or not api_key.strip():
-            raise ValueError("explicit API key required")
         self.counters = dict(counters)
         self.entries = []
         self.accounted_nusd = 0
@@ -59,7 +126,13 @@ class BudgetedOllama:
             json.dumps(budget_envelope, indent=2) + "\n", encoding="utf-8"
         )
         self._journal_path = self.directory / "calls.jsonl"
-        self._journal({"event": "budget", "budget_sha256": budget_envelope["sha256"],
+        self.transport_kind = "custom" if transport is not None else "direct-http"
+        self.synthetic = transport is not None
+        self.started_at = utc_now().isoformat()
+        self._journal({"event": "budget", "version": 1,
+                       "transport_kind": self.transport_kind,
+                       "synthetic": self.synthetic, "started_at": self.started_at,
+                       "budget_sha256": budget_envelope["sha256"],
                        "plan_sha256": envelope["sha256"]})
         self._client = httpx.AsyncClient(
             headers={"Authorization": "Bearer " + api_key},
@@ -120,6 +193,10 @@ class BudgetedOllama:
                 raise EvaluationRefusal("tokenizer_invalid")
             if count > self.budget.max_input_tokens:
                 raise EvaluationRefusal("input_limit")
+            # Counting may take time. Do not start a provider request under an
+            # expired manifest even when the initial pre-count check passed.
+            if utc_now() >= _timestamp(self.budget.expires_at):
+                raise EvaluationRefusal("adapter_stopped")
             reserve = (count * config.input_nusd_per_token
                        + wire["max_tokens"] * config.output_nusd_per_token)
             if self.accounted_nusd + reserve > self.budget.allowance_nusd:
@@ -131,6 +208,7 @@ class BudgetedOllama:
                 "input_token_bound": count, "counter_id": config.counter_id,
                 "reserved_nusd": reserve, "cost_nusd": None,
                 "status": "reserved", "response": None,
+                "reserved_at": utc_now().isoformat(),
             }
             # If this fails, no HTTP attempt has started. Never release uncertainty
             # after submission until its reconciled outcome is durably journaled.

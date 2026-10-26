@@ -1,0 +1,74 @@
+{
+  "date": "2026-10-25",
+  "base_commit": "5c4cf64",
+  "branch": "feat/agora-remediation-validation",
+  "setup_state": "uncommitted local overlay",
+  "native_codex": {
+    "version": "0.164.0",
+    "strict_config_read": "passed",
+    "config_warnings": 0,
+    "prompt_render": "passed without model request",
+    "role_names_and_descriptions": [
+      "agora_code_reviewer",
+      "agora_evidence",
+      "agora_execution_controls",
+      "agora_grounding",
+      "agora_protocol",
+      "agora_runtime_records",
+      "agora_semantic_reviewer",
+      "agora_ui"
+    ],
+    "instruction_chains_verified": [
+      "repository root",
+      "repository root -> tests -> tests/browser"
+    ],
+    "configured_role_model_execution_tested": false
+  },
+  "tests": {
+    "core": {
+      "passed": 838,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 22.86
+    },
+    "browser": {
+      "passed": 25,
+      "failed": 0,
+      "errors": 0,
+      "skipped": 0,
+      "seconds": 30.25
+    },
+    "configuration_tests_in_core": 6,
+    "corpus_cases": 8,
+    "corpus_model_runs": 0
+  },
+  "checks": {
+    "configuration_and_reading_paths": "passed",
+    "dependencies": "61 packages compatible",
+    "python_compilation": "passed",
+    "source_scan": "passed, tracked and untracked setup files",
+    "whitespace": "passed, tracked and new setup files"
+  },
+  "reviews": {
+    "standards": {
+      "model": "gpt-6.1-sol",
+      "actionable_findings": 0,
+      "scope": "local independent setup review"
+    },
+    "spec": {
+      "model": "gpt-6.1-sol",
+      "actionable_findings": 0,
+      "scope": "local independent setup review"
+    }
+  },
+  "environment_repair": "Installed Playwright Chromium 1248 after initial missing-executable errors; all 25 journeys passed on rerun.",
+  "limits": [
+    "One existing Starlette/AnyIO deprecation warning",
+    "No actual V3 inference or new semantic review",
+    "No private baseline evidence reaudit",
+    "No formal CI/PR release clearance",
+    "No commit/publish/merge/deployment",
+    "Native discovery and structural checks do not prove instruction obedience or sandbox isolation"
+  ]
+}

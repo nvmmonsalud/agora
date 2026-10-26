@@ -1,0 +1,48 @@
+{
+  "date": "2026-10-25",
+  "status": "offline-verified",
+  "branch": "feat/agora-remediation-validation",
+  "base": "5c4cf64",
+  "new_live_provider_calls": 0,
+  "core_tests": {
+    "passed": 1061,
+    "failed": 0,
+    "errors": 0,
+    "skipped": 0,
+    "new_slice_cases": 80
+  },
+  "stage_max_calls": 156,
+  "stage_max_requested_output_tokens": 442368,
+  "study_identity_unchanged": true,
+  "historical_v4_replay": {
+    "calls": 104,
+    "candidate_failure_entries": 5,
+    "confirmation": "refused",
+    "checked_inputs_byte_unchanged": true
+  },
+  "reviews": {
+    "standards": "no-outstanding-findings",
+    "spec": "no-outstanding-findings",
+    "corrected_finding": "caller-owned mutable execution artifacts snapshot before guards and awaits",
+    "standards_independent_reproduction": "resolved",
+    "standards_independent_mutation_tests_passed": 2
+  },
+  "checks": {
+    "agent_configuration": "passed-structural-only",
+    "evaluation_protocol": "passed",
+    "tracked_source_scan": "passed",
+    "explicit_changed_untracked_source_scan": "passed",
+    "whitespace": "passed"
+  },
+  "browser_tests": "not-rerun-no-ui-change",
+  "formal_ci_pr": "deferred-November-2026",
+  "fresh_readiness": "not-prepared",
+  "exact_stage_approval": "not-granted",
+  "quality_evaluated": false,
+  "m4": "hold",
+  "limits": [
+    "Synthetic tests validate mechanics only; no model efficacy or cash billing claim.",
+    "Source package and old admissions remain unchanged.",
+    "Fresh readiness, exact screen digest grant and conditional Free funding acceptance remain required."
+  ]
+}

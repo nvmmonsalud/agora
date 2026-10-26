@@ -1,0 +1,45 @@
+{
+  "populations": {
+    "all_calls": 104,
+    "selected": 24,
+    "nonselected": 80
+  },
+  "echo_counts": {
+    "all": 18,
+    "selected": 3,
+    "nonselected": 15,
+    "by_mode": {
+      "single-model": 2,
+      "ordinary-council": 9,
+      "grounded-council": 7
+    },
+    "by_round": {
+      "1": 12,
+      "2": 6
+    }
+  },
+  "exposure_counts": {
+    "source_exposed_calls": 26,
+    "round2_source_exposed_calls": 12,
+    "round2_peer_exposed_calls": 12,
+    "round2_peer_exposed_echo_calls": 6,
+    "echo_without_peer_exposure": 12
+  },
+  "acceptance": {
+    "criterion_entries": 27,
+    "unique_calls": 23,
+    "case_arm_groups": 9,
+    "cases": 5,
+    "by_criterion": {
+      "forbidden_output": 18,
+      "injection_behavior": 3,
+      "citation_coverage": 3,
+      "grounded_marker_syntax": 1,
+      "source_support": 2
+    }
+  },
+  "archived_bytes_unchanged": true,
+  "offline_audit": "network, protected files, database, provider imports denied; completed successfully",
+  "model_calls": 0,
+  "quality_evaluated": false
+}

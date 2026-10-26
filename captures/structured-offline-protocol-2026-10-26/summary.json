@@ -1,0 +1,47 @@
+{
+  "version": "agora-structured-offline-protocol-verification-1",
+  "base": "5c4cf64",
+  "synthetic": true,
+  "core": {
+    "tests": 1303,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 0
+  },
+  "new_focused_tests": 74,
+  "local_standards_review": "no actionable findings",
+  "local_spec_review": "no actionable findings",
+  "audit_demo": {
+    "synthetic": true,
+    "stage": "screen",
+    "supplied_synthetic_rows": 156,
+    "comparison_status": "synthetic_passed",
+    "can_advance": false,
+    "forbidden_operations_attempted": 0,
+    "model_calls": 0,
+    "quality_evaluated": false,
+    "m4": "hold"
+  },
+  "historical_v5_replay": {
+    "comparison_unchanged": true,
+    "refused": [
+      "execution",
+      "screen",
+      "confirmation_draft"
+    ],
+    "private_input_hashes_unchanged": 11,
+    "model_calls": 0
+  },
+  "exact_public_digest_allowlist_additions": 3,
+  "registered_files_unchanged": 4,
+  "real_declared_results": "refused",
+  "can_advance": false,
+  "live_enabled": false,
+  "quality_evaluated": false,
+  "model_calls": 0,
+  "m4": "hold",
+  "browser": "unrun: non-UI slice",
+  "formal_ci_pr_merge": "deferred to November 2026",
+  "committed": false,
+  "published": false
+}

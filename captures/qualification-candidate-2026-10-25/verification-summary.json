@@ -1,0 +1,21 @@
+{
+  "date": "2026-10-25",
+  "base": "5c4cf64",
+  "core_tests": 895,
+  "new_qualification_tests": 39,
+  "failures": 0,
+  "skips": 0,
+  "study_sha256": "c1b0c9a178fd83aabf6be59cfd61e5a73c9898a14254a5185345aae4ce5343b9",
+  "model_calls": 0,
+  "quality_evaluated": false,
+  "live_enabled": false,
+  "ready": false,
+  "historical_v3_replay": "same diagnostics and failed full acceptance; input hashes unchanged",
+  "local_reviews": {
+    "standards": "no outstanding findings after correction",
+    "spec": "no outstanding findings after correction"
+  },
+  "browser": "not rerun; no UI/security behavior changes",
+  "formal_ci_pr": "deferred November gate",
+  "m4": "hold"
+}
