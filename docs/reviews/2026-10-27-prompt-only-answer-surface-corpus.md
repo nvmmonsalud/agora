@@ -123,13 +123,34 @@ set, not hardcoded), `supersedes: agora-structured-prompt-only-cases-1`, `candid
 `model_calls: 0`, `live_enabled: false`, `m4: hold`. It reads seven bounded reads over six distinct files
 through `O_NOFOLLOW` handles, refuses generically with empty stdout, and exits 1.
 
-The focused suite is 91 cases, including 57 corpus mutations, the three
+The focused suite is 98 cases, including 59 corpus mutations, the three
 pre-registered grading rules, the superseded-corpus drift pin, the answer-surface
-floor, and every rule from the first freeze carried forward. Six rules were checked by deletion: the three-proposition floor, the point ceiling, the
-source-size bound, the named qualification, the citation-target rule and the superseded
-pin each fails its own test when removed. The floor's first mutation was refused by the
-qualification rule instead — so it was rewritten to drop a non-qualification point, which
-is the only shape that isolates it.
+floor, and every rule from the first freeze carried forward. Each refusal rule was checked by deleting it and confirming a specific test fails. Doing
+that honestly took three attempts, and the failures are more informative than the
+successes:
+
+- the three-proposition floor was first masked by the qualification rule (its mutation
+  removed the point that *was* the qualification), so the mutation now drops a
+  non-qualification point;
+- the source-duplication mutations were masked by marker planting, because they tampered
+  with marker-bearing cases; they now copy into a case with no marker, and deleting the
+  corpus-wide duplicate rule fails exactly those two;
+- the `not _text(qualification)` clause turned out to be **unreachable** — every point is
+  already validated as non-empty, so a qualification that is one of them cannot be blank.
+  It has been removed rather than tested;
+- `benign_quote`'s type check is kept as defence, but is documented as such: without it a
+  non-string quote reaches a membership test and refuses by raising `TypeError` rather
+  than by validating the field.
+
+Five mutations were also renamed because they never reached the rule they were named for:
+a duplicate case ID, a duplicated risk, a V1 case ID, a V1 marker and a missing
+qualification key are all refused by the frozen-inventory comparison first. They now say
+what they do (`case_id_outside_frozen_inventory`, `risk_outside_frozen_inventory`,
+`v1_case_id_differs_from_inventory`, `marker_outside_registered_set`,
+`evaluator_missing_qualification_key`). The four distinctness branches that no corpus
+mutation can reach — foreign case ID, foreign marker, foreign source ID, foreign source
+text — are covered by direct unit tests of `_check_distinct` instead of being left as dead
+code, and the `supersedes` key set has its own test.
 
 A character-count threshold for "is this answer long enough" was written, tested and
 removed: it rejected short answers carrying three propositions and accepted long ones
@@ -138,7 +159,7 @@ and it is a floor on the rubric, not evidence about the case.
 
 ## Verification numbers
 
-Full offline core: 1525 cases, zero skips, JUnit-checked; agent, corpus, candidate,
+Full offline core: 1532 cases, zero skips, JUnit-checked; agent, corpus, candidate,
 evaluation and security gates pass at this commit.
 
 ## Limits

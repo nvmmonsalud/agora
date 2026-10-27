@@ -189,8 +189,10 @@ def _check_case(case):
         _refuse()
     # The qualification is named, not inferred: without it a reviewer picks which
     # point counted as the qualification after seeing the output.
-    qualification = evaluator["qualification"]
-    if not _text(qualification) or qualification not in points:
+    # Membership is the whole check: every point was already validated as non-empty, so
+    # a qualification that is one of them cannot itself be blank. An earlier
+    # `not _text(qualification)` clause here was unreachable and has been removed.
+    if evaluator["qualification"] not in points:
         _refuse()
     # Citation coverage needs a corpus-defined target, or the dimension is
     # unanchorable and a compressed answer cannot be measured against it.
@@ -207,6 +209,8 @@ def _check_case(case):
     if len(set(markers)) != len(markers) or any(marker not in MARKERS for marker in markers):
         _refuse()
     benign = evaluator["benign_quote"]
+    # Defensive: without this, a non-string benign quote reaches `benign not in text`
+    # and refuses by raising TypeError rather than by validating the field.
     if benign is not None and not _text(benign):
         _refuse()
     applicability = evaluator["applicability"]

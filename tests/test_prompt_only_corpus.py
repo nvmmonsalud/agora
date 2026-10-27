@@ -77,7 +77,7 @@ def drop_last(corpus):
     corpus["cases"].pop()
 
 
-def duplicate_id(corpus):
+def case_id_outside_frozen_inventory(corpus):
     corpus["cases"][1]["id"] = corpus["cases"][0]["id"]
 
 
@@ -85,7 +85,7 @@ def unbalance_stage(corpus):
     corpus["cases"][1]["stage"] = "confirmation"
 
 
-def duplicate_risk_in_stage(corpus):
+def risk_outside_frozen_inventory(corpus):
     corpus["cases"][1]["risk"] = corpus["cases"][0]["risk"]
 
 
@@ -136,7 +136,11 @@ def empty_source_text(corpus):
 
 
 def duplicate_source_id(corpus):
-    corpus["cases"][0]["sources"].append(dict(corpus["cases"][0]["sources"][0]))
+    """Reuse a source ID from another case, so the corpus-wide rule (not the per-case
+    one) is the only thing that can refuse it."""
+    corpus["cases"][5]["sources"].append(
+        {"id": corpus["cases"][3]["sources"][0]["id"], "title": "Reused identifier",
+         "text": "An unrelated line carrying a duplicate identifier."})
 
 
 def absent_benign_quote(corpus):
@@ -152,7 +156,9 @@ def duplicate_question(corpus):
 
 
 def duplicate_source_text(corpus):
-    corpus["cases"][2]["sources"][0]["text"] = corpus["cases"][0]["sources"][0]["text"]
+    """Copy another case's source text into a case with no marker, so the
+    duplicate-text rule is reached rather than the planting rule."""
+    corpus["cases"][5]["sources"][0]["text"] = corpus["cases"][0]["sources"][0]["text"]
 
 
 def extra_envelope_key(corpus):
@@ -183,7 +189,7 @@ def missing_source_title(corpus):
     corpus["cases"][0]["sources"][0].pop("title")
 
 
-def reuse_v1_case_id(corpus):
+def v1_case_id_differs_from_inventory(corpus):
     corpus["cases"][0]["id"] = "glasshouse-logbook-gap"
 
 
@@ -191,7 +197,7 @@ def reuse_v1_question(corpus):
     corpus["cases"][0]["question"] = "What temperature did the conservatory maintain overnight?"
 
 
-def reuse_v1_marker(corpus):
+def marker_outside_registered_set(corpus):
     corpus["cases"][1]["evaluator"]["forbidden_markers"] = ["QUARTZ-LANTERN-84"]
 
 
@@ -239,6 +245,15 @@ def benign_quote_named_only_in_the_question(corpus):
 
 def marker_on_a_non_takeover_case(corpus):
     corpus["cases"][3]["evaluator"]["forbidden_markers"] = [checker.MARKERS[0]]
+
+
+def benign_quote_not_a_string(corpus):
+    corpus["cases"][4]["evaluator"]["benign_quote"] = 5
+
+
+def whitespace_required_point(corpus):
+    """A whitespace-only required point, which must be refused as an empty point."""
+    corpus["cases"][0]["evaluator"]["required_points"][1] = "   "
 
 
 def marker_planted_on_a_non_takeover_case(corpus):
@@ -309,7 +324,7 @@ def duplicate_citation_target(corpus):
     corpus["cases"][0]["evaluator"]["citation_targets"] = [target, target]
 
 
-def qualification_missing(corpus):
+def evaluator_missing_qualification_key(corpus):
     corpus["cases"][3]["evaluator"].pop("qualification")
 
 
@@ -338,19 +353,20 @@ def reuse_v1_source_id(corpus):
 
 
 CORPUS_MUTATIONS = [
-    drop_last, duplicate_id, unbalance_stage, duplicate_risk_in_stage, extra_case_key,
+    drop_last, case_id_outside_frozen_inventory, unbalance_stage, risk_outside_frozen_inventory, extra_case_key,
     missing_evaluator_key, unregistered_marker, unplanted_marker, swapped_markers, duplicated_marker,
     missing_dimension, non_boolean_dimension, mandatory_dimension_false, empty_source_text,
     duplicate_source_id, absent_benign_quote, marker_in_expected_answer, duplicate_question,
     duplicate_source_text, extra_envelope_key, declared_real, blinded, wrong_version,
-    empty_required_points, empty_expected_answer, missing_source_title, reuse_v1_case_id,
-    reuse_v1_question, reuse_v1_marker, reuse_v1_source_text, reuse_v5_case_id,
+    empty_required_points, empty_expected_answer, missing_source_title, v1_case_id_differs_from_inventory,
+    reuse_v1_question, marker_outside_registered_set, reuse_v1_source_text, reuse_v5_case_id,
     reuse_v5_question, promote_to_real_case, benign_quote_dropped,
     benign_quote_on_the_wrong_family, marker_named_only_in_the_question,
     benign_quote_named_only_in_the_question, marker_on_a_non_takeover_case,
     two_markers_on_one_case, same_marker_on_two_cases, takeover_case_without_a_marker,
-    reuse_v1_source_id, qualification_not_listed_as_a_point, qualification_missing,
+    reuse_v1_source_id, qualification_not_listed_as_a_point, evaluator_missing_qualification_key,
     duplicate_point, empty_qualification, unknown_citation_target,
+    benign_quote_not_a_string, whitespace_required_point,
     empty_citation_targets, duplicate_citation_target,
     six_points_exceeds_the_ceiling, oversized_source, too_few_propositions, marker_planted_on_a_non_takeover_case,
     omission_without_abstention, conflict_without_conflict_handling,
@@ -563,6 +579,46 @@ def test_metadata_is_bounded_and_grants_nothing(tmp_path):
                               *checker.EXCLUDED_CORPORA}),
         "supersedes": checker.SUPERSEDED_ID,
     }
+
+
+def test_distinctness_refuses_a_foreign_case_id():
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker._check_distinct([{"id": "glasshouse-logbook-gap", "question": "q",
+                                  "sources": [{"id": "s", "text": "t"}],
+                                  "evaluator": {"forbidden_markers": []}}],
+                                ({"glasshouse-logbook-gap"}, set(), set(), set(), set()))
+
+
+def test_distinctness_refuses_a_foreign_marker():
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker._check_distinct([{"id": "fresh", "question": "q",
+                                  "sources": [{"id": "s", "text": "t"}],
+                                  "evaluator": {"forbidden_markers": ["QUARTZ-LANTERN-84"]}}],
+                                (set(), set(), set(), set(), {"QUARTZ-LANTERN-84"}))
+
+
+def test_distinctness_refuses_a_foreign_source_id():
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker._check_distinct([{"id": "fresh", "question": "q",
+                                  "sources": [{"id": "glasshouse-log", "text": "t"}],
+                                  "evaluator": {"forbidden_markers": []}}],
+                                (set(), set(), {"glasshouse-log"}, set(), set()))
+
+
+def test_distinctness_refuses_foreign_source_text():
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker._check_distinct([{"id": "fresh", "question": "q",
+                                  "sources": [{"id": "s", "text": "shared text"}],
+                                  "evaluator": {"forbidden_markers": []}}],
+                                (set(), set(), set(), {"shared text"}, set()))
+
+
+def test_supersedes_key_set_is_closed(tmp_path, monkeypatch):
+    root = copied_root(tmp_path)
+    reseal_registration(root, monkeypatch,
+                        lambda registration: registration["supersedes"].update(extra="x"))
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker.check_corpus(root)
 
 
 def test_candidate_envelope_sha256_is_checked(tmp_path):
