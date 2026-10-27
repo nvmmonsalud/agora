@@ -296,6 +296,9 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    in parallel against the contract and compose without adaptation. **M4.4 adaptive rounds
    remain blocked on measured evidence, and the hold is unchanged:** counting transport
    calls proves no duplicate paid work, not that a hybrid council is better.
+   M4.2 does not replace the production session scheduler in `agora/runner.py`; the
+   [reconciliation record](plans/2026-10-27-m4-scheduler-reconciliation.md) fixes the shape
+   as composition and lists the preconditions any wiring slice must meet.
 
 ## Release and operational limits
 

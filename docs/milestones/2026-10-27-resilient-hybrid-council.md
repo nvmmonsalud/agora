@@ -52,6 +52,17 @@ scheduler and feeds the real stream to the real consumer: every produced event v
 at the boundary, all three kinds flow through, and a stale cursor, a replay from zero or a
 cursor past the tail adds no transport call.
 
+**Reconciliation with production.** `agora/runner.py` already owns a session-level
+scheduler (`SessionScheduler`/`Admission`: bounded active and queued runs, asyncio
+wakeups, per-session queue positions). M4.2 is not a replacement for it and must not become
+one: the two differ in unit (provider versus session), mechanism (caller-driven `now_ns`
+versus futures) and purpose (routing plus expiry plus an audit stream versus async
+admission). The
+[reconciliation record](../plans/2026-10-27-m4-scheduler-reconciliation.md) fixes the shape
+as *composition* — M4.2 is policy, `SessionScheduler` stays the runtime — and lists the
+four preconditions any wiring slice must satisfy, including one capacity counter rather
+than two and expiry being reported to a waiting client.
+
 M4.4 is not started and is not startable under the current decision.
 
 Independent verification of the parallel work, done by the coordinator rather than taken
