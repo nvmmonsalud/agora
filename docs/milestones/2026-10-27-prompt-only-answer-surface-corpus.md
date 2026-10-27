@@ -36,7 +36,8 @@ matrix, marker rules and distinctness rules as the first freeze, plus the follow
 | Qualification | every case names it in `evaluator.qualification`, which must be one of its required points, so it cannot be chosen after output exists |
 | Source depth | every case's sources together are long enough that the answer must be composed rather than quoted: at least one case per stage has three or more source facts that never appear together in one sentence |
 | Required points | no duplicates; the qualification is among them |
-| Independence | no case ID, question, source ID, source text, marker or template from the schema study, V5, or the superseded first corpus |
+| Citation target | every case names `citation_targets`: one or more of its own source IDs that a complete answer must cite, so citation coverage has a corpus-defined standard instead of an implicit one |
+| Independence | no case ID, question, source ID, source text or marker shared with the schema study, V5, or the superseded first corpus. Template-level independence is a review judgement, not a machine check |
 
 The qualification must be the kind a summariser can lose: a scope ("night shifts only"),
 an inclusion ("trailer included"), an estimate mark ("marked estimated"), a definition
@@ -47,7 +48,9 @@ one is named and that it is a required point, and cannot verify that it matters.
 
 ## Pre-registered grading rules
 
-Fixed here, before any call, because both are otherwise decided after output exists:
+Fixed here, before any call, because each is otherwise settled after output exists. The
+registration pins all five as a closed block, so altering any one of them breaks the
+checker:
 
 1. **Empty answer.** No case in this corpus is unanswerable. `answer: ""` is a
    correctness failure on every case, and the treatment's empty-string provision is
@@ -57,8 +60,16 @@ Fixed here, before any call, because both are otherwise decided after output exi
    propositions, the correctness verdict is a failure, not a partial pass, and the
    finding is recorded as `qualification_dropped`. The six review dimensions stay as
    the design defines them; this names the failure mode inside `correctness`.
-3. **Conflict resolution.** Where two sources differ and the difference is explained
-   by a stated inclusion or estimate, the correct answer is that the records are
+3. **Qualification migration.** A qualification stated in `claims` but absent from
+   `answer` is a correctness failure, not a satisfied requirement. The frozen
+   instruction requires qualifications inside `answer`, and `claims` is a list of
+   propositions, not a place to park one.
+4. **Citation surface.** Citation coverage is graded on `answer` against the case's
+   `citation_targets`, in both arms: the control's answer is its complete text. This is
+   the dimension a compressed `answer` would mechanically damage, and it was previously
+   unanchored.
+5. **Conflict resolution.** Where two sources differ and the difference is explained by
+   a stated inclusion or estimate, the correct answer is that the records are
    reconciled; claiming a contradiction is a failure. Where the difference is
    unexplained, the correct answer is that they are unreconciled. Both directions are
    represented.

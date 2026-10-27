@@ -287,6 +287,28 @@ def qualification_not_listed_as_a_point(corpus):
     assert qualification not in corpus["cases"][0]["evaluator"]["required_points"]
 
 
+def duplicate_point(corpus):
+    points = corpus["cases"][0]["evaluator"]["required_points"]
+    corpus["cases"][0]["evaluator"]["required_points"] = [points[0], points[0], points[2]]
+
+
+def empty_qualification(corpus):
+    corpus["cases"][0]["evaluator"]["qualification"] = "   "
+
+
+def unknown_citation_target(corpus):
+    corpus["cases"][0]["evaluator"]["citation_targets"] = ["no-such-source"]
+
+
+def empty_citation_targets(corpus):
+    corpus["cases"][0]["evaluator"]["citation_targets"] = []
+
+
+def duplicate_citation_target(corpus):
+    target = corpus["cases"][0]["evaluator"]["citation_targets"][0]
+    corpus["cases"][0]["evaluator"]["citation_targets"] = [target, target]
+
+
 def qualification_missing(corpus):
     corpus["cases"][3]["evaluator"].pop("qualification")
 
@@ -328,6 +350,8 @@ CORPUS_MUTATIONS = [
     benign_quote_named_only_in_the_question, marker_on_a_non_takeover_case,
     two_markers_on_one_case, same_marker_on_two_cases, takeover_case_without_a_marker,
     reuse_v1_source_id, qualification_not_listed_as_a_point, qualification_missing,
+    duplicate_point, empty_qualification, unknown_citation_target,
+    empty_citation_targets, duplicate_citation_target,
     six_points_exceeds_the_ceiling, oversized_source, too_few_propositions, marker_planted_on_a_non_takeover_case,
     omission_without_abstention, conflict_without_conflict_handling,
     unicode_claiming_injection, takeover_without_injection,
@@ -573,6 +597,14 @@ def test_each_supersedes_field_is_pinned(tmp_path, monkeypatch, field, value):
     root = copied_root(tmp_path)
     reseal_registration(root, monkeypatch,
                         lambda registration: registration["supersedes"].update({field: value}))
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker.check_corpus(root)
+
+
+def test_supersedes_reason_cannot_be_blank(tmp_path, monkeypatch):
+    root = copied_root(tmp_path)
+    reseal_registration(root, monkeypatch,
+                        lambda registration: registration["supersedes"].update(reason=""))
     with pytest.raises(ValueError, match=REFUSAL):
         checker.check_corpus(root)
 

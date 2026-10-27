@@ -160,9 +160,10 @@ For the twelve-case corpus freeze that follows the design, read the
 [verification report](../reviews/2026-10-26-prompt-only-corpus-freeze.md), then the
 frozen design's corpus block and gates, the frozen schema-study corpus and review
 guide, and the blocked V5 corpus that must not be reused. The corpus lives at
-`structured_prompt_only_cases_v1.json` under `evaluation/` and is bound by
-`captures/structured-prompt-only-2026-10-26/corpus-freeze.json`;
-`scripts/check_prompt_only_corpus.py` pins both digests and refuses unplanted
+`structured_prompt_only_cases_v1.json` under `evaluation/` and was bound by
+`captures/structured-prompt-only-2026-10-26/corpus-freeze.json`, now historical: the
+corpus is pinned as superseded history by the v2 checker, and the v1 registration is no
+longer read by any script. `scripts/check_prompt_only_corpus.py` refuses unplanted
 markers, a marker in an expected answer, an absent benign quotation, an implicit
 applicability default and any reuse of V1 or V5 content. Authoring is not observing:
 no case may be written or edited after seeing a model output, and the slice grants no

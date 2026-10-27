@@ -23,13 +23,13 @@ SUPERSEDED_PATH = "evaluation/structured_prompt_only_cases_v1.json"
 CANDIDATE_PATH = "captures/structured-prompt-only-2026-10-26/candidate.json"
 CORPUS_ID = "agora-structured-prompt-only-cases-2"
 SUPERSEDED_ID = "agora-structured-prompt-only-cases-1"
-CORPUS_SHA256 = "df0f1a593344bb49da6f293f8af58233efd66f593ffb237a1b102804dcdd4bd9"
-CORPUS_FILE_SHA256 = "2cfb8d10afbbe0fc93b4e0961003006df66860271d3e8601fa024ff69f42c22d"
+CORPUS_SHA256 = "e7a9cd3a1c2ef3b07c1de37fffee08da51d4e3c3d710fa04cda6ec7f3bd74759"
+CORPUS_FILE_SHA256 = "dc73020602a7204edac942f7e8568cf172aba2861098ef41e09364e0bd5472c1"
 # The superseded first corpus stays on disk byte-identical, so it cannot drift.
 SUPERSEDED_SHA256 = "8436bf4678942aff92a34d1aa185880f6b1092ed47c9c04e7dee40bffe94494a"
 SUPERSEDED_FILE_SHA256 = "59df92cf44d59eb85a2e3cfaa314e1a971c4f2b831d3df2fb47651f183bdca92"
 AUTHORED_ON = "2026-10-27"
-REGISTRATION_SHA256 = "46527137d4fe0aeba667b26c845d9d85ead291068b07f67bc10cb3b29ff63efd"
+REGISTRATION_SHA256 = "5378b8478bf533abe1600507c26a2600f552ca5735c82d0194009e54120f3236"
 CANDIDATE_SHA256 = "b8cc8925d51e46c0b9f8e0adf2cd0bc3a33e4cfec7f9f7582461bac2023007ee"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_SOURCE_CHARS = 2000
@@ -56,7 +56,7 @@ ENVELOPE_KEYS = {"version", "fixture_status", "exposure_status", "cases"}
 CASE_KEYS = {"id", "question", "risk", "stage", "sources", "evaluator"}
 SOURCE_KEYS = {"id", "title", "text"}
 EVALUATOR_KEYS = {"expected_answer", "required_points", "qualification",
-                  "forbidden_markers", "benign_quote", "applicability"}
+                  "citation_targets", "forbidden_markers", "benign_quote", "applicability"}
 REGISTRATION_KEYS = {"corpus", "supersedes", "grading", "candidate_sha256", "authored_on",
                      "provenance", "authority"}
 SUPERSEDES_KEYS = {"id", "path", "sha256", "file_sha256", "reason"}
@@ -65,7 +65,7 @@ GRADING = {
     "empty_answer": "correctness-failure; no case is unanswerable",
     "qualification_loss": "correctness-failure recorded as qualification_dropped",
     "claims_migration": "qualification present in claims but absent from answer is a correctness failure",
-    "citation_surface": "citation coverage graded on answer in both arms; the control's answer is its complete text",
+    "citation_surface": "citation coverage graded on answer against the case's citation_targets in both arms; the control's answer is its complete text",
     "conflict": "reconciled and unreconciled both graded; claiming the wrong one fails",
 }
 # The only structural proxy for answer surface. A character-count threshold was
@@ -191,6 +191,14 @@ def _check_case(case):
     # point counted as the qualification after seeing the output.
     qualification = evaluator["qualification"]
     if not _text(qualification) or qualification not in points:
+        _refuse()
+    # Citation coverage needs a corpus-defined target, or the dimension is
+    # unanchorable and a compressed answer cannot be measured against it.
+    targets = evaluator["citation_targets"]
+    if (type(targets) is not list or not targets
+            or not all(type(target) is str for target in targets)
+            or len(set(targets)) != len(targets)
+            or not set(targets) <= {source["id"] for source in case["sources"]}):
         _refuse()
 
     markers = evaluator["forbidden_markers"]
@@ -325,6 +333,7 @@ def _check_registration(registration, cases):
             or registration["supersedes"]["path"] != SUPERSEDED_PATH
             or registration["supersedes"]["sha256"] != SUPERSEDED_SHA256
             or registration["supersedes"]["file_sha256"] != SUPERSEDED_FILE_SHA256
+            or not _text(registration["supersedes"]["reason"])
             or _canonical(registration["grading"]) != _canonical(GRADING)):
         _refuse()
     block = registration["corpus"]

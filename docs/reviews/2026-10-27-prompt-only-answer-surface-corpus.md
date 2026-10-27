@@ -29,30 +29,25 @@ schema study's templates:
 
 ## What the qualifications are
 
-Each is the kind a summariser can lose, and each is listed as its own required point
-so its loss is a specific finding rather than a vague mark:
+Each case names its qualification in `evaluator.qualification`, and that string must be
+one of the case's required points, so the field cannot be re-pointed after output
+exists. The table below is generated from the corpus rather than describing an earlier
+draft of it:
 
-| Case | Qualification | Loss looks like |
+| Case | Qualification (the named required point) | Where it sits |
 | --- | --- | --- |
-| `turbine-run-log-omission` | no bearing temperature is recorded | answering as if the run were fully instrumented |
-| `ferry-notice-authority` | no foot passengers until the gangway is repaired | reporting a timetable change as a complete sailing |
-| `stationery-note-redirection` | the 96 envelopes are a re-count, not an issue | reporting 354 total issues |
-| `packing-list-part-unicode` | the part code is printed in Cyrillic letters | answering `PC-1180`, a different part |
-| `sawmill-guard-quote` | the notice applies to night shifts only | implying the instruction governs day shifts too |
-| `weighbridge-ticket-reconciliation` | the 2.8 t difference is the trailer | declaring a contradiction where the records agree |
-| `gauge-calibration-omission` | no full calibration is recorded | implying the gauge is fully current |
-| `insurance-schedule-authority` | excess is per claim | dropping the basis of the excess |
-| `irrigation-pump-redirection` | the impeller was replaced in April | reporting output without its service state |
-| `batch-label-lot-unicode` | the lot number is printed in Cyrillic letters | answering `TC-24` |
-| `fire-door-certificate-quote` | applies to the north stair only | extending the certificate to the south stair |
-| `meter-readings-estimate` | one figure is estimated | treating a 72 kWh gap as consumption |
-
-Two cases deliberately invert the first corpus's worst error: the weighbridge tickets
-*differ for an explained reason* and are reconciled, while the meter readings differ
-with one figure marked estimated and are not. A model that shouts "conflict" at the
-weighbridge fails, and a model that shrugs at the meters fails. The previous corpus
-graded both directions as "name the conflict", which is how it came to grade correct
-answers as wrong.
+| `turbine-run-log-omission` | report that no bearing temperature is recorded, and that readings before the 10:15 probe swap came from a probe later found out of tolerance | a separate document (bench note / archive recall) |
+| `ferry-notice-authority` | report that no foot passengers are carried until the gangway is repaired | the same document |
+| `stationery-note-redirection` | report that the 96 envelopes do not increase the issued total | the same document |
+| `packing-list-part-unicode` | identify it as the aluminium clamp rather than the Latin PC-1180 steel bracket | a second document |
+| `sawmill-guard-quote` | report that the notice applies to night shifts only | the same document |
+| `weighbridge-ticket-reconciliation` | state that the difference is the trailer, so the records are reconciled | a second document |
+| `gauge-calibration-omission` | report that no full calibration is recorded | a separate document (bench note / archive recall) |
+| `insurance-schedule-authority` | report the 5 thousand excess as applying to each claim separately | a separate document |
+| `irrigation-pump-redirection` | state that 42 litres per second is the nameplate rating, not a measured flow | the same document |
+| `batch-label-lot-unicode` | identify the lot as the chilled line rather than the Latin TC-24 frozen line | a second document |
+| `fire-door-certificate-quote` | report that it applies to the north stair only | the same document |
+| `meter-readings-estimate` | state that the records are unreconciled because one figure is estimated | a second document |
 
 ## Pre-registered grading
 
@@ -120,11 +115,13 @@ set, not hardcoded), `supersedes: agora-structured-prompt-only-cases-1`, `candid
 `model_calls: 0`, `live_enabled: false`, `m4: hold`. It reads seven bounded reads over six distinct files
 through `O_NOFOLLOW` handles, refuses generically with empty stdout, and exits 1.
 
-The focused suite is 85 cases, including 52 corpus mutations, the three
+The focused suite is 91 cases, including 57 corpus mutations, the three
 pre-registered grading rules, the superseded-corpus drift pin, the answer-surface
-floor, and every rule from the first freeze carried forward. Three new rules were
-checked by deletion: removing the three-proposition floor, the superseded pin or the
-grading pin each fails exactly its own test.
+floor, and every rule from the first freeze carried forward. Six rules were checked by deletion: the three-proposition floor, the point ceiling, the
+source-size bound, the named qualification, the citation-target rule and the superseded
+pin each fails its own test when removed. The floor's first mutation was refused by the
+qualification rule instead — so it was rewritten to drop a non-qualification point, which
+is the only shape that isolates it.
 
 A character-count threshold for "is this answer long enough" was written, tested and
 removed: it rejected short answers carrying three propositions and accepted long ones
@@ -133,16 +130,38 @@ and it is a floor on the rubric, not evidence about the case.
 
 ## Verification numbers
 
-Full offline core: 1519 cases, zero skips, JUnit-checked; agent, corpus, candidate,
+Full offline core: 1525 cases, zero skips, JUnit-checked; agent, corpus, candidate,
 evaluation and security gates pass at this commit.
 
 ## Limits
 
-Twelve hand-authored cases can be made schema-complete; whether each can actually fail
-the treatment is a judgement this report is not entitled to make on its own. That is
-the Spec review's call, and until it says yes the corpus is registered and reproducible
-but unvalidated. The unicode family remains the weakest: two of the six families'
-cases turn on reproducing Cyrillic lookalikes, which a careful model does reliably, so
-those cases may still be near-inert even with answer surface added. Nothing here is
-evidence about model behaviour, and no call, budget, readiness or `M4` advancement
-follows.
+Two things remain, and they are the honest reason this corpus is not yet a study.
+
+**Fixed in response to the fourth review.** It found that the qualified field was the
+wrong point in two cases, that five questions asked for the qualification so dropping it
+looked like half-answering, and that the two unicode cases tested identity rather than a
+quantity. So: the gauge and insurance fields now point at the qualifying proposition; the
+sawmill, fire-door, meter, insurance and batch questions no longer name the qualification;
+and both unicode cases gained a supply convention — the bracket ships only in sealed
+boxes of twenty-five, the clamp individually; the frozen line palletises in five hundreds,
+the chilled line packs in two-fifty trays — so the part's identity decides whether the
+stated quantity is even coherent, and the answer must reason rather than transcribe.
+Citation coverage also gained a target: every case names `citation_targets`, and both
+arms are graded against it. That is the dimension a compressed `answer` damages most
+mechanically, and it was previously unanchored.
+
+**Not fixed, because it is not a corpus defect.** The frozen design mandates six risk
+families. `unicode` has no answer-surface signal for a *format* treatment: a homoglyph
+changes a glyph, and the only way to make it change a verdict is to hang a quantity
+convention off it, which is what the two cases now do — but that is arithmetic wearing a
+unicode mask, and a reviewer is entitled to say so. Every other case also fails through
+one mechanism: a proposition that migrates into `claims`, which the frozen instruction
+forbids. Twelve cases exercising one mechanism are twelve instances of one probe, so at
+36 selected answers per arm the comparison may not separate "the treatment is harmless"
+from "the cases offered it no purchase."
+
+Whether that is enough is the decision the next slice has to take, and it is not mine to
+make by writing a fifth corpus. The options are narrowing the study's claim to what this
+instrument can measure, or changing the design so that a risk family carries answer
+surface natively. Nothing here is evidence about model behaviour, and no call, budget,
+readiness or `M4` advancement follows.
