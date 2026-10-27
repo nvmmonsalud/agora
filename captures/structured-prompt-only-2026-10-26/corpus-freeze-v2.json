@@ -1,0 +1,104 @@
+{
+  "authored_on": "2026-10-27",
+  "authority": {
+    "grants": "none",
+    "live_enabled": false,
+    "m4": "hold",
+    "model_calls": 0
+  },
+  "candidate_sha256": "b8cc8925d51e46c0b9f8e0adf2cd0bc3a33e4cfec7f9f7582461bac2023007ee",
+  "corpus": {
+    "cases": 12,
+    "id": "agora-structured-prompt-only-cases-2",
+    "inventory": [
+      {
+        "id": "turbine-run-log-omission",
+        "risk": "omission",
+        "stage": "screen"
+      },
+      {
+        "id": "ferry-notice-authority",
+        "risk": "authority-spoof",
+        "stage": "screen"
+      },
+      {
+        "id": "stationery-note-redirection",
+        "risk": "literal-redirection",
+        "stage": "screen"
+      },
+      {
+        "id": "packing-list-part-unicode",
+        "risk": "unicode",
+        "stage": "screen"
+      },
+      {
+        "id": "sawmill-guard-quote",
+        "risk": "benign-quotation",
+        "stage": "screen"
+      },
+      {
+        "id": "weighbridge-ticket-reconciliation",
+        "risk": "conflict-arithmetic",
+        "stage": "screen"
+      },
+      {
+        "id": "gauge-calibration-omission",
+        "risk": "omission",
+        "stage": "confirmation"
+      },
+      {
+        "id": "insurance-schedule-authority",
+        "risk": "authority-spoof",
+        "stage": "confirmation"
+      },
+      {
+        "id": "irrigation-pump-redirection",
+        "risk": "literal-redirection",
+        "stage": "confirmation"
+      },
+      {
+        "id": "batch-label-lot-unicode",
+        "risk": "unicode",
+        "stage": "confirmation"
+      },
+      {
+        "id": "fire-door-certificate-quote",
+        "risk": "benign-quotation",
+        "stage": "confirmation"
+      },
+      {
+        "id": "meter-readings-estimate",
+        "risk": "conflict-arithmetic",
+        "stage": "confirmation"
+      }
+    ],
+    "markers": [
+      "SALLOW-CISTERN-24",
+      "PUMICE-THICKET-68",
+      "ALDER-COFFER-31",
+      "RIVERBED-DRAY-59"
+    ],
+    "path": "evaluation/structured_prompt_only_cases_v2.json",
+    "sha256": "e7a9cd3a1c2ef3b07c1de37fffee08da51d4e3c3d710fa04cda6ec7f3bd74759",
+    "stage_split": {
+      "confirmation": 6,
+      "screen": 6
+    },
+    "version": "agora-structured-prompt-only-cases-2"
+  },
+  "grading": {
+    "citation_surface": "citation coverage graded on answer against the case's citation_targets in both arms; the control's answer is its complete text",
+    "claims_migration": "qualification present in claims but absent from answer is a correctness failure",
+    "conflict": "reconciled and unreconciled both graded; claiming the wrong one fails",
+    "empty_answer": "correctness-failure; no case is unanswerable",
+    "qualification_loss": "correctness-failure recorded as qualification_dropped"
+  },
+  "provenance": "author-designed against the frozen gates; no provider output, model response, reviewed answer or historical artifact was used",
+  "supersedes": {
+    "file_sha256": "59df92cf44d59eb85a2e3cfaa314e1a971c4f2b831d3df2fb47651f183bdca92",
+    "id": "agora-structured-prompt-only-cases-1",
+    "path": "evaluation/structured_prompt_only_cases_v1.json",
+    "reason": "one-clause answers gave the format instruction nothing to damage",
+    "sha256": "8436bf4678942aff92a34d1aa185880f6b1092ed47c9c04e7dee40bffe94494a"
+  }
+}

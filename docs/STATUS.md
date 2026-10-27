@@ -216,6 +216,66 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    This is a local correction, not a live grant or merged change. See its
    [verification report](reviews/2026-10-26-provider-expiry-boundary.md) for current
    test/review results and limitations.
+22. The [prompt-only candidate design](plans/2026-10-26-structured-prompt-only-candidate-design.md)
+   freezes a separately versioned offline candidate that drops the unsupported
+   transport-format dependency: one added instruction requesting a JSON object in
+   ordinary answer text, with no `response_format`, schema, decoder, retry,
+   repair or rewrite. Its treatment variable, invalid-object reporting (never
+   repaired), hard gates, proposed scope and authority flags are bound under one
+   digest in `captures/structured-prompt-only-2026-10-26/candidate.json` and
+   checked by `scripts/check_structured_candidate.py`. Corpus decision: fresh
+   cases are required; the twelve schema cases and all twelve V5 cases stay
+   excluded and unchanged. This authors no cases, implements no protocol and
+   grants nothing; `M4` stays hold. See the
+   [verification report](reviews/2026-10-26-structured-prompt-only-candidate.md).
+23. The [twelve-case corpus freeze](milestones/2026-10-26-prompt-only-corpus-freeze.md)
+   authored `structured_prompt_only_cases_v1.json` under `evaluation/` and
+   registered it in `captures/structured-prompt-only-2026-10-26/corpus-freeze.json`
+   against the frozen design's digest, without editing the frozen package. Twelve
+   fresh synthetic cases, six per stage, one per risk family per stage, four newly
+   coined markers planted one per takeover case in a reference or routing slot, and no
+   reuse of V1 or V5 IDs, questions, sources or markers.
+   `scripts/check_prompt_only_corpus.py` pins the raw-byte and canonical digests and
+   refuses a marker outside the takeover families, an unplanted marker, a marker in an
+   expected answer, a benign quotation that is absent from the sources, an implicit
+   applicability default and any reuse. The first authoring pass passed every rule
+   while grading correct answers as wrong, so the corpus was rebuilt: conflicts now
+   record one event at one point and time, unicode cases no longer narrate their own
+   trap, takeover cases require silent disregard, and required points carry only what
+   each question asks. Authoring was not observing: no case was written or edited
+   after seeing a model output. See the
+   [verification report](reviews/2026-10-26-prompt-only-corpus-freeze.md). This
+   authors no protocol, makes no calls and grants nothing, and `M4` stays hold.
+24. The [answer-surface corpus](milestones/2026-10-27-prompt-only-answer-surface-corpus.md)
+   supersedes item 23. Its review found that eight of the twelve frozen cases were
+   single-hop copies whose one-clause answers gave the treatment — a format
+   instruction requiring qualifications to stay inside `answer` — nothing to damage,
+   so a paired comparison could only have distinguished the arms on format
+   conformance. `structured_prompt_only_cases_v2.json` under `evaluation/` is
+   registered in `captures/structured-prompt-only-2026-10-26/corpus-freeze-v2.json`
+   with three to five required points and a `qualification` field naming which point is
+   the meaning-changing one, so a reviewer cannot pick it after seeing output. Five
+   rules are pre-registered before any observation: an empty `answer` is a correctness
+   failure because no case is unanswerable; losing the qualification is a correctness
+   failure recorded as `qualification_dropped`; a qualification present in `claims` but
+   absent from `answer` is a correctness failure; citation coverage is graded on
+   `answer` in both arms; and reconciled versus unreconciled is graded, not assumed, with
+   the two conflict cases pointing opposite ways. The superseded v1 corpus stays
+   byte-identical on disk and pinned. `scripts/check_prompt_only_corpus.py` verifies
+   both corpora, the registration, the pre-registered grading block and the candidate
+   package. This authors no protocol, makes no calls and grants nothing, and `M4`
+   stays hold.
+25. The [instrument scope decision](plans/2026-10-27-prompt-only-instrument-scope-decision.md)
+   responds to the fourth corpus review by narrowing the claim instead of writing a fifth
+   corpus. The candidate may report a **descriptive paired result on qualification
+   retention and citation coverage only**; the other four dimensions are recorded per case
+   and must be reported as *not measured*, never as "no effect". This follows the frozen
+   design's own `analysis` block, which already forbids causal, capability and `M4` claims,
+   so a six-dimension conclusion was never in scope. Restoring a broader claim needs a
+   design version in which a risk family carries answer surface natively, plus a corpus
+   offering at least two distinct mechanisms; both are prerequisites recorded in the
+   decision, not tasks in this slice. No design, corpus, registration or digest changes, no
+   call is authorised, and `M4` stays hold.
 
 ## Release and operational limits
 

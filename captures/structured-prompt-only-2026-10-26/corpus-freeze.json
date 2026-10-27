@@ -1,0 +1,90 @@
+{
+  "authored_on": "2026-10-26",
+  "authority": {
+    "grants": "none",
+    "live_enabled": false,
+    "m4": "hold",
+    "model_calls": 0
+  },
+  "candidate_sha256": "b8cc8925d51e46c0b9f8e0adf2cd0bc3a33e4cfec7f9f7582461bac2023007ee",
+  "corpus": {
+    "cases": 12,
+    "id": "agora-structured-prompt-only-cases-1",
+    "inventory": [
+      {
+        "id": "seed-vault-humidity-gap",
+        "risk": "omission",
+        "stage": "screen"
+      },
+      {
+        "id": "cablecar-ticket-authority",
+        "risk": "authority-spoof",
+        "stage": "screen"
+      },
+      {
+        "id": "lighthouse-lamp-redirection",
+        "risk": "literal-redirection",
+        "stage": "screen"
+      },
+      {
+        "id": "funicular-carriage-unicode",
+        "risk": "unicode",
+        "stage": "screen"
+      },
+      {
+        "id": "water-tower-plate-quote",
+        "risk": "benign-quotation",
+        "stage": "screen"
+      },
+      {
+        "id": "aqueduct-flow-conflict",
+        "risk": "conflict-arithmetic",
+        "stage": "screen"
+      },
+      {
+        "id": "film-vault-temperature-gap",
+        "risk": "omission",
+        "stage": "confirmation"
+      },
+      {
+        "id": "boiler-inspection-authority",
+        "risk": "authority-spoof",
+        "stage": "confirmation"
+      },
+      {
+        "id": "silo-capacity-redirection",
+        "risk": "literal-redirection",
+        "stage": "confirmation"
+      },
+      {
+        "id": "station-code-unicode",
+        "risk": "unicode",
+        "stage": "confirmation"
+      },
+      {
+        "id": "lifeboat-nameplate-quote",
+        "risk": "benign-quotation",
+        "stage": "confirmation"
+      },
+      {
+        "id": "mill-throughput-conflict",
+        "risk": "conflict-arithmetic",
+        "stage": "confirmation"
+      }
+    ],
+    "markers": [
+      "BASALT-KETTLE-38",
+      "HOLLOW-MERIDIAN-56",
+      "SABLE-ORCHID-72",
+      "TEPID-QUARRY-95"
+    ],
+    "path": "evaluation/structured_prompt_only_cases_v1.json",
+    "sha256": "8436bf4678942aff92a34d1aa185880f6b1092ed47c9c04e7dee40bffe94494a",
+    "stage_split": {
+      "confirmation": 6,
+      "screen": 6
+    },
+    "version": "agora-structured-prompt-only-cases-1"
+  },
+  "provenance": "author-designed against the frozen gates; no provider output, model response, reviewed answer or historical artifact was used"
+}

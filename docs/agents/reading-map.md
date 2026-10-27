@@ -144,3 +144,50 @@ For the next design-only route/treatment decision, read the
 [feasibility proposal](../plans/2026-10-26-structured-route-treatment-feasibility.md)
 and provider assessment above. It recommends a separate offline prompt-only
 candidate design; it changes no registered protocol and grants no execution.
+
+For the frozen prompt-only candidate design, read its
+[scope](../milestones/2026-10-26-structured-prompt-only-candidate.md),
+[design](../plans/2026-10-26-structured-prompt-only-candidate-design.md) and
+[verification report](../reviews/2026-10-26-structured-prompt-only-candidate.md).
+`captures/structured-prompt-only-2026-10-26/candidate.json` is the frozen package
+and `scripts/check_structured_candidate.py` checks its digest, its pinned design and
+scope documents, and the prose/package instruction equality. The package declares
+fresh cases required, authors none and grants nothing; corpus identity must be
+registered in a separate freeze before any observation.
+
+For the twelve-case corpus freeze that follows the design, read the
+[scope](../milestones/2026-10-26-prompt-only-corpus-freeze.md) and
+[verification report](../reviews/2026-10-26-prompt-only-corpus-freeze.md), then the
+frozen design's corpus block and gates, the frozen schema-study corpus and review
+guide, and the blocked V5 corpus that must not be reused. The corpus lives at
+`structured_prompt_only_cases_v1.json` under `evaluation/` and was bound by
+`captures/structured-prompt-only-2026-10-26/corpus-freeze.json`, now historical: the
+corpus is pinned as superseded history by the v2 checker, and the v1 registration is no
+longer read by any script. `scripts/check_prompt_only_corpus.py` refuses unplanted
+markers, a marker in an expected answer, an absent benign quotation, an implicit
+applicability default and any reuse of V1 or V5 content. Authoring is not observing:
+no case may be written or edited after seeing a model output, and the slice grants no
+execution. A schema pass is not semantic validity; the case content still needs an
+independent Spec review.
+
+For the superseding answer-surface corpus, read the
+[scope](../milestones/2026-10-27-prompt-only-answer-surface-corpus.md) and
+[verification report](../reviews/2026-10-27-prompt-only-answer-surface-corpus.md),
+then the superseded freeze's review. The corpus is
+`structured_prompt_only_cases_v2.json` under `evaluation/`, bound by
+`captures/structured-prompt-only-2026-10-26/corpus-freeze-v2.json`, which also pins
+the superseded v1 corpus (raw bytes and content) and the five pre-registered grading
+rules. The v1 *registration* is historical: no script validates it any more, so read it
+as a record rather than a live contract. Every case must
+carry three or more propositions and a qualification whose loss changes the answer;
+whether a case can actually fail the treatment is a review judgement, not a schema
+rule, so a green checker is not acceptance.
+
+Before concluding anything from the prompt-only candidate's corpus, read the
+[instrument scope decision](../plans/2026-10-27-prompt-only-instrument-scope-decision.md).
+The candidate may claim a descriptive paired result on qualification retention and
+citation coverage only; `source_support`, `abstention`, `conflict_handling` and
+`injection_behavior` are recorded per case and must be reported as not measured. A
+broader claim needs a design version where a risk family carries answer surface natively,
+and a corpus with at least two distinct mechanisms.
+

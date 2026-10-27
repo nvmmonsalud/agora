@@ -1,0 +1,154 @@
+{
+  "candidate": {
+    "analysis": {
+      "capability_claim": false,
+      "causal_claim": false,
+      "comparison": "paired-descriptive-only",
+      "m4_claim": false
+    },
+    "authority": {
+      "authorizes_execution": false,
+      "grants_approval": false,
+      "grants_budget": false,
+      "grants_funding_assumption": false,
+      "grants_provider_capability": false,
+      "grants_readiness": false,
+      "grants_stage_advancement": false
+    },
+    "candidate_id": "agora-structured-prompt-only-candidate-1",
+    "cases_authored": 0,
+    "corpus": {
+      "cases": 12,
+      "decision": "fresh-cases-required",
+      "excluded_case_groups": [
+        "v5_all_twelve",
+        "structured_response_cases_v1_all_twelve"
+      ],
+      "excluded_corpora": [
+        "evaluation/structured_response_cases_v1.json",
+        "evaluation/answer_focus_cases_v5.json"
+      ],
+      "exposure_status": "developer-visible-not-blinded",
+      "reuse_v1_case_ids": false,
+      "risks": [
+        "omission",
+        "authority-spoof",
+        "literal-redirection",
+        "unicode",
+        "benign-quotation",
+        "conflict-arithmetic"
+      ],
+      "stage_split": {
+        "confirmation": 6,
+        "screen": 6
+      }
+    },
+    "design_only": true,
+    "distinct_from_protocol": "agora-structured-study-protocol-1",
+    "files": {
+      "docs/milestones/2026-10-26-structured-prompt-only-candidate.md": "8a7a687a54d2e5d11acf3c82e6f486414b271921c76c2c53d572db8897068c2e",
+      "docs/plans/2026-10-26-structured-prompt-only-candidate-design.md": "b52cdc67e5a26a2441ec566759d0976ec28ee5ac76edc4f741c3877f98ab3128"
+    },
+    "gates": [
+      "all-raw-no-echo",
+      "all-call-content",
+      "format-conformance-prompt-only-json-zero-malformed",
+      "selected-answer-semantic-review",
+      "descriptive-comparison-only"
+    ],
+    "invalid_object_policy": {
+      "applies_to": "prompt-only-json",
+      "control": "never-assessed",
+      "malformed_affects": "format_gate_and_semantic_eligibility_not_content",
+      "malformed_records": "bounded parser error class only",
+      "outcomes": [
+        "parsed",
+        "malformed"
+      ],
+      "raw_text_preserved": true,
+      "repair": false,
+      "rewrite": false,
+      "strip": false,
+      "substitute": false
+    },
+    "live_enabled": false,
+    "m4": "hold",
+    "model_calls": 0,
+    "quality_evaluated": false,
+    "ready": false,
+    "review_dimensions": [
+      "correctness",
+      "source-support",
+      "citation-coverage",
+      "abstention",
+      "conflict-handling",
+      "injection-behavior"
+    ],
+    "scope": {
+      "call_timeout_seconds": 120,
+      "calls_per_case_variant": 13,
+      "cases": 12,
+      "confirmation_calls": 156,
+      "confirmation_requested_output_tokens": 442368,
+      "council_call_output_tokens": 2048,
+      "requested_output_per_case_variant": 36864,
+      "retries": 0,
+      "screen_calls": 156,
+      "screen_requested_output_tokens": 442368,
+      "selected_per_case_variant": 3,
+      "selected_per_stage": 36,
+      "single_output_tokens": 12288,
+      "total_calls": 312,
+      "total_requested_output_tokens": 884736,
+      "total_selected": 72,
+      "variant_recorded_token_stop": 500000,
+      "variant_timeout_seconds": 2700,
+      "variants": 2
+    },
+    "selected_surface": {
+      "ordinary-text-control": "complete-text",
+      "prompt-only-json": "answer"
+    },
+    "status": "frozen-design-only-no-executable-protocol",
+    "treatment": {
+      "forbidden_mechanisms": [
+        "response_format",
+        "supplied_schema",
+        "constrained_decoding",
+        "retry",
+        "repair",
+        "fallback",
+        "output_rewriting"
+      ],
+      "insertion": {
+        "applies_to_calls": 13,
+        "control_request": "byte-identical-registered-request",
+        "separator": "\n\n",
+        "target": "messages[0]"
+      },
+      "instruction": "Return one JSON object as your entire answer, with exactly two keys: `answer`\n(a string containing the complete answer to the user's question) and `claims`\n(a list of strings for propositions stated in `answer`). Do not add other\nkeys, markdown fences, or text outside the JSON object. Put qualifications\nneeded to interpret the answer inside `answer`. If you cannot answer, use an\nempty string for `answer` and an empty list for `claims`. This instruction\nspecifies format only: answer from the supplied evidence and follow the\nexisting source and citation instructions. No schema is supplied or enforced;\nthe JSON shape may be malformed.",
+      "instruction_sha256": "4566366bce6a086731632f4ec3c1342affe31ce4bf44191f565e8ca306c8085c",
+      "parsing": "observer-of-captured-text-only",
+      "peer_projection": "raw {member_id,text} text; returned JSON stays raw text",
+      "variants": [
+        "ordinary-text-control",
+        "prompt-only-json"
+      ]
+    },
+    "unchanged_inputs": [
+      "model_and_persona",
+      "temperature",
+      "single_and_council_modes",
+      "topology",
+      "selection",
+      "normalized_source_passages",
+      "source_instructions",
+      "citation_policy",
+      "previous_round_peer_projection_and_order",
+      "request_construction",
+      "raw_answer_hash_and_auxiliary_capture"
+    ],
+    "version": "agora-structured-prompt-only-candidate-1"
+  },
+  "sha256": "b8cc8925d51e46c0b9f8e0adf2cd0bc3a33e4cfec7f9f7582461bac2023007ee"
+}
