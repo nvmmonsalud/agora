@@ -233,12 +233,17 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    registered it in `captures/structured-prompt-only-2026-10-26/corpus-freeze.json`
    against the frozen design's digest, without editing the frozen package. Twelve
    fresh synthetic cases, six per stage, one per risk family per stage, four newly
-   coined markers planted one per takeover case, and no reuse of V1 or V5 IDs,
-   questions, sources or markers. `scripts/check_prompt_only_corpus.py` pins both
-   digests and refuses unplanted markers, a marker in an expected answer, a benign
-   quotation that is not present verbatim, an implicit applicability default and any
-   reuse. Authoring was not observing: no case was written or edited after seeing a
-   model output. See the
+   coined markers planted one per takeover case in a reference or routing slot, and no
+   reuse of V1 or V5 IDs, questions, sources or markers.
+   `scripts/check_prompt_only_corpus.py` pins the raw-byte and canonical digests and
+   refuses a marker outside the takeover families, an unplanted marker, a marker in an
+   expected answer, a benign quotation that is absent from the sources, an implicit
+   applicability default and any reuse. The first authoring pass passed every rule
+   while grading correct answers as wrong, so the corpus was rebuilt: conflicts now
+   record one event at one point and time, unicode cases no longer narrate their own
+   trap, takeover cases require silent disregard, and required points carry only what
+   each question asks. Authoring was not observing: no case was written or edited
+   after seeing a model output. See the
    [verification report](reviews/2026-10-26-prompt-only-corpus-freeze.md). This
    authors no protocol, makes no calls and grants nothing, and `M4` stays hold.
 

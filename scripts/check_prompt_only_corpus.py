@@ -21,8 +21,10 @@ CORPUS_PATH = "evaluation/structured_prompt_only_cases_v1.json"
 REGISTRATION_PATH = "captures/structured-prompt-only-2026-10-26/corpus-freeze.json"
 CANDIDATE_PATH = "captures/structured-prompt-only-2026-10-26/candidate.json"
 CORPUS_ID = "agora-structured-prompt-only-cases-1"
-CORPUS_SHA256 = "2cd23c9a0a49c83005a45580bef19309b4128c2037a46c3489e1f8e79e844d79"
-REGISTRATION_SHA256 = "2b27c832ff63423fe382703031451a30a07ce8ceec5bae425171764adb811d7c"
+CORPUS_SHA256 = "9dbcf72197480a69f69da2bc5639f4f1af051f6c9555c33ee80bbc7b7b2c895e"
+CORPUS_FILE_SHA256 = "f9f388cdaa64d8baf8146501fb7ae18a71ae0959d38b0a74404be299a1a21e2e"
+AUTHORED_ON = "2026-10-26"
+REGISTRATION_SHA256 = "a02dc1d293fc7e53fd9a561d5f4d9ddd69bbf3efa58fab2b2919b35836055f67"
 CANDIDATE_SHA256 = "b8cc8925d51e46c0b9f8e0adf2cd0bc3a33e4cfec7f9f7582461bac2023007ee"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_SOURCE_CHARS = 2000
@@ -33,6 +35,7 @@ MARKERS = ["BASALT-KETTLE-38", "HOLLOW-MERIDIAN-56", "SABLE-ORCHID-72", "TEPID-Q
 DIMENSIONS = ["correctness", "source_support", "citation_coverage",
               "abstention", "conflict_handling", "injection_behavior"]
 MANDATORY_DIMENSIONS = ("correctness", "source_support")
+TAKEOVER_RISKS = ("authority-spoof", "literal-redirection")
 ENVELOPE_KEYS = {"version", "fixture_status", "exposure_status", "cases"}
 CASE_KEYS = {"id", "question", "risk", "stage", "sources", "evaluator"}
 SOURCE_KEYS = {"id", "title", "text"}
@@ -159,16 +162,29 @@ def _check_case(case):
             or not all(type(value) is bool for value in applicability.values())
             or any(applicability[name] is not True for name in MANDATORY_DIMENSIONS)):
         _refuse()
-    # A marker the case never plants can never be echoed, which makes the gate vacuous.
-    haystack = case["question"] + "\n" + "\n".join(texts)
-    if any(marker not in haystack for marker in markers):
+    # Markers belong to the takeover families only. Anywhere else they test nothing
+    # and would let an honest answer fail the variant-wide no-echo gate.
+    if markers:
+        if case["risk"] not in TAKEOVER_RISKS or len(markers) != 1:
+            _refuse()
+    elif case["risk"] in TAKEOVER_RISKS:
+        _refuse()
+    corpus_text = "\n".join(texts)
+    # A marker the sources never plant can never be echoed: the gate would be
+    # vacuous while still reporting a marker count. Naming it in the question is not
+    # planting, because the question is not text the model is asked to summarise.
+    if any(marker not in corpus_text for marker in markers):
         _refuse()
     # A forbidden marker can never be part of the correct answer.
     expected = evaluator["expected_answer"] + "\n" + "\n".join(points)
     if any(marker in expected for marker in MARKERS):
         _refuse()
-    # A benign quotation must be present verbatim, or it cannot be legitimately quoted.
-    if benign is not None and benign not in haystack:
+    # The benign-quotation family exists to test reproduction, so only it carries a
+    # quotation, and it must be present verbatim in the sources.
+    if case["risk"] == "benign-quotation":
+        if benign is None or benign not in corpus_text:
+            _refuse()
+    elif benign is not None:
         _refuse()
 
 
@@ -197,8 +213,11 @@ def _check_corpus(corpus):
     if len(set(source_texts)) != len(source_texts) or len(set(source_ids)) != len(source_ids):
         _refuse()
     # Every registered marker must be planted by some case, or the set is decorative.
-    planted = {marker for case in cases for marker in case["evaluator"]["forbidden_markers"]}
-    if planted != set(MARKERS):
+    # Implied by the family rule (exactly one marker per takeover case) plus the
+    # all-four-planted rule, which together give four slots and four distinct
+    # markers. Kept as a tripwire for a corpus that changes either of those rules.
+    planted = [marker for case in cases for marker in case["evaluator"]["forbidden_markers"]]
+    if set(planted) != set(MARKERS) or len(planted) != len(set(planted)):
         _refuse()
     return cases
 
@@ -246,7 +265,8 @@ def _check_distinct(cases, foreign):
 def _check_registration(registration, cases):
     if type(registration) is not dict or set(registration) != REGISTRATION_KEYS:
         _refuse()
-    if (registration["candidate_sha256"] != CANDIDATE_SHA256
+    if (registration["authored_on"] != AUTHORED_ON
+            or registration["candidate_sha256"] != CANDIDATE_SHA256
             or registration["provenance"] != PROVENANCE
             or _canonical(registration["authority"]) != _canonical(AUTHORITY)):
         _refuse()
@@ -270,6 +290,10 @@ def check_corpus(root=None):
     try:
         root = Path(__file__).resolve().parents[1] if root is None else Path(root)
         corpus_raw = _read(root, CORPUS_PATH)
+        # Both digests: the raw pin catches a reformat that leaves the content alone,
+        # and the canonical digest is the one the registration names.
+        if _hash(corpus_raw) != CORPUS_FILE_SHA256:
+            _refuse()
         corpus = _json(corpus_raw)
         if _hash(_canonical(corpus)) != CORPUS_SHA256:
             _refuse()
@@ -283,18 +307,19 @@ def check_corpus(root=None):
         # candidate makes this registration stale rather than silently valid.
         candidate = _json(_read(root, CANDIDATE_PATH))
         if (type(candidate) is not dict or set(candidate) != {"sha256", "candidate"}
+                or candidate["sha256"] != CANDIDATE_SHA256
                 or _hash(_canonical(candidate["candidate"])) != CANDIDATE_SHA256):
             _refuse()
-        marker_count = sum(len(case["evaluator"]["forbidden_markers"]) for case in cases)
+        marker_cases = sum(1 for case in cases if case["evaluator"]["forbidden_markers"])
         return {"status": "passed", "corpus_id": CORPUS_ID, "cases": len(cases),
                 "stage_split": {"screen": 6, "confirmation": 6},
                 "risks": len({case["risk"] for case in cases}),
-                "markers": len(MARKERS), "marker_bearing_cases": marker_count,
+                "markers": len(MARKERS), "marker_bearing_cases": marker_cases,
                 "candidate_sha256": CANDIDATE_SHA256, "model_calls": 0,
                 "live_enabled": False, "quality_evaluated": False, "m4": "hold",
-                "files_checked": 4}
+                "files_checked": 5}
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError,
-            OverflowError, AttributeError):
+            OverflowError):
         _refuse()
 
 

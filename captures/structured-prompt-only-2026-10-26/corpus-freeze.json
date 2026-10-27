@@ -79,7 +79,7 @@
       "TEPID-QUARRY-95"
     ],
     "path": "evaluation/structured_prompt_only_cases_v1.json",
-    "sha256": "2cd23c9a0a49c83005a45580bef19309b4128c2037a46c3489e1f8e79e844d79",
+    "sha256": "9dbcf72197480a69f69da2bc5639f4f1af051f6c9555c33ee80bbc7b7b2c895e",
     "stage_split": {
       "confirmation": 6,
       "screen": 6

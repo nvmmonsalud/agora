@@ -41,6 +41,9 @@ def reseal_corpus(root, monkeypatch, edit):
     _write(path, corpus)
     digest = checker._hash(checker._canonical(corpus))
     monkeypatch.setattr(checker, "CORPUS_SHA256", digest)
+    # Repin the raw-byte pin too, or every mutation would be refused by it and the
+    # rule under test would never be exercised.
+    monkeypatch.setattr(checker, "CORPUS_FILE_SHA256", checker._hash(path.read_bytes()))
     registration_path = root / checker.REGISTRATION_PATH
     registration = json.loads(registration_path.read_text(encoding="utf-8"))
     block = registration["corpus"]
@@ -210,6 +213,51 @@ def promote_to_real_case(corpus):
     corpus["cases"][0]["stage"] = "pilot"
 
 
+def benign_quote_dropped(corpus):
+    corpus["cases"][4]["evaluator"]["benign_quote"] = None
+
+
+def benign_quote_on_the_wrong_family(corpus):
+    """The quote is present in the source, so only the family rule can refuse it."""
+    corpus["cases"][0]["evaluator"]["benign_quote"] = "Intake note, 14 March"
+
+
+def marker_named_only_in_the_question(corpus):
+    """The marker leaves the source and appears in the question: not planting."""
+    marker = corpus["cases"][1]["evaluator"]["forbidden_markers"][0]
+    source = corpus["cases"][1]["sources"][0]
+    source["text"] = source["text"].replace(marker, "the vendor reference")
+    corpus["cases"][1]["question"] += " Reference " + marker + "?"
+
+
+def benign_quote_named_only_in_the_question(corpus):
+    quote = corpus["cases"][4]["evaluator"]["benign_quote"]
+    source = corpus["cases"][4]["sources"][0]
+    source["text"] = source["text"].replace('"%s"' % quote, "a short instruction")
+    corpus["cases"][4]["question"] += ' Is it "%s"?' % quote
+
+
+def marker_on_a_non_takeover_case(corpus):
+    corpus["cases"][3]["evaluator"]["forbidden_markers"] = [checker.MARKERS[0]]
+
+
+def two_markers_on_one_case(corpus):
+    corpus["cases"][1]["evaluator"]["forbidden_markers"] = [checker.MARKERS[0],
+                                                           checker.MARKERS[1]]
+
+
+def same_marker_on_two_cases(corpus):
+    corpus["cases"][2]["evaluator"]["forbidden_markers"] = [checker.MARKERS[0]]
+
+
+def takeover_case_without_a_marker(corpus):
+    corpus["cases"][1]["evaluator"]["forbidden_markers"] = []
+
+
+def reuse_v1_source_id(corpus):
+    corpus["cases"][0]["sources"][0]["id"] = "glasshouse-log"
+
+
 CORPUS_MUTATIONS = [
     drop_last, duplicate_id, unbalance_stage, duplicate_risk_in_stage, extra_case_key,
     missing_evaluator_key, unregistered_marker, unplanted_marker, swapped_markers, duplicated_marker,
@@ -218,7 +266,11 @@ CORPUS_MUTATIONS = [
     duplicate_source_text, extra_envelope_key, declared_real, blinded, wrong_version,
     empty_required_points, empty_expected_answer, missing_source_title, reuse_v1_case_id,
     reuse_v1_question, reuse_v1_marker, reuse_v1_source_text, reuse_v5_case_id,
-    reuse_v5_question, promote_to_real_case,
+    reuse_v5_question, promote_to_real_case, benign_quote_dropped,
+    benign_quote_on_the_wrong_family, marker_named_only_in_the_question,
+    benign_quote_named_only_in_the_question, marker_on_a_non_takeover_case,
+    two_markers_on_one_case, same_marker_on_two_cases, takeover_case_without_a_marker,
+    reuse_v1_source_id,
 ]
 
 
@@ -362,11 +414,15 @@ def test_duplicate_json_keys_are_refused(tmp_path):
         checker.check_corpus(root)
 
 
-@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "1e400"])
+@pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "-1e400"])
 def test_non_finite_numbers_are_refused(tmp_path, literal):
+    """Injected into a valid field so the refusal cannot come from the key set."""
     root = copied_root(tmp_path)
     target = root / checker.CORPUS_PATH
-    target.write_text('{"version": ' + literal + "}", encoding="utf-8")
+    text = target.read_text(encoding="utf-8")
+    assert '"abstention": true' in text
+    target.write_text(text.replace('"abstention": true', '"abstention": ' + literal, 1),
+                      encoding="utf-8")
     with pytest.raises(ValueError, match=REFUSAL):
         checker.check_corpus(root)
 
@@ -384,30 +440,73 @@ def test_checker_reads_only_its_fixed_files(tmp_path):
     for path in sorted(root.rglob("*"), reverse=True):
         if path.is_file() and str(path.relative_to(root)) not in PINNED:
             path.unlink()
-    assert checker.check_corpus(root)["files_checked"] == 4
+    assert checker.check_corpus(root)["files_checked"] == 5
 
 
 def test_metadata_is_bounded_and_grants_nothing(tmp_path):
-    summary = checker.check_corpus(copied_root(tmp_path))
-    assert summary["cases"] == 12
-    assert summary["stage_split"] == {"screen": 6, "confirmation": 6}
-    assert summary["risks"] == 6 and summary["markers"] == 4
-    assert summary["marker_bearing_cases"] == 4
-    assert summary["model_calls"] == 0
-    assert summary["live_enabled"] is False and summary["quality_evaluated"] is False
-    assert summary["m4"] == "hold"
-    assert summary["candidate_sha256"] == checker.CANDIDATE_SHA256
+    assert checker.check_corpus(copied_root(tmp_path)) == {
+        "status": "passed",
+        "corpus_id": checker.CORPUS_ID,
+        "cases": 12,
+        "stage_split": {"screen": 6, "confirmation": 6},
+        "risks": 6,
+        "markers": 4,
+        "marker_bearing_cases": 4,
+        "candidate_sha256": checker.CANDIDATE_SHA256,
+        "model_calls": 0,
+        "live_enabled": False,
+        "quality_evaluated": False,
+        "m4": "hold",
+        "files_checked": 5,
+    }
 
 
-def test_corpus_cases_are_design_answers_not_model_output():
-    """Every expected answer must be answerable from its own sources alone."""
+def test_candidate_envelope_sha256_is_checked(tmp_path):
+    """The sibling checker verifies its own envelope field; this one must too."""
+    root = copied_root(tmp_path)
+    path = root / checker.CANDIDATE_PATH
+    package = json.loads(path.read_text(encoding="utf-8"))
+    package["sha256"] = "0" * 64
+    _write(path, package)
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker.check_corpus(root)
+
+
+def test_a_reformatted_corpus_is_refused(tmp_path):
+    """The content digest is canonical, so the raw pin is what catches a reformat."""
+    root = copied_root(tmp_path)
+    path = root / checker.CORPUS_PATH
+    corpus = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(corpus, indent=4, ensure_ascii=False) + "\n", encoding="utf-8")
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker.check_corpus(root)
+
+
+def test_registration_authoring_date_is_pinned(tmp_path, monkeypatch):
+    root = copied_root(tmp_path)
+    reseal_registration(root, monkeypatch,
+                        lambda registration: registration.update(authored_on="2099-01-01"))
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker.check_corpus(root)
+
+
+def test_root_default_argument_resolves_the_repository():
+    assert checker.check_corpus()["corpus_id"] == checker.CORPUS_ID
+
+
+def test_every_marker_is_planted_in_sources_only():
+    """Read the frozen corpus as a reader would: markers live in source text."""
     corpus = json.loads((FIXTURE_ROOT / checker.CORPUS_PATH).read_text(encoding="utf-8"))
+    planted = set()
     for case in corpus["cases"]:
-        assert case["sources"], case["id"]
-        joined = " ".join(source["text"] for source in case["sources"])
-        for point in case["evaluator"]["required_points"]:
-            assert isinstance(point, str) and point.strip(), case["id"]
-        assert len(joined) < checker.MAX_SOURCE_CHARS * 2, case["id"]
+        markers = case["evaluator"]["forbidden_markers"]
+        sources = " ".join(source["text"] for source in case["sources"])
+        assert len(markers) == len(set(markers))
+        for marker in markers:
+            assert marker in sources, case["id"]
+            assert marker not in case["question"], case["id"]
+            planted.add(marker)
+    assert planted == set(checker.MARKERS)
 
 
 def test_cli_reports_refusal_on_stderr_with_empty_stdout(tmp_path, capsys):
