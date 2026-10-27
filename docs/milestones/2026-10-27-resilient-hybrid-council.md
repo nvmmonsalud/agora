@@ -43,8 +43,22 @@ need before it could be wired into the production council.
 | M4.3 | Resumable observation without duplicate paid work: durable event position, reconnect resumes from the last observed event, and a re-delivered event never causes a second paid call | M4.2 | A simulated disconnect/reconnect produces exactly one paid submission per distinct event, proven by counting fake transport calls |
 | M4.4 | Adaptive rounds | M4.1–M4.3 **and measured evidence** | Not started, and not startable, until a measured comparison exists. Recorded here so its absence is a decision rather than an oversight |
 
-M4.1 is implemented at `agora/registry.py` with `tests/test_registry.py`. M4.2–M4.3 are
-scoped but not started; each is a separate reviewable change.
+M4.1 is implemented at `agora/registry.py` with `tests/test_registry.py`. M4.2 and M4.3
+were built in parallel by two workers against the frozen
+[event contract](../plans/2026-10-27-m4-event-contract.md) and land as
+`agora/scheduling.py` and `agora/resumable.py`. Because each worker could only verify its
+own half, the coordinator added `tests/test_m4_integration.py`, which drives the real
+scheduler and feeds the real stream to the real consumer: every produced event validates
+at the boundary, all three kinds flow through, and a stale cursor, a replay from zero or a
+cursor past the tail adds no transport call.
+
+M4.4 is not started and is not startable under the current decision.
+
+Independent verification of the parallel work, done by the coordinator rather than taken
+from the workers' reports: both suites re-run from a clean tree (109 and 105 cases), and
+two deletions of the coordinator's own choosing — the ledger's duplicate-key
+short-circuit and the scheduler's concurrency cap — are caught by the integration tests,
+not only by the module's own suite.
 
 ## Acceptance for this milestone's first slice
 

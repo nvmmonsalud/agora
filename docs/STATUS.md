@@ -285,6 +285,17 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    scheduling, M4.3 resumable observation and M4.4 adaptive rounds are scoped only; adaptive
    rounds stay blocked on measured evidence, which does not exist. **The hold is unchanged:**
    ranking candidates by declared capabilities says nothing about latency, quality or cost.
+27. M4.2 and M4.3 are implemented offline behind the frozen
+   [event contract](plans/2026-10-27-m4-event-contract.md). `agora/scheduling.py` is a
+   deterministic scheduler — bounded queue, per-provider concurrency from the registry,
+   caller-supplied `now_ns`, expiry preceding admission — and `agora/resumable.py`
+   consumes its stream through an idempotency-keyed ledger. The property the milestone
+   names is tested end to end in `tests/test_m4_integration.py`: a client that resumes
+   from a stale cursor, replays from zero, or jumps past the tail causes no additional
+   transport call, and a transport that raised is never retried. Both modules were built
+   in parallel against the contract and compose without adaptation. **M4.4 adaptive rounds
+   remain blocked on measured evidence, and the hold is unchanged:** counting transport
+   calls proves no duplicate paid work, not that a hybrid council is better.
 
 ## Release and operational limits
 

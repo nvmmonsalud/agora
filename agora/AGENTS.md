@@ -4,6 +4,14 @@ Read root instructions and the task reading-map entry first. This is the shared
 module map for Codex and Claude; file assignments do not authorize live execution.
 
 - `application.py`: create_app/lifespan composition with injected Settings/Runtime/Store.
+- `scheduling.py`: standalone deterministic scheduler for the M4 slices: bounded queue,
+  per-provider concurrency from the registry, caller-supplied `now_ns` and the frozen
+  event stream. Expiry precedes admission. Never reads a clock, sleeps or spawns a
+  thread; not wired into `service.py`/`runner.py`.
+- `resumable.py`: standalone consumer of that event stream plus an idempotency-keyed
+  paid-submission ledger. Reconnect may not cause a second paid call; a transport that
+  raised is never retried. Lineage/transport count is the observable, and neither module
+  measures latency, quality or cost or advances M4.
 - `registry.py`: standalone capability-aware provider registry for the M4 slices:
   frozen capability/tier vocabulary, strict provider/model schema, deterministic
   ranking and integer-micro cost estimates. Pure and unwired; no client, storage,
