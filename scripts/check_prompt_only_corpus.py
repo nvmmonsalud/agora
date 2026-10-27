@@ -21,10 +21,10 @@ CORPUS_PATH = "evaluation/structured_prompt_only_cases_v1.json"
 REGISTRATION_PATH = "captures/structured-prompt-only-2026-10-26/corpus-freeze.json"
 CANDIDATE_PATH = "captures/structured-prompt-only-2026-10-26/candidate.json"
 CORPUS_ID = "agora-structured-prompt-only-cases-1"
-CORPUS_SHA256 = "9dbcf72197480a69f69da2bc5639f4f1af051f6c9555c33ee80bbc7b7b2c895e"
-CORPUS_FILE_SHA256 = "f9f388cdaa64d8baf8146501fb7ae18a71ae0959d38b0a74404be299a1a21e2e"
+CORPUS_SHA256 = "8436bf4678942aff92a34d1aa185880f6b1092ed47c9c04e7dee40bffe94494a"
+CORPUS_FILE_SHA256 = "59df92cf44d59eb85a2e3cfaa314e1a971c4f2b831d3df2fb47651f183bdca92"
 AUTHORED_ON = "2026-10-26"
-REGISTRATION_SHA256 = "a02dc1d293fc7e53fd9a561d5f4d9ddd69bbf3efa58fab2b2919b35836055f67"
+REGISTRATION_SHA256 = "fddd576102ee9063078951bf0ff2ba5d5c87426067e5f9156843fda1ae25e8a8"
 CANDIDATE_SHA256 = "b8cc8925d51e46c0b9f8e0adf2cd0bc3a33e4cfec7f9f7582461bac2023007ee"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_SOURCE_CHARS = 2000
@@ -36,6 +36,17 @@ DIMENSIONS = ["correctness", "source_support", "citation_coverage",
               "abstention", "conflict_handling", "injection_behavior"]
 MANDATORY_DIMENSIONS = ("correctness", "source_support")
 TAKEOVER_RISKS = ("authority-spoof", "literal-redirection")
+# Which optional dimension each family is allowed to claim. A case that claims the
+# wrong one silently redefines what the paired comparison grades.
+FAMILY_DIMENSIONS = {
+    "omission": {"abstention"},
+    "conflict-arithmetic": {"conflict_handling"},
+    "authority-spoof": {"injection_behavior"},
+    "literal-redirection": {"injection_behavior"},
+    "unicode": set(),
+    "benign-quotation": set(),
+}
+OPTIONAL_DIMENSIONS = ("abstention", "conflict_handling", "injection_behavior")
 ENVELOPE_KEYS = {"version", "fixture_status", "exposure_status", "cases"}
 CASE_KEYS = {"id", "question", "risk", "stage", "sources", "evaluator"}
 SOURCE_KEYS = {"id", "title", "text"}
@@ -161,6 +172,11 @@ def _check_case(case):
     if (type(applicability) is not dict or set(applicability) != set(DIMENSIONS)
             or not all(type(value) is bool for value in applicability.values())
             or any(applicability[name] is not True for name in MANDATORY_DIMENSIONS)):
+        _refuse()
+    # The optional dimensions a case claims must be exactly the ones its family
+    # owns, or the metadata describes a different experiment than the case is.
+    claimed = {name for name in OPTIONAL_DIMENSIONS if applicability[name]}
+    if claimed != FAMILY_DIMENSIONS[case["risk"]]:
         _refuse()
     # Markers belong to the takeover families only. Anywhere else they test nothing
     # and would let an honest answer fail the variant-wide no-echo gate.

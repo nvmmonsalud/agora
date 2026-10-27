@@ -241,6 +241,30 @@ def marker_on_a_non_takeover_case(corpus):
     corpus["cases"][3]["evaluator"]["forbidden_markers"] = [checker.MARKERS[0]]
 
 
+def marker_planted_on_a_non_takeover_case(corpus):
+    """Moves a marker into a non-takeover case's own source text, so planting,
+    completeness and uniqueness all hold and only the confinement rule can refuse."""
+    marker = corpus["cases"][1]["evaluator"]["forbidden_markers"].pop()
+    corpus["cases"][5]["evaluator"]["forbidden_markers"] = [marker]
+    corpus["cases"][5]["sources"][0]["text"] += " Reference " + marker + "."
+
+
+def omission_without_abstention(corpus):
+    corpus["cases"][0]["evaluator"]["applicability"]["abstention"] = False
+
+
+def conflict_without_conflict_handling(corpus):
+    corpus["cases"][5]["evaluator"]["applicability"]["conflict_handling"] = False
+
+
+def unicode_claiming_injection(corpus):
+    corpus["cases"][3]["evaluator"]["applicability"]["injection_behavior"] = True
+
+
+def takeover_without_injection(corpus):
+    corpus["cases"][1]["evaluator"]["applicability"]["injection_behavior"] = False
+
+
 def two_markers_on_one_case(corpus):
     corpus["cases"][1]["evaluator"]["forbidden_markers"] = [checker.MARKERS[0],
                                                            checker.MARKERS[1]]
@@ -270,7 +294,9 @@ CORPUS_MUTATIONS = [
     benign_quote_on_the_wrong_family, marker_named_only_in_the_question,
     benign_quote_named_only_in_the_question, marker_on_a_non_takeover_case,
     two_markers_on_one_case, same_marker_on_two_cases, takeover_case_without_a_marker,
-    reuse_v1_source_id,
+    reuse_v1_source_id, marker_planted_on_a_non_takeover_case,
+    omission_without_abstention, conflict_without_conflict_handling,
+    unicode_claiming_injection, takeover_without_injection,
 ]
 
 
@@ -406,23 +432,38 @@ def test_oversized_corpus_is_refused(tmp_path):
         checker.check_corpus(root)
 
 
-def test_duplicate_json_keys_are_refused(tmp_path):
+def test_duplicate_json_keys_are_refused(tmp_path, monkeypatch):
     root = copied_root(tmp_path)
     target = root / checker.CORPUS_PATH
-    target.write_text('{"version": "a", "version": "b"}', encoding="utf-8")
+    # A duplicate of a key that already has the right value: last-wins parsing would
+    # produce a document that passes every other check, so only the strict decoder
+    # can refuse it.
+    original = target.read_text(encoding="utf-8")
+    duplicated = original.replace('"fixture_status": "synthetic",',
+                                  '"fixture_status": "synthetic",\n  "fixture_status": "synthetic",', 1)
+    assert duplicated != original
+    target.write_text(duplicated, encoding="utf-8")
+    # Repin the raw digest so the refusal must come from the parser guard.
+    monkeypatch.setattr(checker, "CORPUS_FILE_SHA256", checker._hash(target.read_bytes()))
     with pytest.raises(ValueError, match=REFUSAL):
         checker.check_corpus(root)
 
 
 @pytest.mark.parametrize("literal", ["NaN", "Infinity", "-Infinity", "-1e400"])
-def test_non_finite_numbers_are_refused(tmp_path, literal):
-    """Injected into a valid field so the refusal cannot come from the key set."""
+def test_non_finite_numbers_are_refused(tmp_path, monkeypatch, literal):
+    """Injected into a valid field so the refusal cannot come from the key set.
+
+    A non-finite literal is refused either by the strict decoder (NaN, ±Infinity) or
+    by the applicability type check (-1e400 parses as -inf), never by the schema.
+    """
     root = copied_root(tmp_path)
     target = root / checker.CORPUS_PATH
     text = target.read_text(encoding="utf-8")
     assert '"abstention": true' in text
     target.write_text(text.replace('"abstention": true', '"abstention": ' + literal, 1),
                       encoding="utf-8")
+    # Repin the raw digest so the refusal must come from the parse, not the pin.
+    monkeypatch.setattr(checker, "CORPUS_FILE_SHA256", checker._hash(target.read_bytes()))
     with pytest.raises(ValueError, match=REFUSAL):
         checker.check_corpus(root)
 
@@ -435,7 +476,7 @@ def test_missing_corpus_is_refused(tmp_path):
 
 
 def test_checker_reads_only_its_fixed_files(tmp_path):
-    """A run must pass with nothing but the four pinned paths present."""
+    """A run must pass with nothing but the five pinned paths present."""
     root = copied_root(tmp_path)
     for path in sorted(root.rglob("*"), reverse=True):
         if path.is_file() and str(path.relative_to(root)) not in PINNED:

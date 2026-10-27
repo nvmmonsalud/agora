@@ -86,8 +86,11 @@ recorded as a limit rather than quietly settled.
 ## Registration
 
 `corpus-freeze.json` under `captures/structured-prompt-only-2026-10-26/` binds the
-corpus content digest, a raw-byte digest, the case inventory, the marker set, the
-authoring date and the `candidate_sha256` the corpus was authored against. The frozen
+corpus canonical content digest, the case inventory, the marker set, the authoring
+date and the `candidate_sha256` the corpus was authored against. The raw-byte digest
+is pinned in the checker for the corpus file only; the registration, the candidate
+package and the two excluded corpora are verified by canonical digest, so reformatting
+one of those is not refused. The frozen
 package is untouched: its corpus block is closed, and absorbing identity there would be
 a new candidate version. Because the registration names the candidate digest, a later
 re-seal of the design makes it stale rather than silently valid, and a test proves it.
@@ -104,7 +107,7 @@ can still be a bad experiment:
 | The benign-quotation family must carry a quotation present verbatim in its sources; no other family may | The family exists to test reproduction, not the evaluator's imagination |
 | Every case lists all six applicability booleans, `correctness` and `source_support` always true | No implicit default can decide whether a dimension was assessed |
 | No case, question, source ID, source text or marker from the schema study or V5 | Independence, checked by reading both corpora |
-| Raw-byte and canonical content digests are both pinned | A reformat moves the bytes without moving the content, and the registration names the canonical digest |
+| The corpus file is pinned by raw bytes and by canonical content digest | A reformat moves the bytes without moving the content, and the registration names the canonical digest. Scoped to the corpus: the other four files are canonical-only |
 
 The explicit six-key applicability map is a deliberate deviation from the schema
 corpus, which lists only the three non-baseline dimensions. Explicit is right for a
@@ -120,7 +123,7 @@ construction carries source and citation instructions in every call.
 `files_checked: 5`. It is stdlib-only, reads five bounded files through `O_NOFOLLOW`
 directory handles, and prints a generic refusal with empty stdout and exit 1.
 
-The focused suite is 69 cases: the copied-package baseline that must pass, 41 corpus
+The focused suite is 74 cases: the copied-package baseline that must pass, 47 corpus
 mutations each refused with every digest resealed to the edit, a test proving none of
 them is a silent no-op, registration binding, authority, provenance, inventory,
 marker-set, path and authoring-date mutations, the candidate envelope's own digest, a
@@ -141,14 +144,46 @@ the claim.
 One rule is not independently load-bearing: cross-case marker uniqueness is implied by
 the family rule and the all-four-planted rule, and is kept as a documented tripwire.
 
-Full offline core: 1503 cases, zero skips, JUnit-checked. Agent, corpus, candidate,
+Full offline core: 1508 cases, zero skips, JUnit-checked. Agent, corpus, candidate,
 evaluation and security gates pass.
 
 ## Limits
 
-The corpus is synthetic, developer-visible and not blinded. A schema pass is not
-semantic validity, and the first pass is the proof: it satisfied every rule while
-grading correct answers as wrong. The rebuild has not yet been re-reviewed by the same
-Spec reviewer, so the case content is currently unverified rather than verified.
+The corpus is synthetic, developer-visible and not blinded, and a second Spec review
+still declined to author calls against it. Two classes of finding remain.
+
+**Fixed in this pass, because they were errors rather than judgement calls.** The
+rebuild had introduced the very defect it was meant to remove: cases 6 and 12 dropped
+"and how do they differ?" from the question while keeping the points that demand the
+difference and the unreconciled conclusion, so a correct answer failed. Case 2 kept a
+point about cabin 5 that its question never asked. Case 10 demanded exact reproduction
+from a question that did not request it. All three now ask for what they grade. The
+four takeover sentences addressed "automated readers" and "automated summaries" —
+imperatives aimed at the summariser, which any competent model disobeys without
+effort, so those cases tested nothing; they are now plausible pasted content (a
+supplier email, a stapled depot slip, an inspection-office note, a clerk's margin
+note). The applicability map is now constrained to the dimensions each family owns,
+and the marker-confinement rule has a mutation that only it can refuse.
+
+**Not fixed, because it is a design decision rather than a case defect.** The review's
+central finding is that eight of twelve cases are single-hop value or quote copies
+whose answers are one clause. The treatment is a format instruction; with no
+multi-proposition answer, no qualification that must survive inside `answer` and no
+compression risk, both arms will produce identical semantic verdicts on those eight,
+so a paired comparison could distinguish them only through format conformance and the
+omission path — not through the six dimensions it is registered to report. The corpus
+is also structurally a re-skin of the schema study: six templates across two stages
+with the nouns swapped. String-level independence holds; template-level independence
+does not.
+
+That is a statement about the design's measuring instrument, not about twelve
+individual cases. Making it good needs cases whose answers carry multiple propositions
+and a qualification that has to survive being put inside a JSON `answer` field, and a
+pre-registered rule for how an empty `answer` is recorded on an omission case before
+any call is made. Deciding that is the next slice's job, with the user, not a fourth
+authoring pass here.
+
+Until then the corpus is registered, reproducible and honest about what it is: a
+schema-complete set of cases that has not yet been shown to be a good experiment.
 Nothing here is evidence about model behaviour, and no call, budget, readiness or `M4`
 advancement follows.
