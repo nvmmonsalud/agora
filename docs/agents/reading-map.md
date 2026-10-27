@@ -200,3 +200,9 @@ production council, and `tests/test_m4_integration.py` is the only place the pro
 consumer are exercised together. Building
 an M4 slice never moves the hold: measured latency, quality and cost are the gate, and a
 validating registry measures none of them.
+
+For "what is the current state of `main`", read
+`reviews/2026-10-27-main-integration-and-boot.md`: it lists the merges, the post-merge test
+and checker results, the boot probe with the status codes it observed, and the limits
+(no live inference, `M4` hold, demo walkthrough not exercised).
+

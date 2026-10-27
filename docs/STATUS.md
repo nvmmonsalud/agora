@@ -300,6 +300,15 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    [reconciliation record](plans/2026-10-27-m4-scheduler-reconciliation.md) fixes the shape
    as composition and lists the preconditions any wiring slice must meet.
 
+28. `main` integrated the expiry fix, the CI runtime/trigger changes, the prompt-only
+   candidate and the M4 offline slices, each through a PR with hosted CI passing. Post-merge
+   `main` runs 1801 core tests without skips and passes every checker, and the application
+   boots on the loopback port with the capability and foreign-origin boundaries refusing as
+   designed. See the
+   [integration and boot record](reviews/2026-10-27-main-integration-and-boot.md). The boot
+   probe used status codes only: no body, no credential and no provider call. `M4` remains
+   hold and no live inference ran.
+
 ## Release and operational limits
 
 The earlier project plan deferred formal CI/PR checks and merges to November2026.
