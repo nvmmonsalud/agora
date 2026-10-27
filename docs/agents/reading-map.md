@@ -191,3 +191,10 @@ citation coverage only; `source_support`, `abstention`, `conflict_handling` and
 broader claim needs a design version where a risk family carries answer surface natively,
 and a corpus with at least two distinct mechanisms.
 
+For M4 (resilient hybrid council) work, read
+`milestones/2026-10-27-resilient-hybrid-council.md` and the governing decision in
+`plans/2026-10-24-milestones-2-5.md` first. `agora/registry.py` is the only implemented
+slice; it is a pure ranking module and is not wired into the production council. Building
+an M4 slice never moves the hold: measured latency, quality and cost are the gate, and a
+validating registry measures none of them.
+

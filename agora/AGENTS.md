@@ -4,6 +4,11 @@ Read root instructions and the task reading-map entry first. This is the shared
 module map for Codex and Claude; file assignments do not authorize live execution.
 
 - `application.py`: create_app/lifespan composition with injected Settings/Runtime/Store.
+- `registry.py`: standalone capability-aware provider registry for the M4 slices:
+  frozen capability/tier vocabulary, strict provider/model schema, deterministic
+  ranking and integer-micro cost estimates. Pure and unwired; no client, storage,
+  credential or scheduling path, and a validating registry is not measured quality
+  or M4 clearance.
 - `config.py`: explicit startup environment/dotenv loading; no import-time secrets.
 - `service.py`: per-Runtime orchestration, client, tasks, scheduler/provider permit.
 - `routes.py`: HTTP translation and stable status contracts.

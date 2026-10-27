@@ -276,6 +276,15 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    offering at least two distinct mechanisms; both are prerequisites recorded in the
    decision, not tasks in this slice. No design, corpus, registration or digest changes, no
    call is authorised, and `M4` stays hold.
+26. M4 now has a milestone and its first offline slice:
+   [resilient hybrid council](milestones/2026-10-27-resilient-hybrid-council.md) decomposes
+   the two unchecked items in the M2–M5 plan into four work packages, and `agora/registry.py`
+   implements the capability-aware registry with deterministic ranking, integer-micro cost
+   estimates and generic refusals. It is standalone and unwired, imports no client, storage
+   or credential module, and refuses unknown capabilities rather than ignoring them. M4.2
+   scheduling, M4.3 resumable observation and M4.4 adaptive rounds are scoped only; adaptive
+   rounds stay blocked on measured evidence, which does not exist. **The hold is unchanged:**
+   ranking candidates by declared capabilities says nothing about latency, quality or cost.
 
 ## Release and operational limits
 
