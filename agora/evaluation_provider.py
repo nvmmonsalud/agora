@@ -212,11 +212,29 @@ class BudgetedOllama:
             }
             # If this fails, no HTTP attempt has started. Never release uncertainty
             # after submission until its reconciled outcome is durably journaled.
+            # Pre-existing path: the adapter stops but surfaces no distinct reason,
+            # unlike the abort write below. Frozen by the expiry scope; unifying the
+            # two is separate work.
             try:
                 self._journal({"event": "reservation", **entry})
             except OSError:
                 self.stopped = True
                 raise EvaluationRefusal("adapter_stopped") from None
+            # The fsynced reservation can take long enough to cross the grant's
+            # expiry. Recheck at the last safe point before accounting or HTTP.
+            # Keep the original reservation immutable and append an explicit
+            # record that this intent was not submitted.
+            if utc_now() >= _timestamp(self.budget.expires_at):
+                self.stopped = True
+                self.stop_reason = "expired_before_send"
+                aborted = {"event": "aborted", **entry,
+                           "status": "not_submitted", "reason": "expired_before_send"}
+                try:
+                    self._journal(aborted)
+                except OSError:
+                    self.stop_reason = "journal_failure"
+                    raise EvaluationRefusal("journal_failure") from None
+                raise EvaluationRefusal("expired_before_send")
             self.entries.append(entry)
             self.requested_output_tokens += request["max_tokens"]
             self.accounted_nusd += reserve

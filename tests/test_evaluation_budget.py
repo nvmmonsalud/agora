@@ -10,6 +10,7 @@ import pytest
 
 from agora.evaluation import EvaluationRefusal, execute_plan, make_plan
 from agora.evaluation_budget import draft_budget, preflight, seal_budget, utc_now
+from agora.evaluation_evidence import validate_completed_result, validate_provider_evidence
 from agora.evaluation_provider import BudgetedOllama, InputCounter, ProviderStopped, run_budgeted
 from agora.provenance import content_hash
 from scripts.check_evaluation import CORPUS
@@ -360,6 +361,187 @@ async def test_expiry_during_run_stops_before_next_request(plan, tmp_path, monke
     ))["report"]
     assert len(seen) == report["submitted_calls"] == 1
     assert report["stop_reason"] == "adapter_stopped"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offset", [timedelta(0), timedelta(microseconds=1)])
+@pytest.mark.parametrize("prior_calls", [0, 1])
+async def test_expiry_after_fsynced_reservation_is_aborted_without_accounting(
+        plan, tmp_path, monkeypatch, offset, prior_calls):
+    import agora.evaluation_provider as provider
+
+    budget = confirmed(plan, tmp_path / "run")
+    expiry = provider._timestamp(budget["budget"]["expires_at"])
+    current = [utc_now()]
+    monkeypatch.setattr(provider, "utc_now", lambda: current[0])
+    seen = []
+    reservation_count = [0]
+
+    def handle(request):
+        seen.append(request)
+        return response(request)
+
+    original_class = provider.BudgetedOllama
+    original_journal = original_class._journal
+    adapters = []
+
+    def capture_adapter(*args, **kwargs):
+        adapter = original_class(*args, **kwargs)
+        adapters.append(adapter)
+        return adapter
+
+    def persist_then_advance(adapter, event):
+        original_journal(adapter, event)
+        if event["event"] == "reservation":
+            reservation_count[0] += 1
+            if reservation_count[0] == prior_calls + 1:
+                # Advance only after the reservation's actual fsync has returned.
+                current[0] = expiry + offset
+
+    monkeypatch.setattr(original_class, "_journal", persist_then_advance)
+    monkeypatch.setattr(provider, "BudgetedOllama", capture_adapter)
+    result = await run_budgeted(
+        plan, budget, approval_sha256=budget["sha256"], counters=counters(budget),
+        api_key="test-key-not-real", transport=httpx.MockTransport(handle),
+    )
+    report = result["report"]
+    accounting = report["budget_accounting"]
+    submitted = [call for call in report["calls"] if call["status"] != "not_run"]
+    journal = [json.loads(line) for line in (tmp_path / "run" / "calls.jsonl").read_text().splitlines()]
+    # Assert the transport count first: crossing expiry must not send anything.
+    assert len(seen) == prior_calls
+    assert report["status"] == "stopped"
+    assert report["stop_reason"] == "expired_before_send"
+    assert accounting["submitted_calls"] == prior_calls
+    assert report["calls"][prior_calls]["status"] == "not_run"
+    assert accounting["requested_output_tokens"] == sum(
+        call["request"]["max_tokens"] for call in submitted
+    )
+    assert accounting["known_cost_nusd"] == sum(
+        event["cost_nusd"] for event in journal if event["event"] == "outcome"
+    )
+    assert accounting["accounted_nusd"] == accounting["known_cost_nusd"]
+    assert accounting["uncertain_reserved_nusd"] == 0
+
+    reservations = [event for event in journal if event["event"] == "reservation"]
+    aborts = [event for event in journal if event["event"] == "aborted"]
+    assert len(reservations) == prior_calls + 1
+    assert len(aborts) == 1
+    assert {key: value for key, value in aborts[0].items() if key != "event"} == {
+        **{key: value for key, value in reservations[-1].items() if key != "event"},
+        "status": "not_submitted", "reason": "expired_before_send",
+    }
+    assert journal[-1]["event"] == "summary"
+    assert journal[-1]["stop_reason"] == "expired_before_send"
+    with pytest.raises(EvaluationRefusal) as refused:
+        await adapters[0](report["calls"][prior_calls]["request"])
+    assert refused.value.reason == "adapter_stopped"
+    with pytest.raises(ValueError, match="invalid evaluation evidence"):
+        validate_completed_result(plan, result, allow_synthetic=True)
+    with pytest.raises(ValueError, match="invalid evaluation evidence"):
+        validate_provider_evidence(plan, budget, result, journal, allow_synthetic=True)
+    # The private directory is consumed even when the last intent was not sent.
+    with pytest.raises(ValueError, match="blocked"):
+        await run_budgeted(plan, budget, approval_sha256=budget["sha256"],
+                           counters=counters(budget), api_key="test-key-not-real",
+                           transport=httpx.MockTransport(lambda r: pytest.fail("HTTP called")))
+
+
+@pytest.mark.asyncio
+async def test_expiry_abort_journal_failure_is_sanitized_and_stops(plan, tmp_path, monkeypatch):
+    import agora.evaluation_provider as provider
+
+    budget = confirmed(plan, tmp_path / "run")
+    expiry = provider._timestamp(budget["budget"]["expires_at"])
+    current = [utc_now()]
+    monkeypatch.setattr(provider, "utc_now", lambda: current[0])
+    original_journal = provider.BudgetedOllama._journal
+
+    def persist_expired_then_fail_abort(adapter, event):
+        if event["event"] == "aborted":
+            raise OSError("private disk failure detail")
+        original_journal(adapter, event)
+        if event["event"] == "reservation":
+            current[0] = expiry
+
+    monkeypatch.setattr(provider.BudgetedOllama, "_journal", persist_expired_then_fail_abort)
+    seen = []
+    result = await run_budgeted(
+        plan, budget, approval_sha256=budget["sha256"], counters=counters(budget),
+        api_key="test-key-not-real", transport=httpx.MockTransport(lambda r: seen.append(r)),
+    )
+    report = result["report"]
+    accounting = report["budget_accounting"]
+    journal_text = (tmp_path / "run" / "calls.jsonl").read_text()
+    assert report["status"] == "stopped" and report["stop_reason"] == "journal_failure"
+    assert report["calls"][0]["error"] == "journal_failure"
+    assert accounting["stopped"] is True and accounting["stop_reason"] == "journal_failure"
+    assert not seen and accounting["submitted_calls"] == 0
+    assert accounting["accounted_nusd"] == accounting["requested_output_tokens"] == 0
+    assert "private disk failure detail" not in json.dumps(result) + journal_text
+    assert sum(json.loads(line)["event"] == "reservation"
+               for line in journal_text.splitlines()) == 1
+    assert not any(json.loads(line)["event"] == "aborted"
+                   for line in journal_text.splitlines())
+    with pytest.raises(ValueError, match="blocked"):
+        await run_budgeted(plan, budget, approval_sha256=budget["sha256"],
+                           counters=counters(budget), api_key="test-key-not-real",
+                           transport=httpx.MockTransport(lambda r: pytest.fail("HTTP called")))
+
+
+@pytest.mark.asyncio
+async def test_expiry_immediately_before_boundary_remains_sendable(plan, tmp_path, monkeypatch):
+    import agora.evaluation_provider as provider
+
+    budget = confirmed(plan, tmp_path / "run")
+    expiry = provider._timestamp(budget["budget"]["expires_at"])
+    current = [utc_now()]
+    monkeypatch.setattr(provider, "utc_now", lambda: current[0])
+    original_journal = provider.BudgetedOllama._journal
+    seen = []
+
+    def persist_then_set_last_valid(adapter, event):
+        original_journal(adapter, event)
+        if event["event"] == "reservation":
+            current[0] = expiry - timedelta(microseconds=1)
+
+    monkeypatch.setattr(provider.BudgetedOllama, "_journal", persist_then_set_last_valid)
+
+    def handle(request):
+        seen.append(request)
+        return response(request)
+
+    result = await run_budgeted(
+        plan, budget, approval_sha256=budget["sha256"], counters=counters(budget),
+        api_key="test-key-not-real", transport=httpx.MockTransport(handle),
+    )
+    assert result["report"]["status"] == "completed"
+    assert len(seen) == result["report"]["submitted_calls"] == 13
+
+
+@pytest.mark.asyncio
+async def test_completed_bundle_with_an_extra_abort_record_is_refused(plan, tmp_path):
+    budget = confirmed(plan, tmp_path / "run")
+    result = await run_budgeted(
+        plan, budget, approval_sha256=budget["sha256"], counters=counters(budget),
+        api_key="test-key-not-real", transport=httpx.MockTransport(response),
+    )
+    assert result["report"]["status"] == "completed"
+    journal = [json.loads(line) for line in (tmp_path / "run" / "calls.jsonl").read_text().splitlines()]
+    # The genuine completed bundle validates; the extra abort event must not.
+    validate_provider_evidence(plan, budget, result, journal, allow_synthetic=True)
+    reservation = next(event for event in journal if event["event"] == "reservation")
+    tampered = journal + [{"event": "aborted", **reservation,
+                           "status": "not_submitted", "reason": "expired_before_send"}]
+    with pytest.raises(ValueError, match="invalid evaluation evidence"):
+        validate_provider_evidence(plan, budget, result, tampered, allow_synthetic=True)
+
+
+def test_refusal_reason_allowlist_keeps_arbitrary_text_out_of_evidence():
+    assert EvaluationRefusal("expired_before_send").reason == "expired_before_send"
+    assert EvaluationRefusal("journal_failure").reason == "journal_failure"
+    # Only the fixed codes survive; provider/OS text is never exported.
+    assert EvaluationRefusal("disk /home/user/private detail").reason == "adapter_refused"
 
 
 @pytest.mark.asyncio

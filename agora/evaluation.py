@@ -186,7 +186,7 @@ class EvaluationRefusal(Exception):
         # Keep arbitrary adapter messages out of exported evidence.
         self.reason = reason if reason in {
             "input_limit", "budget_exhausted", "call_limit", "tokenizer_invalid",
-            "adapter_stopped", "request_invalid",
+            "adapter_stopped", "request_invalid", "expired_before_send", "journal_failure",
         } else "adapter_refused"
         super().__init__(self.reason)
 
