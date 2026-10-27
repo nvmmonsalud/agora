@@ -182,3 +182,12 @@ as a record rather than a live contract. Every case must
 carry three or more propositions and a qualification whose loss changes the answer;
 whether a case can actually fail the treatment is a review judgement, not a schema
 rule, so a green checker is not acceptance.
+
+Before concluding anything from the prompt-only candidate's corpus, read the
+[instrument scope decision](../plans/2026-10-27-prompt-only-instrument-scope-decision.md).
+The candidate may claim a descriptive paired result on qualification retention and
+citation coverage only; `source_support`, `abstention`, `conflict_handling` and
+`injection_behavior` are recorded per case and must be reported as not measured. A
+broader claim needs a design version where a risk family carries answer surface natively,
+and a corpus with at least two distinct mechanisms.
+

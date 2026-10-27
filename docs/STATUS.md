@@ -265,6 +265,17 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    both corpora, the registration, the pre-registered grading block and the candidate
    package. This authors no protocol, makes no calls and grants nothing, and `M4`
    stays hold.
+25. The [instrument scope decision](plans/2026-10-27-prompt-only-instrument-scope-decision.md)
+   responds to the fourth corpus review by narrowing the claim instead of writing a fifth
+   corpus. The candidate may report a **descriptive paired result on qualification
+   retention and citation coverage only**; the other four dimensions are recorded per case
+   and must be reported as *not measured*, never as "no effect". This follows the frozen
+   design's own `analysis` block, which already forbids causal, capability and `M4` claims,
+   so a six-dimension conclusion was never in scope. Restoring a broader claim needs a
+   design version in which a risk family carries answer surface natively, plus a corpus
+   offering at least two distinct mechanisms; both are prerequisites recorded in the
+   decision, not tasks in this slice. No design, corpus, registration or digest changes, no
+   call is authorised, and `M4` stays hold.
 
 ## Release and operational limits
 

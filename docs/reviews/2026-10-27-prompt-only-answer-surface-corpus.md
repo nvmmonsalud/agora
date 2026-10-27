@@ -6,6 +6,14 @@ Base: `1d5b89b`, superseding the
 The frozen [design](../plans/2026-10-26-structured-prompt-only-candidate-design.md) is
 not edited. No call, provider, budget, readiness or `M4` movement.
 
+**Scope of the claim.** By the
+[instrument scope decision](../plans/2026-10-27-prompt-only-instrument-scope-decision.md),
+this corpus supports a descriptive paired result on **qualification retention and citation
+coverage only**. `source_support`, `abstention`, `conflict_handling` and
+`injection_behavior` are recorded per case and must be reported as *not measured*. A
+result on those four is not available from this instrument, and a null on them is not
+evidence of no effect.
+
 ## Why a second corpus existed to write
 
 The first corpus's review reached a conclusion that no case edit could answer: eight

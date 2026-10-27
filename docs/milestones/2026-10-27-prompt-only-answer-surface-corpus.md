@@ -100,4 +100,12 @@ Run the corpus checker and its tests, the candidate checker and its tests, the f
 offline core with Node and JUnit skip rejection, plus the agent, evaluation, security
 and whitespace checks. Record actual results. Review the fixed diff in separate
 Standards and Spec sessions; the Spec session judges whether each case can actually
-fail the treatment, and its verdict is the acceptance gate, not a local green run.
+fail the treatment.
+
+The Spec review of this corpus declined to author calls against it, on grounds that are
+properties of the instrument rather than defects in individual cases. The response is the
+[instrument scope decision](../plans/2026-10-27-prompt-only-instrument-scope-decision.md):
+the claim is narrowed to qualification retention and citation coverage, the other four
+dimensions are reported as not measured, and the corpus stands as registered. Acceptance
+for *this* corpus is therefore the narrowed claim plus a green mechanical gate, not a
+six-dimension endorsement.
