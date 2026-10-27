@@ -276,6 +276,29 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    offering at least two distinct mechanisms; both are prerequisites recorded in the
    decision, not tasks in this slice. No design, corpus, registration or digest changes, no
    call is authorised, and `M4` stays hold.
+26. M4 now has a milestone and its first offline slice:
+   [resilient hybrid council](milestones/2026-10-27-resilient-hybrid-council.md) decomposes
+   the two unchecked items in the M2–M5 plan into four work packages, and `agora/registry.py`
+   implements the capability-aware registry with deterministic ranking, integer-micro cost
+   estimates and generic refusals. It is standalone and unwired, imports no client, storage
+   or credential module, and refuses unknown capabilities rather than ignoring them. M4.2
+   scheduling, M4.3 resumable observation and M4.4 adaptive rounds are scoped only; adaptive
+   rounds stay blocked on measured evidence, which does not exist. **The hold is unchanged:**
+   ranking candidates by declared capabilities says nothing about latency, quality or cost.
+27. M4.2 and M4.3 are implemented offline behind the frozen
+   [event contract](plans/2026-10-27-m4-event-contract.md). `agora/scheduling.py` is a
+   deterministic scheduler — bounded queue, per-provider concurrency from the registry,
+   caller-supplied `now_ns`, expiry preceding admission — and `agora/resumable.py`
+   consumes its stream through an idempotency-keyed ledger. The property the milestone
+   names is tested end to end in `tests/test_m4_integration.py`: a client that resumes
+   from a stale cursor, replays from zero, or jumps past the tail causes no additional
+   transport call, and a transport that raised is never retried. Both modules were built
+   in parallel against the contract and compose without adaptation. **M4.4 adaptive rounds
+   remain blocked on measured evidence, and the hold is unchanged:** counting transport
+   calls proves no duplicate paid work, not that a hybrid council is better.
+   M4.2 does not replace the production session scheduler in `agora/runner.py`; the
+   [reconciliation record](plans/2026-10-27-m4-scheduler-reconciliation.md) fixes the shape
+   as composition and lists the preconditions any wiring slice must meet.
 
 ## Release and operational limits
 

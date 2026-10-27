@@ -191,3 +191,12 @@ citation coverage only; `source_support`, `abstention`, `conflict_handling` and
 broader claim needs a design version where a risk family carries answer surface natively,
 and a corpus with at least two distinct mechanisms.
 
+For M4 (resilient hybrid council) work, read
+`milestones/2026-10-27-resilient-hybrid-council.md` and the governing decision in
+`plans/2026-10-24-milestones-2-5.md` first. M4.1-M4.3 are implemented as standalone modules
+(`agora/registry.py`, `agora/scheduling.py`, `agora/resumable.py`) behind the frozen
+event contract in `plans/2026-10-27-m4-event-contract.md`; none is wired into the
+production council, and `tests/test_m4_integration.py` is the only place the producer and
+consumer are exercised together. Building
+an M4 slice never moves the hold: measured latency, quality and cost are the gate, and a
+validating registry measures none of them.
