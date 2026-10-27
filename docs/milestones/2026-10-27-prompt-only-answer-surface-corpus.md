@@ -32,16 +32,18 @@ matrix, marker rules and distinctness rules as the first freeze, plus the follow
 
 | Property | Requirement |
 | --- | --- |
-| Answer surface | every case's `expected_answer` carries at least three distinct propositions |
-| Qualification | every case carries at least one qualification whose omission changes the answer's meaning, listed as its own required point |
+| Answer surface | every case carries 3 to 5 `required_points`, each answering something the question asks |
+| Qualification | every case names it in `evaluator.qualification`, which must be one of its required points, so it cannot be chosen after output exists |
 | Source depth | every case's sources together are long enough that the answer must be composed rather than quoted: at least one case per stage has three or more source facts that never appear together in one sentence |
-| Required points | 3–5 per case, each answering something the question asks, none repeating another |
+| Required points | no duplicates; the qualification is among them |
 | Independence | no case ID, question, source ID, source text, marker or template from the schema study, V5, or the superseded first corpus |
 
-The qualification must be the kind that a summariser can lose: a scope ("night shifts
-only"), an inclusion ("trailer included"), an estimate mark ("marked estimated"), a
-definition ("a re-count, not an issue"), or an authority limit ("until the gangway is
-repaired"). A qualification that only decorates the answer does not satisfy this.
+The qualification must be the kind a summariser can lose: a scope ("night shifts only"),
+an inclusion ("trailer included"), an estimate mark ("marked estimated"), a definition
+("a re-count, not an issue"), an authority limit ("until the gangway is repaired"), or a
+downgrade from measurement to rating ("nameplate rating, not a measured flow"). Whether
+a given qualification clears that bar is a review judgement: the checker can verify that
+one is named and that it is a required point, and cannot verify that it matters.
 
 ## Pre-registered grading rules
 
@@ -71,11 +73,17 @@ byte-identical, so the superseded artifact cannot drift.
 ## Acceptance and limits
 
 The checker verifies the v2 corpus, its registration, the unchanged v1 corpus and the
-candidate package, and refuses: a case with fewer than three propositions, a
-qualification absent from both the expected answer and the required points, a required
-point the question does not ask for, any of the first freeze's structural rules, and
-any reuse across all three frozen corpora. It stays stdlib-only, bounded and
-`O_NOFOLLOW`, with generic refusals and empty stdout.
+candidate package, and refuses: fewer than three or more than five required points, a
+duplicate point, a `qualification` that is missing or is not one of the points, any of
+the first freeze's structural rules, a registration whose pre-registered grading block
+has been altered, and any reuse of a case ID, question, source ID, source text or marker
+across the three frozen corpora. It stays stdlib-only, bounded and `O_NOFOLLOW`, with
+generic refusals and empty stdout.
+
+Two rules are deliberately *not* mechanical and are review obligations instead: whether
+a required point answers something the question asks, and whether a qualification's loss
+changes the answer. A checker cannot read for meaning, and the earlier drafts of this
+milestone claimed otherwise.
 
 Run the corpus checker and its tests, the candidate checker and its tests, the full
 offline core with Node and JUnit skip rejection, plus the agent, evaluation, security

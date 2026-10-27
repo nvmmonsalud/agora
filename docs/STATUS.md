@@ -253,12 +253,14 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    so a paired comparison could only have distinguished the arms on format
    conformance. `structured_prompt_only_cases_v2.json` under `evaluation/` is
    registered in `captures/structured-prompt-only-2026-10-26/corpus-freeze-v2.json`
-   with three or more propositions and at least one meaning-changing qualification
-   per case, and three rules pre-registered before any observation: an empty `answer`
-   is a correctness failure because no case is unanswerable, losing the qualification
-   is a correctness failure recorded as `qualification_dropped`, and a difference
-   explained by a stated inclusion or estimate must be graded as reconciled while an
-   unexplained one must be graded unreconciled. The superseded v1 corpus stays
+   with three to five required points and a `qualification` field naming which point is
+   the meaning-changing one, so a reviewer cannot pick it after seeing output. Five
+   rules are pre-registered before any observation: an empty `answer` is a correctness
+   failure because no case is unanswerable; losing the qualification is a correctness
+   failure recorded as `qualification_dropped`; a qualification present in `claims` but
+   absent from `answer` is a correctness failure; citation coverage is graded on
+   `answer` in both arms; and reconciled versus unreconciled is graded, not assumed, with
+   the two conflict cases pointing opposite ways. The superseded v1 corpus stays
    byte-identical on disk and pinned. `scripts/check_prompt_only_corpus.py` verifies
    both corpora, the registration, the pre-registered grading block and the candidate
    package. This authors no protocol, makes no calls and grants nothing, and `M4`

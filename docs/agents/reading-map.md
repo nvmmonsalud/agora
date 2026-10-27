@@ -175,7 +175,9 @@ For the superseding answer-surface corpus, read the
 then the superseded freeze's review. The corpus is
 `structured_prompt_only_cases_v2.json` under `evaluation/`, bound by
 `captures/structured-prompt-only-2026-10-26/corpus-freeze-v2.json`, which also pins
-the superseded v1 corpus and the three pre-registered grading rules. Every case must
+the superseded v1 corpus (raw bytes and content) and the five pre-registered grading
+rules. The v1 *registration* is historical: no script validates it any more, so read it
+as a record rather than a live contract. Every case must
 carry three or more propositions and a qualification whose loss changes the answer;
 whether a case can actually fail the treatment is a review judgement, not a schema
 rule, so a green checker is not acceptance.

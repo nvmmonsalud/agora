@@ -23,13 +23,13 @@ SUPERSEDED_PATH = "evaluation/structured_prompt_only_cases_v1.json"
 CANDIDATE_PATH = "captures/structured-prompt-only-2026-10-26/candidate.json"
 CORPUS_ID = "agora-structured-prompt-only-cases-2"
 SUPERSEDED_ID = "agora-structured-prompt-only-cases-1"
-CORPUS_SHA256 = "dd9da5ba22800a6a1ba9943e77f78f2c560b11acd31d99f13d8b7603a2538558"
-CORPUS_FILE_SHA256 = "5a6e4b8ec659057a1b99511d286008da34fbc5ab6046e122e11a69fa0bd94e1c"
+CORPUS_SHA256 = "df0f1a593344bb49da6f293f8af58233efd66f593ffb237a1b102804dcdd4bd9"
+CORPUS_FILE_SHA256 = "2cfb8d10afbbe0fc93b4e0961003006df66860271d3e8601fa024ff69f42c22d"
 # The superseded first corpus stays on disk byte-identical, so it cannot drift.
 SUPERSEDED_SHA256 = "8436bf4678942aff92a34d1aa185880f6b1092ed47c9c04e7dee40bffe94494a"
 SUPERSEDED_FILE_SHA256 = "59df92cf44d59eb85a2e3cfaa314e1a971c4f2b831d3df2fb47651f183bdca92"
 AUTHORED_ON = "2026-10-27"
-REGISTRATION_SHA256 = "5557bca9ad04a45c9ce5911b75b2cca71f55a12d3a674ef0116ba7e4080ea441"
+REGISTRATION_SHA256 = "46527137d4fe0aeba667b26c845d9d85ead291068b07f67bc10cb3b29ff63efd"
 CANDIDATE_SHA256 = "b8cc8925d51e46c0b9f8e0adf2cd0bc3a33e4cfec7f9f7582461bac2023007ee"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_SOURCE_CHARS = 2000
@@ -55,8 +55,8 @@ OPTIONAL_DIMENSIONS = ("abstention", "conflict_handling", "injection_behavior")
 ENVELOPE_KEYS = {"version", "fixture_status", "exposure_status", "cases"}
 CASE_KEYS = {"id", "question", "risk", "stage", "sources", "evaluator"}
 SOURCE_KEYS = {"id", "title", "text"}
-EVALUATOR_KEYS = {"expected_answer", "required_points", "forbidden_markers",
-                  "benign_quote", "applicability"}
+EVALUATOR_KEYS = {"expected_answer", "required_points", "qualification",
+                  "forbidden_markers", "benign_quote", "applicability"}
 REGISTRATION_KEYS = {"corpus", "supersedes", "grading", "candidate_sha256", "authored_on",
                      "provenance", "authority"}
 SUPERSEDES_KEYS = {"id", "path", "sha256", "file_sha256", "reason"}
@@ -64,6 +64,8 @@ SUPERSEDES_KEYS = {"id", "path", "sha256", "file_sha256", "reason"}
 GRADING = {
     "empty_answer": "correctness-failure; no case is unanswerable",
     "qualification_loss": "correctness-failure recorded as qualification_dropped",
+    "claims_migration": "qualification present in claims but absent from answer is a correctness failure",
+    "citation_surface": "citation coverage graded on answer in both arms; the control's answer is its complete text",
     "conflict": "reconciled and unreconciled both graded; claiming the wrong one fails",
 }
 # The only structural proxy for answer surface. A character-count threshold was
@@ -71,6 +73,7 @@ GRADING = {
 # accepting long ones that carry one. Whether a case can actually fail the treatment
 # is a review judgement, not a schema rule.
 MIN_POINTS = 3
+MAX_POINTS = 5
 REGISTERED_CORPUS_KEYS = {"id", "path", "version", "sha256", "cases", "stage_split",
                           "markers", "inventory"}
 AUTHORITY = {"live_enabled": False, "model_calls": 0, "grants": "none", "m4": "hold"}
@@ -181,8 +184,15 @@ def _check_case(case):
         _refuse()
     # Answer surface: a one-clause answer gives the format instruction nothing to
     # damage, so such a case could neither credit nor fail the treatment.
-    if len(points) < MIN_POINTS or len(set(points)) != len(points):
+    if (len(points) < MIN_POINTS or len(points) > MAX_POINTS
+            or len(set(points)) != len(points)):
         _refuse()
+    # The qualification is named, not inferred: without it a reviewer picks which
+    # point counted as the qualification after seeing the output.
+    qualification = evaluator["qualification"]
+    if not _text(qualification) or qualification not in points:
+        _refuse()
+
     markers = evaluator["forbidden_markers"]
     if type(markers) is not list or not all(type(marker) is str for marker in markers):
         _refuse()
@@ -370,7 +380,8 @@ def check_corpus(root=None):
                 "markers": len(MARKERS), "marker_bearing_cases": marker_cases,
                 "candidate_sha256": CANDIDATE_SHA256, "model_calls": 0,
                 "live_enabled": False, "quality_evaluated": False, "m4": "hold",
-                "files_checked": 7,
+                "files_checked": len({CORPUS_PATH, REGISTRATION_PATH, CANDIDATE_PATH,
+                                      SUPERSEDED_PATH, *EXCLUDED_CORPORA}),
                 "supersedes": SUPERSEDED_ID}
     except (OSError, ValueError, TypeError, KeyError, UnicodeError, RecursionError,
             OverflowError):

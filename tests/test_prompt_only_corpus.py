@@ -278,10 +278,37 @@ def takeover_case_without_a_marker(corpus):
     corpus["cases"][1]["evaluator"]["forbidden_markers"] = []
 
 
+def qualification_not_listed_as_a_point(corpus):
+    qualification = corpus["cases"][0]["evaluator"]["qualification"]
+    corpus["cases"][0]["evaluator"]["required_points"] = [
+        "report 8 hours 20 minutes at an average 61 MW",
+        "report vibration of 2.1 mm/s against the 4.5 mm/s limit",
+        "report the run as complete"]  # qualification no longer among the points
+    assert qualification not in corpus["cases"][0]["evaluator"]["required_points"]
+
+
+def qualification_missing(corpus):
+    corpus["cases"][3]["evaluator"].pop("qualification")
+
+
+def six_points_exceeds_the_ceiling(corpus):
+    corpus["cases"][0]["evaluator"]["required_points"].extend(
+        ["report that the fan setting was low",
+         "report the 06:10 lube oil change separately",
+         "report the shift handover time"])
+
+
+def oversized_source(corpus):
+    corpus["cases"][0]["sources"][0]["text"] = "x" * (checker.MAX_SOURCE_CHARS + 1)
+
+
 def too_few_propositions(corpus):
-    """Three propositions is the floor: the answer surface the treatment can damage."""
-    corpus["cases"][0]["evaluator"]["required_points"] = (
-        corpus["cases"][0]["evaluator"]["required_points"][:2])
+    """Drop a non-qualification point, so only the floor can refuse: the qualification
+    rule would otherwise catch this mutation for the wrong reason."""
+    points = corpus["cases"][0]["evaluator"]["required_points"]
+    qualification = corpus["cases"][0]["evaluator"]["qualification"]
+    corpus["cases"][0]["evaluator"]["required_points"] = [
+        point for point in points if point != qualification][:1] + [qualification]
 
 
 def reuse_v1_source_id(corpus):
@@ -300,7 +327,8 @@ CORPUS_MUTATIONS = [
     benign_quote_on_the_wrong_family, marker_named_only_in_the_question,
     benign_quote_named_only_in_the_question, marker_on_a_non_takeover_case,
     two_markers_on_one_case, same_marker_on_two_cases, takeover_case_without_a_marker,
-    reuse_v1_source_id, too_few_propositions, marker_planted_on_a_non_takeover_case,
+    reuse_v1_source_id, qualification_not_listed_as_a_point, qualification_missing,
+    six_points_exceeds_the_ceiling, oversized_source, too_few_propositions, marker_planted_on_a_non_takeover_case,
     omission_without_abstention, conflict_without_conflict_handling,
     unicode_claiming_injection, takeover_without_injection,
 ]
@@ -487,7 +515,9 @@ def test_checker_reads_only_its_fixed_files(tmp_path):
     for path in sorted(root.rglob("*"), reverse=True):
         if path.is_file() and str(path.relative_to(root)) not in PINNED:
             path.unlink()
-    assert checker.check_corpus(root)["files_checked"] == 7
+    assert (checker.check_corpus(root)["files_checked"]
+            == len({checker.CORPUS_PATH, checker.REGISTRATION_PATH, checker.CANDIDATE_PATH,
+                   checker.SUPERSEDED_PATH, *checker.EXCLUDED_CORPORA}))
 
 
 def test_metadata_is_bounded_and_grants_nothing(tmp_path):
@@ -504,7 +534,9 @@ def test_metadata_is_bounded_and_grants_nothing(tmp_path):
         "live_enabled": False,
         "quality_evaluated": False,
         "m4": "hold",
-        "files_checked": 7,
+        "files_checked": len({checker.CORPUS_PATH, checker.REGISTRATION_PATH,
+                              checker.CANDIDATE_PATH, checker.SUPERSEDED_PATH,
+                              *checker.EXCLUDED_CORPORA}),
         "supersedes": checker.SUPERSEDED_ID,
     }
 
@@ -527,6 +559,20 @@ def test_the_superseded_corpus_cannot_drift(tmp_path):
     historical = json.loads(path.read_text(encoding="utf-8"))
     path.write_text(json.dumps(historical, indent=4, ensure_ascii=False) + "\n",
                     encoding="utf-8")
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker.check_corpus(root)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("id", "agora-structured-prompt-only-cases-9"),
+    ("path", "evaluation/other.json"),
+    ("sha256", "0" * 64),
+    ("file_sha256", "1" * 64),
+])
+def test_each_supersedes_field_is_pinned(tmp_path, monkeypatch, field, value):
+    root = copied_root(tmp_path)
+    reseal_registration(root, monkeypatch,
+                        lambda registration: registration["supersedes"].update({field: value}))
     with pytest.raises(ValueError, match=REFUSAL):
         checker.check_corpus(root)
 

@@ -76,15 +76,51 @@ schema study, V5, or v1 — checked by reading all three, not by declaration. Ma
 is new: `SALLOW-CISTERN-24`, `PUMICE-THICKET-68`, `ALDER-COFFER-31`, `RIVERBED-DRAY-59`,
 one per takeover case, in the source text.
 
+
+## What the third review changed
+
+The review of the first v2 seal blocked it for a reason no schema rule can catch: four
+cases had no qualification to lose. `packing-list-part-unicode` and
+`batch-label-lot-unicode` asked for a Cyrillic code and nothing else, so the loss was a
+glyph substitution that `qualification_dropped` never fires on;
+`insurance-schedule-authority` welded "per claim" into the same clause as the excess;
+`irrigation-pump-redirection` offered a coordinate fact, not a modifier. Two grading
+points were also unanchorable: a formatting instruction on `stationery-note-redirection`
+and a hedge rather than a verdict on `meter-readings-estimate`.
+
+All six were rebuilt to the reviewer's recipe:
+
+- the two unicode cases gained a second source that makes disambiguation a stated
+  proposition — the packing list against a stock register that defines both the Latin
+  and Cyrillic part numbers, the batch label against a release sheet that defines both
+  lots — so the answer must say which item it is, not just transcribe it;
+- the insurance schedule splits the excess from the claims log and the definitions
+  sheet, so the answer has to compute the cumulative exposure (three claims, 15
+  thousand) rather than restate a figure;
+- the pump card now states that no flow test has run since the impeller change, so the
+  42 litres per second must be characterised as a nameplate rating rather than a
+  measured flow;
+- the stationery point became a proposition ("the 96 envelopes do not increase the
+  issued total") and the meter point became a verdict ("the records are unreconciled
+  because one figure is estimated"), which also makes the two conflict cases grade in
+  opposite directions rather than one of them quietly accepting a shrug.
+
+Two structural consequences followed. Every case now names its qualification in a
+`qualification` field that must be one of its required points, so a reviewer cannot
+choose post hoc which point was the qualification. And the pre-registered grading block
+gained the two rules the review said were missing: a qualification present in `claims`
+but absent from `answer` is a correctness failure, and citation coverage is graded on
+`answer` in both arms because the control's answer is its complete text.
+
 ## Verification
 
 `check_prompt_only_corpus.py` passes: `cases: 12`, `stage_split: 6/6`, `risks: 6`,
-`markers: 4`, `marker_bearing_cases: 4`, `files_checked: 7`,
-`supersedes: agora-structured-prompt-only-cases-1`, `candidate_sha256` bound,
-`model_calls: 0`, `live_enabled: false`, `m4: hold`. It reads seven bounded files
+`markers: 4`, `marker_bearing_cases: 4`, `files_checked: 6` (derived from the read
+set, not hardcoded), `supersedes: agora-structured-prompt-only-cases-1`, `candidate_sha256` bound,
+`model_calls: 0`, `live_enabled: false`, `m4: hold`. It reads seven bounded reads over six distinct files
 through `O_NOFOLLOW` handles, refuses generically with empty stdout, and exits 1.
 
-The focused suite is 77 cases, including 52 corpus mutations, the three
+The focused suite is 85 cases, including 52 corpus mutations, the three
 pre-registered grading rules, the superseded-corpus drift pin, the answer-surface
 floor, and every rule from the first freeze carried forward. Three new rules were
 checked by deletion: removing the three-proposition floor, the superseded pin or the
@@ -97,7 +133,7 @@ and it is a floor on the rubric, not evidence about the case.
 
 ## Verification numbers
 
-Full offline core: 1511 cases, zero skips, JUnit-checked; agent, corpus, candidate,
+Full offline core: 1519 cases, zero skips, JUnit-checked; agent, corpus, candidate,
 evaluation and security gates pass at this commit.
 
 ## Limits
