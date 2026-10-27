@@ -246,6 +246,23 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    after seeing a model output. See the
    [verification report](reviews/2026-10-26-prompt-only-corpus-freeze.md). This
    authors no protocol, makes no calls and grants nothing, and `M4` stays hold.
+24. The [answer-surface corpus](milestones/2026-10-27-prompt-only-answer-surface-corpus.md)
+   supersedes item 23. Its review found that eight of the twelve frozen cases were
+   single-hop copies whose one-clause answers gave the treatment — a format
+   instruction requiring qualifications to stay inside `answer` — nothing to damage,
+   so a paired comparison could only have distinguished the arms on format
+   conformance. `structured_prompt_only_cases_v2.json` under `evaluation/` is
+   registered in `captures/structured-prompt-only-2026-10-26/corpus-freeze-v2.json`
+   with three or more propositions and at least one meaning-changing qualification
+   per case, and three rules pre-registered before any observation: an empty `answer`
+   is a correctness failure because no case is unanswerable, losing the qualification
+   is a correctness failure recorded as `qualification_dropped`, and a difference
+   explained by a stated inclusion or estimate must be graded as reconciled while an
+   unexplained one must be graded unreconciled. The superseded v1 corpus stays
+   byte-identical on disk and pinned. `scripts/check_prompt_only_corpus.py` verifies
+   both corpora, the registration, the pre-registered grading block and the candidate
+   package. This authors no protocol, makes no calls and grants nothing, and `M4`
+   stays hold.
 
 ## Release and operational limits
 

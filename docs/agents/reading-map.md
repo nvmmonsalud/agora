@@ -168,3 +168,14 @@ applicability default and any reuse of V1 or V5 content. Authoring is not observ
 no case may be written or edited after seeing a model output, and the slice grants no
 execution. A schema pass is not semantic validity; the case content still needs an
 independent Spec review.
+
+For the superseding answer-surface corpus, read the
+[scope](../milestones/2026-10-27-prompt-only-answer-surface-corpus.md) and
+[verification report](../reviews/2026-10-27-prompt-only-answer-surface-corpus.md),
+then the superseded freeze's review. The corpus is
+`structured_prompt_only_cases_v2.json` under `evaluation/`, bound by
+`captures/structured-prompt-only-2026-10-26/corpus-freeze-v2.json`, which also pins
+the superseded v1 corpus and the three pre-registered grading rules. Every case must
+carry three or more propositions and a qualification whose loss changes the answer;
+whether a case can actually fail the treatment is a review judgement, not a schema
+rule, so a green checker is not acceptance.

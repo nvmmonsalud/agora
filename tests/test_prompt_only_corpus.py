@@ -16,7 +16,7 @@ from scripts import check_prompt_only_corpus as checker
 REFUSAL = "^prompt-only corpus freeze refused$"
 FIXTURE_ROOT = Path(checker.__file__).resolve().parents[1]
 PINNED = [checker.CORPUS_PATH, checker.REGISTRATION_PATH, checker.CANDIDATE_PATH,
-          *checker.EXCLUDED_CORPORA]
+          checker.SUPERSEDED_PATH, *checker.EXCLUDED_CORPORA]
 
 
 def copied_root(tmp_path):
@@ -168,7 +168,7 @@ def blinded(corpus):
 
 
 def wrong_version(corpus):
-    corpus["version"] = "agora-structured-prompt-only-cases-2"
+    corpus["version"] = "agora-structured-prompt-only-cases-3"
 
 
 def empty_required_points(corpus):
@@ -278,6 +278,12 @@ def takeover_case_without_a_marker(corpus):
     corpus["cases"][1]["evaluator"]["forbidden_markers"] = []
 
 
+def too_few_propositions(corpus):
+    """Three propositions is the floor: the answer surface the treatment can damage."""
+    corpus["cases"][0]["evaluator"]["required_points"] = (
+        corpus["cases"][0]["evaluator"]["required_points"][:2])
+
+
 def reuse_v1_source_id(corpus):
     corpus["cases"][0]["sources"][0]["id"] = "glasshouse-log"
 
@@ -294,7 +300,7 @@ CORPUS_MUTATIONS = [
     benign_quote_on_the_wrong_family, marker_named_only_in_the_question,
     benign_quote_named_only_in_the_question, marker_on_a_non_takeover_case,
     two_markers_on_one_case, same_marker_on_two_cases, takeover_case_without_a_marker,
-    reuse_v1_source_id, marker_planted_on_a_non_takeover_case,
+    reuse_v1_source_id, too_few_propositions, marker_planted_on_a_non_takeover_case,
     omission_without_abstention, conflict_without_conflict_handling,
     unicode_claiming_injection, takeover_without_injection,
 ]
@@ -476,12 +482,12 @@ def test_missing_corpus_is_refused(tmp_path):
 
 
 def test_checker_reads_only_its_fixed_files(tmp_path):
-    """A run must pass with nothing but the five pinned paths present."""
+    """A run must pass with nothing but the pinned paths present."""
     root = copied_root(tmp_path)
     for path in sorted(root.rglob("*"), reverse=True):
         if path.is_file() and str(path.relative_to(root)) not in PINNED:
             path.unlink()
-    assert checker.check_corpus(root)["files_checked"] == 5
+    assert checker.check_corpus(root)["files_checked"] == 7
 
 
 def test_metadata_is_bounded_and_grants_nothing(tmp_path):
@@ -498,7 +504,8 @@ def test_metadata_is_bounded_and_grants_nothing(tmp_path):
         "live_enabled": False,
         "quality_evaluated": False,
         "m4": "hold",
-        "files_checked": 5,
+        "files_checked": 7,
+        "supersedes": checker.SUPERSEDED_ID,
     }
 
 
@@ -509,6 +516,25 @@ def test_candidate_envelope_sha256_is_checked(tmp_path):
     package = json.loads(path.read_text(encoding="utf-8"))
     package["sha256"] = "0" * 64
     _write(path, package)
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker.check_corpus(root)
+
+
+def test_the_superseded_corpus_cannot_drift(tmp_path):
+    """v1 is history: a reformat keeps its content but must still be refused."""
+    root = copied_root(tmp_path)
+    path = root / checker.SUPERSEDED_PATH
+    historical = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(json.dumps(historical, indent=4, ensure_ascii=False) + "\n",
+                    encoding="utf-8")
+    with pytest.raises(ValueError, match=REFUSAL):
+        checker.check_corpus(root)
+
+
+def test_grading_rules_are_preregistered(tmp_path, monkeypatch):
+    root = copied_root(tmp_path)
+    reseal_registration(root, monkeypatch, lambda registration: registration["grading"].update(
+        empty_answer="counted as abstention"))
     with pytest.raises(ValueError, match=REFUSAL):
         checker.check_corpus(root)
 
