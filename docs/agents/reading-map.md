@@ -227,5 +227,8 @@ For the implemented pure APIs and fake runner, read the
 [verification record](../reviews/2026-10-28-energy-ma-offline-study.md), then the
 `evaluation_energy_ma_*.py` modules under `agora/` and their seven test suites.
 Use fakes only; real provenance/admission/funding/readiness and exact grants remain
-a separate work package. Preserve the current registered corpus and historical studies.
+a separate work package, scoped in the
+[real-execution scope proposal](../plans/2026-10-28-energy-ma-real-execution-scope.md)
+— a proposal that adds no adapter, manifest, grant or approval.
+Preserve the current registered corpus and historical studies.
 

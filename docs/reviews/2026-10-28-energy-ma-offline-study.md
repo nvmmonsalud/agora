@@ -106,15 +106,39 @@ overlay:
 - `git diff --check` → clean.
 
 This is local combined verification of the offline mechanics plus local reviewer
-closure. It is not hosted/formal CI, and no actual model answer was observed or
-semantically reviewed. Hosted/PR gates were not run.
+closure. It is not hosted/formal CI on its own; the hosted result is recorded below.
+
+## Hosted merge
+
+The branch was published and merged after those local checks, so the hosted gates that
+this record originally listed as unrun have now run against the exact merged head.
+
+- PR [#24](https://github.com/nvmmonsalud/agora/pull/24), head `ef2e8f8`, base `main`.
+- Actions run `40638686326`: **test** passed in 4m30s, **browser** passed in 1m36s,
+  **security** passed in 37s. The `test` job's own JUnit gate printed
+  "1911 test cases executed without skips" — the same count as the local run, so the
+  two agree on collection as well as on outcome.
+- Merge commit `a1b62af`; local `main` fast-forwarded to `origin/main` and the merge
+  tree hash checked equal to the PR head tree, so nothing changed in the merge itself.
+- Post-merge `main` run `40639414847` (triggered by the merge push): test, browser and
+  security all passed.
+
+The browser job is what makes the earlier "browser journeys unrun" limitation
+historical: those journeys now have hosted evidence on the merged commit. This is
+still not semantic review of model answers — no model output has been observed, and
+none of the study's benefit claims are established by a green CI run.
 
 ## Unrun and remaining gates
 
 No live inference, provider compatibility probe, credential/account access, live DB
-operation, app launch, Telegram, billing change, publication, merge, deployment or
-external exposure occurred. No raw provider journal or filled live manifest was added.
-Browser journeys and hosted/formal CI are unrun for this non-UI offline slice.
+operation, app launch, Telegram, billing change, deployment or external exposure
+occurred. No raw provider journal or filled live manifest was added.
+
+Hosted CI did run after the merge: see [Hosted merge](#hosted-merge) above, which
+supersedes the earlier statement that browser journeys and hosted gates were unrun.
+The later real-execution path is scoped separately in the
+[real-execution scope proposal](../plans/2026-10-28-energy-ma-real-execution-scope.md);
+that document authorizes nothing.
 
 Synthetic integration establishes mechanics, not real provider output, news recall,
 freshness, benefit, latency, affordability or willingness to use Agora. Customer
