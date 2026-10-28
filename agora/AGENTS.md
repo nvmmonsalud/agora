@@ -64,6 +64,15 @@ module map for Codex and Claude; file assignments do not authorize live executio
   completed-artifact inspection. No provider/funding/live path; returned bytes
   precede parsing, failures stop, and simulation never grants stage advancement.
 - `evaluation_evidence.py` / `evaluation_free_evidence.py`: artifact/journal coherence.
+- `evaluation_energy_ma_profile.py` / `evaluation_energy_ma_plan.py`: separate frozen
+  fictional Energy M&A registration, citation-fair requests and fixed stage schedule.
+  Read `docs/milestones/2026-10-28-energy-ma-offline-study.md` before changes.
+- `evaluation_energy_ma_result.py` / `evaluation_energy_ma_review.py`: synthetic-only
+  capture reconstruction, supplied quote-anchored review and descriptive Q/C/J reports.
+  Source/citation location checks never supply semantic verdicts or stage authority.
+- `evaluation_energy_ma_execution.py` / `evaluation_energy_ma_evidence.py`: fake-only
+  durable runner and journal/monotonic inspection. No live adapter, credentials or
+  funding path; real declarations refuse and every advancement flag remains false.
 - `evaluation_review.py`: quote-anchored review validation, descriptive comparison,
   skeptic planning and separate M4 decision checks; no automatic semantic verdicts.
 - `evaluation_validation.py`: registered-study hard acceptance, raw no-echo and

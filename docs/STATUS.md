@@ -321,6 +321,33 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    record authorises no deployment, touches no credential and calls no provider. `M4`
    stays hold.
 
+30. The owner reports a person interested in energy/renewable-energy M&A news.
+   A new [benefit-study proposal](plans/2026-10-28-energy-ma-benefit-study-proposal.md)
+   and [offline implementation plan](plans/2026-10-28-energy-ma-offline-study-plan.md)
+   prepare a citation-fair single-model versus grounded-council comparison on fresh
+   fixed source packets. This is a proposed new protocol, not the frozen JSON-format
+   candidate: 42 screen + 42 confirmation calls are design figures only, with zero
+   calls performed or authorized. Criteria and user coverage preferences remain
+   proposed; no corpus, registration or executable API was added. Reported interest
+   is not yet an access request. Both M5 conditions remain unverified, the historical
+   deferral is not superseded, and M4 stays held. See the
+   [preparation record](reviews/2026-10-28-energy-ma-study-preparation.md).
+
+31. The owner selected the [Energy M&A offline implementation](milestones/2026-10-28-energy-ma-offline-study.md).
+   It adds a separate twelve-packet fictional registration, citation-fair requests,
+   complete supplied-capture/result/review validation, descriptive qualification and
+   citation coverage reports, and a fake-only durable timed runner/inspector. Local
+   task reviews accepted all four dependent slices after corrections. Separate
+   whole-change Standards and Spec reviews then raised three findings (bounds applied
+   after decode, boolean ordinals, citation coverage past the 64-candidate resolver
+   cap); all are corrected and closed on one fixed overlay, and the final combined
+   local run recorded 1,911 core cases with no skips plus passing agent, evaluation,
+   energy-study and secret checkers. Details are in the
+   [verification record](reviews/2026-10-28-energy-ma-offline-study.md). See the
+   [API guide](evaluation-energy-ma-offline.md). These are offline mechanics, not
+   observed benefit or a news feed. No real adapter/grant or M5 reopening was added;
+   user fit remains unverified and M4 stays held.
+
 ## Release and operational limits
 
 The earlier project plan deferred formal CI/PR checks and merges to November2026.

@@ -211,3 +211,21 @@ For "should we build M5 / expose Agora to anyone else", read
 deferral, its two reopening conditions, the five subsystem cost of a pilot and what a private
 demo session is allowed to be.
 
+For energy/renewable-energy M&A monitoring or a task-specific benefit study, read the
+[proposal](../plans/2026-10-28-energy-ma-benefit-study-proposal.md),
+[offline plan](../plans/2026-10-28-energy-ma-offline-study-plan.md) and
+[preparation record](../reviews/2026-10-28-energy-ma-study-preparation.md).
+They propose a new fixed-packet comparison with citation parity, not a live news feed
+or an implementation of the frozen prompt-only candidate. User interest, proposed
+acceptance, offline mechanics, execution grants and M5 reopening remain distinct.
+For the subsequently selected offline implementation, also read its
+[implementation contract](../milestones/2026-10-28-energy-ma-offline-study.md).
+The owner authorized offline machinery using the proposed defaults; customer fit
+and any real execution or access grant remain separate.
+For the implemented pure APIs and fake runner, read the
+[API guide](../evaluation-energy-ma-offline.md) and
+[verification record](../reviews/2026-10-28-energy-ma-offline-study.md), then the
+`evaluation_energy_ma_*.py` modules under `agora/` and their seven test suites.
+Use fakes only; real provenance/admission/funding/readiness and exact grants remain
+a separate work package. Preserve the current registered corpus and historical studies.
+
