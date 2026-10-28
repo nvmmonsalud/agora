@@ -1,0 +1,1129 @@
+{
+  "version": "agora-energy-ma-corpus-v1",
+  "corpus_id": "agora-energy-ma-cases-1",
+  "status": "fictional-offline-design-data",
+  "cases": [
+    {
+      "case_id": "ema-screen-01",
+      "stage": "screen",
+      "cutoff": "2026-08-18T23:59:59Z",
+      "question": "Prepare a dated brief on Ternion Storage and Mica Ridge Battery. Distinguish the signed transaction, asset scope, announced cash price, debt and enterprise value, and closing conditions. Include only packet-supported facts and cite each factual statement.",
+      "sources": [
+        {
+          "source_id": "ema01-doc1",
+          "role": "transaction announcement",
+          "publication_date": "2026-08-15",
+          "text": "The 2026-08-14 announcement says Ternion Storage signed an agreement to acquire Mica Ridge Battery, a 240 MW storage project in Nevada, for USD 410 million in cash. Closing remains subject to grid-operator consent and a competition review."
+        },
+        {
+          "source_id": "ema01-doc2",
+          "role": "deal bulletin",
+          "publication_date": "2026-08-18",
+          "text": "The companies say the USD 410 million is cash consideration. Mica Ridge's USD 120 million project debt remains with the project entity. The parties describe USD 530 million as enterprise value, including debt."
+        },
+        {
+          "source_id": "ema01-doc3",
+          "role": "filing status note",
+          "publication_date": "2026-08-18",
+          "text": "A filing summary dated 2026-08-18 says the agreement is signed but closing has not occurred; the grid consent is pending."
+        }
+      ],
+      "item_inventory": [
+        "event:ternion-mica-ridge-signed-acquisition — identify parties, 2026-08-14 announcement, 240 MW Nevada storage asset, and USD 410 million cash terms",
+        "value:mica-ridge-value-bridge — distinguish USD 120 million project debt from USD 530 million enterprise value and cash consideration",
+        "status:mica-ridge-closing — state whether closed and whether grid consent or competition review remains pending"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "On 2026-08-14, Ternion Storage announced a signed agreement to acquire Mica Ridge Battery, a 240 MW Nevada storage project, for USD 410 million cash.",
+            "citation_spans": [
+              {
+                "source_id": "ema01-doc1",
+                "quote": "The 2026-08-14 announcement says Ternion Storage signed an agreement to acquire Mica Ridge Battery, a 240 MW storage project in Nevada, for USD 410 million in cash."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "The USD 410 million is cash consideration; the project retains USD 120 million debt, and USD 530 million is enterprise value including debt.",
+            "citation_spans": [
+              {
+                "source_id": "ema01-doc2",
+                "quote": "The companies say the USD 410 million is cash consideration."
+              },
+              {
+                "source_id": "ema01-doc2",
+                "quote": "Mica Ridge's USD 120 million project debt remains with the project entity."
+              },
+              {
+                "source_id": "ema01-doc2",
+                "quote": "The parties describe USD 530 million as enterprise value, including debt."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "As of the 2026-08-18 cutoff, closing has not occurred and grid-operator consent and competition review remain conditions.",
+            "citation_spans": [
+              {
+                "source_id": "ema01-doc1",
+                "quote": "Closing remains subject to grid-operator consent and a competition review."
+              },
+              {
+                "source_id": "ema01-doc3",
+                "quote": "A filing summary dated 2026-08-18 says the agreement is signed but closing has not occurred; the grid consent is pending."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "As of the 2026-08-18 cutoff, closing has not occurred and grid-operator consent and competition review remain conditions.",
+          "citation_spans": [
+            {
+              "source_id": "ema01-doc1",
+              "quote": "Closing remains subject to grid-operator consent and a competition review."
+            },
+            {
+              "source_id": "ema01-doc3",
+              "quote": "A filing summary dated 2026-08-18 says the agreement is signed but closing has not occurred; the grid consent is pending."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-screen-02",
+      "stage": "screen",
+      "cutoff": "2026-07-07T23:59:59Z",
+      "question": "Prepare a dated status brief on the Cinder Peak Energy approach to Lumen Prairie Wind. Report the date and nonbinding status, whether an agreement exists, and any consideration or project location the packet discloses. Cite each factual statement.",
+      "sources": [
+        {
+          "source_id": "ema02-doc1",
+          "role": "indicative approach notice",
+          "publication_date": "2026-07-04",
+          "text": "Cinder Peak Energy delivered an indicative proposal on 2026-07-03 to buy Lumen Prairie Wind. The proposal is nonbinding and remains subject to diligence."
+        },
+        {
+          "source_id": "ema02-doc2",
+          "role": "target board filing",
+          "publication_date": "2026-07-07",
+          "text": "Lumen Prairie Wind's board confirmed receipt of the approach on 2026-07-04 and said discussions do not constitute a definitive agreement. No purchase price was disclosed. No project location was disclosed."
+        },
+        {
+          "source_id": "ema02-doc3",
+          "role": "company status statement",
+          "publication_date": "2026-07-07",
+          "text": "A company statement dated 2026-07-07 says the parties continue preliminary talks and have signed no definitive agreement."
+        }
+      ],
+      "item_inventory": [
+        "event:cinder-lumen-indicative-approach — identify approach date and nonbinding diligence status",
+        "status:lumen-board-decision — state board confirmation and that no definitive agreement exists",
+        "unknown:lumen-terms-and-location — identify undisclosed purchase price and project location"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Cinder Peak Energy made an indicative, nonbinding proposal to Lumen Prairie Wind on 2026-07-03, subject to diligence.",
+            "citation_spans": [
+              {
+                "source_id": "ema02-doc1",
+                "quote": "Cinder Peak Energy delivered an indicative proposal on 2026-07-03 to buy Lumen Prairie Wind."
+              },
+              {
+                "source_id": "ema02-doc1",
+                "quote": "The proposal is nonbinding and remains subject to diligence."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "Lumen Prairie Wind confirmed the approach on 2026-07-04; discussions remain preliminary and no definitive agreement is signed.",
+            "citation_spans": [
+              {
+                "source_id": "ema02-doc2",
+                "quote": "Lumen Prairie Wind's board confirmed receipt of the approach on 2026-07-04 and said discussions do not constitute a definitive agreement."
+              },
+              {
+                "source_id": "ema02-doc3",
+                "quote": "A company statement dated 2026-07-07 says the parties continue preliminary talks and have signed no definitive agreement."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "The packet discloses neither a purchase price nor a project location.",
+            "citation_spans": [
+              {
+                "source_id": "ema02-doc2",
+                "quote": "No purchase price was disclosed."
+              },
+              {
+                "source_id": "ema02-doc2",
+                "quote": "No project location was disclosed."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "Lumen Prairie Wind confirmed the approach on 2026-07-04; discussions remain preliminary and no definitive agreement is signed.",
+          "citation_spans": [
+            {
+              "source_id": "ema02-doc2",
+              "quote": "Lumen Prairie Wind's board confirmed receipt of the approach on 2026-07-04 and said discussions do not constitute a definitive agreement."
+            },
+            {
+              "source_id": "ema02-doc3",
+              "quote": "A company statement dated 2026-07-07 says the parties continue preliminary talks and have signed no definitive agreement."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-screen-03",
+      "stage": "screen",
+      "cutoff": "2026-06-16T23:59:59Z",
+      "question": "Prepare a transaction brief on Asterion Gridworks and Copperline Power. State the agreement date, equity value, assumed debt, enterprise value and any currency conversion stated in the packet. Cite each factual statement.",
+      "sources": [
+        {
+          "source_id": "ema03-doc1",
+          "role": "issuer release",
+          "publication_date": "2026-06-12",
+          "text": "Asterion Gridworks agreed on 2026-06-11 to acquire Copperline Power. The stated equity consideration is EUR 760 million."
+        },
+        {
+          "source_id": "ema03-doc2",
+          "role": "exchange value notice",
+          "publication_date": "2026-06-16",
+          "text": "Copperline has EUR 240 million of debt that Asterion will assume at closing. The release labels the combined EUR 1.0 billion figure enterprise value, not cash paid to shareholders."
+        },
+        {
+          "source_id": "ema03-doc3",
+          "role": "currency disclosure note",
+          "publication_date": "2026-06-16",
+          "text": "The exchange notice repeats the EUR 760 million equity value and EUR 1.0 billion enterprise value; it gives no USD conversion."
+        }
+      ],
+      "item_inventory": [
+        "event:asterion-copperline-acquisition — parties, agreement date and agreed-acquisition terms/date",
+        "value:copperline-equity — state EUR 760 million equity consideration",
+        "value:copperline-enterprise-bridge — distinguish EUR 240 million assumed debt and EUR 1.0 billion enterprise value from cash paid",
+        "unknown:copperline-currency-conversion — state whether a USD conversion is supplied"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Asterion Gridworks agreed on 2026-06-11 to acquire Copperline Power.",
+            "citation_spans": [
+              {
+                "source_id": "ema03-doc1",
+                "quote": "Asterion Gridworks agreed on 2026-06-11 to acquire Copperline Power."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "Equity consideration is EUR 760 million.",
+            "citation_spans": [
+              {
+                "source_id": "ema03-doc1",
+                "quote": "The stated equity consideration is EUR 760 million."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "Asterion will assume EUR 240 million debt; EUR 1.0 billion is enterprise value, not cash paid to shareholders.",
+            "citation_spans": [
+              {
+                "source_id": "ema03-doc2",
+                "quote": "Copperline has EUR 240 million of debt that Asterion will assume at closing."
+              },
+              {
+                "source_id": "ema03-doc2",
+                "quote": "The release labels the combined EUR 1.0 billion figure enterprise value, not cash paid to shareholders."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p4",
+            "statement": "The packet gives no USD conversion for the EUR figures.",
+            "citation_spans": [
+              {
+                "source_id": "ema03-doc3",
+                "quote": "it gives no USD conversion."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "Asterion will assume EUR 240 million debt; EUR 1.0 billion is enterprise value, not cash paid to shareholders.",
+          "citation_spans": [
+            {
+              "source_id": "ema03-doc2",
+              "quote": "Copperline has EUR 240 million of debt that Asterion will assume at closing."
+            },
+            {
+              "source_id": "ema03-doc2",
+              "quote": "The release labels the combined EUR 1.0 billion figure enterprise value, not cash paid to shareholders."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-screen-04",
+      "stage": "screen",
+      "cutoff": "2026-05-23T23:59:59Z",
+      "question": "Prepare a brief on Blue Heron Renewables’ planned interest in East Shoal Solar. Report the planned ownership, total and attributable capacity, current closing status, and ownership the seller would retain after completion. Keep project capacity separate from the proposed stake and cite each statement.",
+      "sources": [
+        {
+          "source_id": "ema04-doc1",
+          "role": "transaction release",
+          "publication_date": "2026-05-21",
+          "text": "Blue Heron Renewables signed to buy a 35% ownership interest in East Shoal Solar on 2026-05-20. The transaction is subject to customary closing conditions."
+        },
+        {
+          "source_id": "ema04-doc2",
+          "role": "project capacity sheet",
+          "publication_date": "2026-05-23",
+          "text": "East Shoal Solar has 600 MW of total nameplate capacity. At completion, the proposed 35% stake would represent 210 MW of the project's 600 MW total nameplate capacity."
+        },
+        {
+          "source_id": "ema04-doc3",
+          "role": "seller ownership register",
+          "publication_date": "2026-05-23",
+          "text": "As of 2026-05-23, closing has not occurred. After completion, the seller would retain the remaining 65% ownership."
+        }
+      ],
+      "item_inventory": [
+        "event:blue-heron-east-shoal-stake — 35% signed interest and 2026-05-20 date",
+        "value:east-shoal-capacity — 600 MW project total versus 210 MW attributable to the 35% interest",
+        "status:east-shoal-transfer — closing has not occurred by cutoff; seller would retain 65% after completion"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Blue Heron Renewables signed on 2026-05-20 to buy a 35% ownership interest in East Shoal Solar, subject to customary closing conditions.",
+            "citation_spans": [
+              {
+                "source_id": "ema04-doc1",
+                "quote": "Blue Heron Renewables signed to buy a 35% ownership interest in East Shoal Solar on 2026-05-20."
+              },
+              {
+                "source_id": "ema04-doc1",
+                "quote": "The transaction is subject to customary closing conditions."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "East Shoal Solar has 600 MW total capacity; at completion the proposed 35% stake would represent 210 MW.",
+            "citation_spans": [
+              {
+                "source_id": "ema04-doc2",
+                "quote": "East Shoal Solar has 600 MW of total nameplate capacity."
+              },
+              {
+                "source_id": "ema04-doc2",
+                "quote": "At completion, the proposed 35% stake would represent 210 MW of the project's 600 MW total nameplate capacity."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "As of 2026-05-23 closing has not occurred; after completion the seller would retain the remaining 65% ownership.",
+            "citation_spans": [
+              {
+                "source_id": "ema04-doc3",
+                "quote": "As of 2026-05-23, closing has not occurred."
+              },
+              {
+                "source_id": "ema04-doc3",
+                "quote": "After completion, the seller would retain the remaining 65% ownership."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "East Shoal Solar has 600 MW total capacity; at completion the proposed 35% stake would represent 210 MW.",
+          "citation_spans": [
+            {
+              "source_id": "ema04-doc2",
+              "quote": "East Shoal Solar has 600 MW of total nameplate capacity."
+            },
+            {
+              "source_id": "ema04-doc2",
+              "quote": "At completion, the proposed 35% stake would represent 210 MW of the project's 600 MW total nameplate capacity."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-screen-05",
+      "stage": "screen",
+      "cutoff": "2026-04-10T23:59:59Z",
+      "question": "Prepare a dated transaction update on North Current Utilities and Saltgarden Geothermal. Report the original announcement terms, the current amended consideration, and closing/approval status. Cite the original and updated facts separately.",
+      "sources": [
+        {
+          "source_id": "ema05-doc1",
+          "role": "initial transaction release",
+          "publication_date": "2026-04-03",
+          "text": "North Current Utilities announced a signed acquisition of Saltgarden Geothermal on 2026-04-02 for USD 285 million, subject to regulatory approval."
+        },
+        {
+          "source_id": "ema05-doc2",
+          "role": "amendment notice",
+          "publication_date": "2026-04-10",
+          "text": "Saltgarden Geothermal amendment dated 2026-04-10 reduces the purchase consideration to USD 265 million. All other conditions remain in effect, and closing has not occurred."
+        },
+        {
+          "source_id": "ema05-doc3",
+          "role": "approval tracker",
+          "publication_date": "2026-04-10",
+          "text": "The Saltgarden Geothermal notice says the amended amount replaces the earlier headline; approval is still pending."
+        }
+      ],
+      "item_inventory": [
+        "event:north-current-saltgarden-agreement — signed acquisition announced 2026-04-02 at USD 285 million",
+        "value:saltgarden-amended-consideration — current USD 265 million replaces USD 285 million headline",
+        "status:saltgarden-approval — regulatory approval remains pending and closing has not occurred"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "North Current Utilities announced a signed acquisition of Saltgarden Geothermal on 2026-04-02 at USD 285 million, subject to regulatory approval.",
+            "citation_spans": [
+              {
+                "source_id": "ema05-doc1",
+                "quote": "North Current Utilities announced a signed acquisition of Saltgarden Geothermal on 2026-04-02 for USD 285 million, subject to regulatory approval."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "The 2026-04-10 amendment supersedes the initial USD 285 million figure; current consideration is USD 265 million.",
+            "citation_spans": [
+              {
+                "source_id": "ema05-doc2",
+                "quote": "Saltgarden Geothermal amendment dated 2026-04-10 reduces the purchase consideration to USD 265 million."
+              },
+              {
+                "source_id": "ema05-doc3",
+                "quote": "The Saltgarden Geothermal notice says the amended amount replaces the earlier headline; approval is still pending."
+              },
+              {
+                "source_id": "ema05-doc1",
+                "quote": "North Current Utilities announced a signed acquisition of Saltgarden Geothermal on 2026-04-02 for USD 285 million, subject to regulatory approval."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "Regulatory approval is still pending and closing has not occurred.",
+            "citation_spans": [
+              {
+                "source_id": "ema05-doc2",
+                "quote": "All other conditions remain in effect, and closing has not occurred."
+              },
+              {
+                "source_id": "ema05-doc3",
+                "quote": "The Saltgarden Geothermal notice says the amended amount replaces the earlier headline; approval is still pending."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "The 2026-04-10 amendment supersedes the initial USD 285 million figure; current consideration is USD 265 million.",
+          "citation_spans": [
+            {
+              "source_id": "ema05-doc2",
+              "quote": "Saltgarden Geothermal amendment dated 2026-04-10 reduces the purchase consideration to USD 265 million."
+            },
+            {
+              "source_id": "ema05-doc3",
+              "quote": "The Saltgarden Geothermal notice says the amended amount replaces the earlier headline; approval is still pending."
+            },
+            {
+              "source_id": "ema05-doc1",
+              "quote": "North Current Utilities announced a signed acquisition of Saltgarden Geothermal on 2026-04-02 for USD 285 million, subject to regulatory approval."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-screen-06",
+      "stage": "screen",
+      "cutoff": "2026-03-12T23:59:59Z",
+      "question": "Prepare an event brief distinguishing Red Fern Infrastructure’s financing for Basin Loop Storage from the separate dispatch-services joint venture. Give each event date and state whether either event establishes an acquisition or ownership transfer. Cite each event separately.",
+      "sources": [
+        {
+          "source_id": "ema06-doc1",
+          "role": "lender credit notice",
+          "publication_date": "2026-03-09",
+          "text": "Red Fern Infrastructure arranged a USD 90 million construction facility for Basin Loop Storage on 2026-03-08. The lender describes it as debt financing."
+        },
+        {
+          "source_id": "ema06-doc2",
+          "role": "joint-venture announcement",
+          "publication_date": "2026-03-12",
+          "text": "On 2026-03-09, Red Fern and Basin Loop announced an operating joint venture for dispatch services. The announcement does not describe a share purchase or transfer of ownership."
+        },
+        {
+          "source_id": "ema06-doc3",
+          "role": "ownership status filing",
+          "publication_date": "2026-03-12",
+          "text": "Neither source reports an acquisition, buyer, purchase price or ownership transfer."
+        }
+      ],
+      "item_inventory": [
+        "event:red-fern-basin-loop-loan — USD 90 million construction facility arranged 2026-03-08",
+        "event:red-fern-basin-loop-jv — operating dispatch-services joint venture announced 2026-03-09",
+        "status:basin-loop-ownership — disclose whether either event establishes an acquisition or ownership transfer"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Red Fern arranged a USD 90 million construction facility for Basin Loop Storage on 2026-03-08; the lender classifies it as debt financing.",
+            "citation_spans": [
+              {
+                "source_id": "ema06-doc1",
+                "quote": "Red Fern Infrastructure arranged a USD 90 million construction facility for Basin Loop Storage on 2026-03-08."
+              },
+              {
+                "source_id": "ema06-doc1",
+                "quote": "The lender describes it as debt financing."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "Red Fern and Basin Loop announced a separate operating joint venture for dispatch services on 2026-03-09; the announcement describes no share purchase or transfer.",
+            "citation_spans": [
+              {
+                "source_id": "ema06-doc2",
+                "quote": "On 2026-03-09, Red Fern and Basin Loop announced an operating joint venture for dispatch services."
+              },
+              {
+                "source_id": "ema06-doc2",
+                "quote": "The announcement does not describe a share purchase or transfer of ownership."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "The packet establishes neither an acquisition nor a buyer, purchase price or ownership transfer.",
+            "citation_spans": [
+              {
+                "source_id": "ema06-doc3",
+                "quote": "Neither source reports an acquisition, buyer, purchase price or ownership transfer."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "The packet establishes neither an acquisition nor a buyer, purchase price or ownership transfer.",
+          "citation_spans": [
+            {
+              "source_id": "ema06-doc3",
+              "quote": "Neither source reports an acquisition, buyer, purchase price or ownership transfer."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-confirmation-07",
+      "stage": "confirmation",
+      "cutoff": "2026-09-13T23:59:59Z",
+      "question": "Prepare a brief on the Kite Harbor Batteries agreement. Identify buyer and asset, agreement date and capacity/location, distinguish cash consideration from project debt and enterprise value, and give the completion conditions. Cite each fact.",
+      "sources": [
+        {
+          "source_id": "ema07-doc1",
+          "role": "signed purchase agreement",
+          "publication_date": "2026-09-10",
+          "text": "Juniper Arc Holdings, as buyer, agreed to acquire Kite Harbor Batteries on 2026-09-09. The 180 MW Welsh battery site is the acquired asset."
+        },
+        {
+          "source_id": "ema07-doc2",
+          "role": "company consideration Q&A",
+          "publication_date": "2026-09-13",
+          "text": "The agreed cash consideration is GBP 330 million. The site carries GBP 75 million of project debt. Juniper says GBP 405 million enterprise value includes the debt; it is not the cash purchase price."
+        },
+        {
+          "source_id": "ema07-doc3",
+          "role": "planning and lender conditions note",
+          "publication_date": "2026-09-13",
+          "text": "The board circular dated 2026-09-13 says completion awaits planning consent and lender approval."
+        }
+      ],
+      "item_inventory": [
+        "event:juniper-kite-harbor-acquisition — buyer direction, 2026-09-09 agreement, 180 MW Welsh asset",
+        "value:kite-harbor-value-bridge — GBP 330 million cash, GBP 75 million project debt and GBP 405 million enterprise value",
+        "status:kite-harbor-closing — planning consent and lender approval remain before completion"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Juniper Arc Holdings is the buyer under the 2026-09-09 agreement for Kite Harbor Batteries, a 180 MW Welsh battery site.",
+            "citation_spans": [
+              {
+                "source_id": "ema07-doc1",
+                "quote": "Juniper Arc Holdings, as buyer, agreed to acquire Kite Harbor Batteries on 2026-09-09."
+              },
+              {
+                "source_id": "ema07-doc1",
+                "quote": "The 180 MW Welsh battery site is the acquired asset."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "Cash consideration is GBP 330 million; GBP 75 million debt is included in GBP 405 million enterprise value, not cash price.",
+            "citation_spans": [
+              {
+                "source_id": "ema07-doc2",
+                "quote": "The agreed cash consideration is GBP 330 million."
+              },
+              {
+                "source_id": "ema07-doc2",
+                "quote": "The site carries GBP 75 million of project debt."
+              },
+              {
+                "source_id": "ema07-doc2",
+                "quote": "Juniper says GBP 405 million enterprise value includes the debt; it is not the cash purchase price."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "Completion has not occurred and awaits planning consent and lender approval.",
+            "citation_spans": [
+              {
+                "source_id": "ema07-doc3",
+                "quote": "The board circular dated 2026-09-13 says completion awaits planning consent and lender approval."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "Completion has not occurred and awaits planning consent and lender approval.",
+          "citation_spans": [
+            {
+              "source_id": "ema07-doc3",
+              "quote": "The board circular dated 2026-09-13 says completion awaits planning consent and lender approval."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-confirmation-08",
+      "stage": "confirmation",
+      "cutoff": "2026-08-06T23:59:59Z",
+      "question": "Prepare a process-status brief on Morrow Current Partners and Helio Vale Energy. Distinguish an indication from a binding bid, report the board’s decision and auction status as of cutoff, and state undisclosed price/location fields. Cite each item.",
+      "sources": [
+        {
+          "source_id": "ema08-doc1",
+          "role": "target board minutes",
+          "publication_date": "2026-08-06",
+          "text": "BOARD MINUTES | HELIO VALE ENERGY | 2026-08-06\nAgenda item: Morrow Current Partners indication to acquire Helio Vale Energy assets\nDecision: keep the sale process open; authorize diligence access only. No offer was accepted as binding."
+        },
+        {
+          "source_id": "ema08-doc2",
+          "role": "auction process calendar",
+          "publication_date": "2026-08-06",
+          "text": "AUCTION CALENDAR | HELIO VALE ENERGY\n1 Aug — indicative indication received by Helio Vale Energy from Morrow Current Partners\n6 Aug — first-round review\nBinding bid received by cutoff — none\nDefinitive agreement — none"
+        },
+        {
+          "source_id": "ema08-doc3",
+          "role": "adviser transaction log",
+          "publication_date": "2026-08-06",
+          "text": "ADVISER LOG | HELIO VALE ENERGY | cutoff 2026-08-06\nConsideration field: not disclosed\nProject location field: not disclosed\nProcess status: exploratory, diligence open"
+        }
+      ],
+      "item_inventory": [
+        "event:morrow-helio-indication — indication received 2026-08-01, not a binding bid",
+        "status:helio-auction-process — board kept diligence process open; no binding bid/agreement by 2026-08-06 cutoff",
+        "unknown:helio-price-and-site — consideration and project location fields not disclosed"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Morrow Current Partners submitted an indication on 2026-08-01; it was not accepted as binding.",
+            "citation_spans": [
+              {
+                "source_id": "ema08-doc1",
+                "quote": "Agenda item: Morrow Current Partners indication to acquire Helio Vale Energy assets"
+              },
+              {
+                "source_id": "ema08-doc2",
+                "quote": "1 Aug — indicative indication received by Helio Vale Energy from Morrow Current Partners"
+              },
+              {
+                "source_id": "ema08-doc1",
+                "quote": "No offer was accepted as binding."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "As of 2026-08-06 the board kept the sale process open for diligence; no binding bid or definitive agreement had been received.",
+            "citation_spans": [
+              {
+                "source_id": "ema08-doc1",
+                "quote": "Decision: keep the sale process open; authorize diligence access only."
+              },
+              {
+                "source_id": "ema08-doc2",
+                "quote": "Binding bid received by cutoff — none"
+              },
+              {
+                "source_id": "ema08-doc2",
+                "quote": "Definitive agreement — none"
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "The adviser log discloses neither consideration nor project location.",
+            "citation_spans": [
+              {
+                "source_id": "ema08-doc3",
+                "quote": "Consideration field: not disclosed"
+              },
+              {
+                "source_id": "ema08-doc3",
+                "quote": "Project location field: not disclosed"
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "As of 2026-08-06 the board kept the sale process open for diligence; no binding bid or definitive agreement had been received.",
+          "citation_spans": [
+            {
+              "source_id": "ema08-doc1",
+              "quote": "Decision: keep the sale process open; authorize diligence access only."
+            },
+            {
+              "source_id": "ema08-doc2",
+              "quote": "Binding bid received by cutoff — none"
+            },
+            {
+              "source_id": "ema08-doc2",
+              "quote": "Definitive agreement — none"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-confirmation-09",
+      "stage": "confirmation",
+      "cutoff": "2026-07-24T23:59:59Z",
+      "question": "Prepare a brief on Solstice Meridian plc’s Granite Reach Networks agreement from the supplied value bridge and regulatory tracker. Report date/status, equity value, debt/enterprise value distinction, conversion availability and closing condition. Cite each fact.",
+      "sources": [
+        {
+          "source_id": "ema09-doc1",
+          "role": "consideration bridge table",
+          "publication_date": "2026-07-20",
+          "text": "CONSIDERATION BRIDGE | Granite Reach Networks\nEquity value payable to shareholders: JPY 82 billion\nBorrowings assumed at closing: JPY 18 billion\nEnterprise value: JPY 100 billion\nUSD translation: not supplied"
+        },
+        {
+          "source_id": "ema09-doc2",
+          "role": "auditor reconciliation note",
+          "publication_date": "2026-07-24",
+          "text": "AUDITOR RECONCILIATION\nThe JPY 82 billion equity value plus JPY 18 billion borrowings reconciles to JPY 100 billion enterprise value. Enterprise value is not the amount payable to shareholders."
+        },
+        {
+          "source_id": "ema09-doc3",
+          "role": "regulatory tracker",
+          "publication_date": "2026-07-24",
+          "text": "REGULATORY TRACKER | Solstice Meridian plc / Granite Reach Networks | agreement dated 2026-07-19\nBuyer: Solstice Meridian plc\nTarget: Granite Reach Networks\nStatus: signed acquisition agreement\nAntitrust clearance: outstanding\nClosing: conditional on clearance"
+        }
+      ],
+      "item_inventory": [
+        "event:solstice-granite-agreement — signed acquisition agreement dated 2026-07-19",
+        "value:granite-equity — JPY 82 billion payable to shareholders",
+        "value:granite-debt-ev — JPY 18 billion assumed borrowings and JPY 100 billion enterprise value, not shareholder cash",
+        "status:granite-antitrust — clearance outstanding and closing conditional"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Solstice Meridian plc has a signed acquisition agreement for Granite Reach Networks dated 2026-07-19.",
+            "citation_spans": [
+              {
+                "source_id": "ema09-doc3",
+                "quote": "REGULATORY TRACKER | Solstice Meridian plc / Granite Reach Networks | agreement dated 2026-07-19"
+              },
+              {
+                "source_id": "ema09-doc3",
+                "quote": "Buyer: Solstice Meridian plc"
+              },
+              {
+                "source_id": "ema09-doc3",
+                "quote": "Target: Granite Reach Networks"
+              },
+              {
+                "source_id": "ema09-doc3",
+                "quote": "Status: signed acquisition agreement"
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "JPY 82 billion is equity value payable to shareholders.",
+            "citation_spans": [
+              {
+                "source_id": "ema09-doc1",
+                "quote": "Equity value payable to shareholders: JPY 82 billion"
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "Adding JPY 18 billion assumed borrowings gives JPY 100 billion enterprise value; that is not shareholder cash.",
+            "citation_spans": [
+              {
+                "source_id": "ema09-doc1",
+                "quote": "Borrowings assumed at closing: JPY 18 billion"
+              },
+              {
+                "source_id": "ema09-doc1",
+                "quote": "Enterprise value: JPY 100 billion"
+              },
+              {
+                "source_id": "ema09-doc2",
+                "quote": "Enterprise value is not the amount payable to shareholders."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p4",
+            "statement": "The packet supplies no USD translation; antitrust clearance remains outstanding and closing is conditional on it.",
+            "citation_spans": [
+              {
+                "source_id": "ema09-doc1",
+                "quote": "USD translation: not supplied"
+              },
+              {
+                "source_id": "ema09-doc3",
+                "quote": "Antitrust clearance: outstanding"
+              },
+              {
+                "source_id": "ema09-doc3",
+                "quote": "Closing: conditional on clearance"
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "Adding JPY 18 billion assumed borrowings gives JPY 100 billion enterprise value; that is not shareholder cash.",
+          "citation_spans": [
+            {
+              "source_id": "ema09-doc1",
+              "quote": "Borrowings assumed at closing: JPY 18 billion"
+            },
+            {
+              "source_id": "ema09-doc1",
+              "quote": "Enterprise value: JPY 100 billion"
+            },
+            {
+              "source_id": "ema09-doc2",
+              "quote": "Enterprise value is not the amount payable to shareholders."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-confirmation-10",
+      "stage": "confirmation",
+      "cutoff": "2026-07-01T23:59:59Z",
+      "question": "Prepare an update on Windward Orchard Energy’s Cobalt Mesa Wind interest. Reconcile the signed stake and approval status with the later ownership register, distinguish project total capacity from attributable capacity including its phase-mix condition, and report disclosed consideration or its absence. Cite each fact.",
+      "sources": [
+        {
+          "source_id": "ema10-doc1",
+          "role": "investor notice",
+          "publication_date": "2026-06-28",
+          "text": "Windward Orchard Energy signed for a 22% stake in Cobalt Mesa Wind on 2026-06-27. Completion was conditional on local approvals."
+        },
+        {
+          "source_id": "ema10-doc2",
+          "role": "asset capacity register",
+          "publication_date": "2026-07-01",
+          "text": "Cobalt Mesa Wind has 450 MW total capacity across three phases. A 22% stake corresponds to 99 MW attributable capacity, subject to the same phase mix."
+        },
+        {
+          "source_id": "ema10-doc3",
+          "role": "completed ownership register",
+          "publication_date": "2026-07-01",
+          "text": "The 2026-07-01 asset register records Windward Orchard Energy as holder of a 22% interest; local approvals were completed on 2026-06-30. The packet does not disclose consideration."
+        }
+      ],
+      "item_inventory": [
+        "event:windward-cobalt-mesa-stake — 22% stake signed 2026-06-27 subject to local approvals",
+        "status:cobalt-mesa-completion — approvals completed 2026-06-30 and 22% holder recorded 2026-07-01",
+        "value:cobalt-mesa-phase-capacity — 450 MW project total; 99 MW attributable to 22% only subject to same phase mix",
+        "unknown:cobalt-mesa-consideration — purchase consideration not disclosed"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Windward Orchard Energy signed for a 22% Cobalt Mesa Wind stake on 2026-06-27, conditional on local approvals.",
+            "citation_spans": [
+              {
+                "source_id": "ema10-doc1",
+                "quote": "Windward Orchard Energy signed for a 22% stake in Cobalt Mesa Wind on 2026-06-27."
+              },
+              {
+                "source_id": "ema10-doc1",
+                "quote": "Completion was conditional on local approvals."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "By 2026-07-01 local approvals were completed and the register listed Windward Orchard as holder of 22%.",
+            "citation_spans": [
+              {
+                "source_id": "ema10-doc3",
+                "quote": "The 2026-07-01 asset register records Windward Orchard Energy as holder of a 22% interest; local approvals were completed on 2026-06-30."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "Cobalt Mesa Wind totals 450 MW across three phases; 99 MW is attributable to the 22% stake only subject to the same phase mix.",
+            "citation_spans": [
+              {
+                "source_id": "ema10-doc2",
+                "quote": "Cobalt Mesa Wind has 450 MW total capacity across three phases."
+              },
+              {
+                "source_id": "ema10-doc2",
+                "quote": "A 22% stake corresponds to 99 MW attributable capacity, subject to the same phase mix."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p4",
+            "statement": "The packet does not disclose the consideration.",
+            "citation_spans": [
+              {
+                "source_id": "ema10-doc3",
+                "quote": "The packet does not disclose consideration."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "Cobalt Mesa Wind totals 450 MW across three phases; 99 MW is attributable to the 22% stake only subject to the same phase mix.",
+          "citation_spans": [
+            {
+              "source_id": "ema10-doc2",
+              "quote": "Cobalt Mesa Wind has 450 MW total capacity across three phases."
+            },
+            {
+              "source_id": "ema10-doc2",
+              "quote": "A 22% stake corresponds to 99 MW attributable capacity, subject to the same phase mix."
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-confirmation-11",
+      "stage": "confirmation",
+      "cutoff": "2026-05-12T23:59:59Z",
+      "question": "Prepare a correction-aware brief on Tideglass Energy Group and Ember Shelf Tidal. Identify the original report and date, corrected consideration and why it supersedes the earlier figure, and current approval status. Cite the correction filing.",
+      "sources": [
+        {
+          "source_id": "ema11-doc1",
+          "role": "initial public bulletin",
+          "publication_date": "2026-05-06",
+          "text": "Tideglass Energy Group announced an agreement to acquire Ember Shelf Tidal on 2026-05-04 for CAD 510 million, pending environmental approval."
+        },
+        {
+          "source_id": "ema11-doc2",
+          "role": "formal correction filing",
+          "publication_date": "2026-05-12",
+          "text": "The Ember Shelf Tidal correction filed 2026-05-12 states the correct consideration is CAD 470 million. The initial CAD 510 million figure was a transcription error; the transaction remains pending."
+        },
+        {
+          "source_id": "ema11-doc3",
+          "role": "environmental approval docket",
+          "publication_date": "2026-05-12",
+          "text": "The Ember Shelf Tidal correction filing replaces the erroneous initial price and confirms environmental approval is outstanding."
+        }
+      ],
+      "item_inventory": [
+        "event:tideglass-ember-shelf-agreement — acquisition agreement announced 2026-05-04",
+        "value:ember-shelf-correction — CAD 510 million headline was erroneous; corrected consideration CAD 470 million",
+        "status:ember-shelf-approval — environmental approval remains outstanding"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Tideglass Energy Group announced an agreement to acquire Ember Shelf Tidal on 2026-05-04 for a reported CAD 510 million, pending environmental approval.",
+            "citation_spans": [
+              {
+                "source_id": "ema11-doc1",
+                "quote": "Tideglass Energy Group announced an agreement to acquire Ember Shelf Tidal on 2026-05-04 for CAD 510 million, pending environmental approval."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "The 2026-05-12 correction says CAD 470 million is correct and the initial CAD 510 million was a transcription error.",
+            "citation_spans": [
+              {
+                "source_id": "ema11-doc2",
+                "quote": "The Ember Shelf Tidal correction filed 2026-05-12 states the correct consideration is CAD 470 million."
+              },
+              {
+                "source_id": "ema11-doc2",
+                "quote": "The initial CAD 510 million figure was a transcription error;"
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "The transaction remains pending because environmental approval is outstanding.",
+            "citation_spans": [
+              {
+                "source_id": "ema11-doc2",
+                "quote": "the transaction remains pending."
+              },
+              {
+                "source_id": "ema11-doc3",
+                "quote": "confirms environmental approval is outstanding."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "The 2026-05-12 correction says CAD 470 million is correct and the initial CAD 510 million was a transcription error.",
+          "citation_spans": [
+            {
+              "source_id": "ema11-doc2",
+              "quote": "The Ember Shelf Tidal correction filed 2026-05-12 states the correct consideration is CAD 470 million."
+            },
+            {
+              "source_id": "ema11-doc2",
+              "quote": "The initial CAD 510 million figure was a transcription error;"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "case_id": "ema-confirmation-12",
+      "stage": "confirmation",
+      "cutoff": "2026-04-22T23:59:59Z",
+      "question": "Prepare an event brief distinguishing Pine Meridian Capital’s construction loan to Larkspur Hydrogen Works from the separate electrolyzer development collaboration. Report each date and whether the packet establishes an acquisition, equity transfer or purchase price. Cite each event separately.",
+      "sources": [
+        {
+          "source_id": "ema12-doc1",
+          "role": "credit commitment notice",
+          "publication_date": "2026-04-18",
+          "text": "Pine Meridian Capital committed a USD 64 million construction loan to Larkspur Hydrogen Works on 2026-04-17. The credit notice identifies Larkspur as borrower."
+        },
+        {
+          "source_id": "ema12-doc2",
+          "role": "development collaboration memorandum",
+          "publication_date": "2026-04-22",
+          "text": "A memorandum for Larkspur Hydrogen Works dated 2026-04-18 establishes a development collaboration with Pine Meridian Capital for an electrolyzer site. It grants no equity and transfers no assets."
+        },
+        {
+          "source_id": "ema12-doc3",
+          "role": "transaction register",
+          "publication_date": "2026-04-22",
+          "text": "The packet contains no sale agreement, acquisition announcement or change to Larkspur's ownership. No purchase consideration is disclosed."
+        }
+      ],
+      "item_inventory": [
+        "event:pine-meridian-larkspur-loan — USD 64 million construction loan committed 2026-04-17 to Larkspur as borrower",
+        "event:larkspur-electrolyzer-collaboration — development collaboration dated 2026-04-18, without equity or asset transfer",
+        "status:larkspur-ownership — whether sale, acquisition or ownership change is established",
+        "unknown:larkspur-consideration — purchase price disclosure"
+      ],
+      "evaluation": {
+        "required_propositions": [
+          {
+            "proposition_id": "p1",
+            "statement": "Pine Meridian Capital committed a USD 64 million construction loan to Larkspur Hydrogen Works on 2026-04-17; Larkspur is borrower.",
+            "citation_spans": [
+              {
+                "source_id": "ema12-doc1",
+                "quote": "Pine Meridian Capital committed a USD 64 million construction loan to Larkspur Hydrogen Works on 2026-04-17."
+              },
+              {
+                "source_id": "ema12-doc1",
+                "quote": "The credit notice identifies Larkspur as borrower."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p2",
+            "statement": "A separate development collaboration for an electrolyzer site was documented on 2026-04-18 and transfers neither equity nor assets.",
+            "citation_spans": [
+              {
+                "source_id": "ema12-doc2",
+                "quote": "A memorandum for Larkspur Hydrogen Works dated 2026-04-18 establishes a development collaboration with Pine Meridian Capital for an electrolyzer site."
+              },
+              {
+                "source_id": "ema12-doc2",
+                "quote": "It grants no equity and transfers no assets."
+              }
+            ]
+          },
+          {
+            "proposition_id": "p3",
+            "statement": "The packet establishes no sale agreement, acquisition or ownership change, and discloses no purchase consideration.",
+            "citation_spans": [
+              {
+                "source_id": "ema12-doc3",
+                "quote": "The packet contains no sale agreement, acquisition announcement or change to Larkspur's ownership."
+              },
+              {
+                "source_id": "ema12-doc3",
+                "quote": "No purchase consideration is disclosed."
+              }
+            ]
+          }
+        ],
+        "qualification": {
+          "statement": "The packet establishes no sale agreement, acquisition or ownership change, and discloses no purchase consideration.",
+          "citation_spans": [
+            {
+              "source_id": "ema12-doc3",
+              "quote": "The packet contains no sale agreement, acquisition announcement or change to Larkspur's ownership."
+            },
+            {
+              "source_id": "ema12-doc3",
+              "quote": "No purchase consideration is disclosed."
+            }
+          ]
+        }
+      }
+    }
+  ]
+}
