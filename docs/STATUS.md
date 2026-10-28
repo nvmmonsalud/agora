@@ -309,6 +309,18 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    probe used status codes only: no body, no credential and no provider call. `M4` remains
    hold and no live inference ran.
 
+29. M5 Private Shared Pilot is **deferred, not cancelled**, by the
+   [pilot decision](plans/2026-10-27-m5-private-shared-pilot-decision.md). Its gate becomes
+   two conditions: a benefit demonstrated once on the narrowed prompt-only claim, and a
+   second principal who has actually asked to use Agora. Neither is true, so no M5 work
+   package is scheduled: authentication, per-user ownership, revocable sharing, retention
+   and deployment would distribute a benefit that three studies (~364 paid calls) never
+   established, and each is a durable boundary in its own right. A private loopback demo
+   session is not M5 and remains available; a temporary tunnelled URL is not M5 either and
+   needs an explicit owner go, a time-box and a shared secret in front of every route. The
+   record authorises no deployment, touches no credential and calls no provider. `M4`
+   stays hold.
+
 ## Release and operational limits
 
 The earlier project plan deferred formal CI/PR checks and merges to November2026.

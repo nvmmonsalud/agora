@@ -206,3 +206,8 @@ For "what is the current state of `main`", read
 and checker results, the boot probe with the status codes it observed, and the limits
 (no live inference, `M4` hold, demo walkthrough not exercised).
 
+For "should we build M5 / expose Agora to anyone else", read
+`plans/2026-10-27-m5-private-shared-pilot-decision.md` before writing code: it records the
+deferral, its two reopening conditions, the five subsystem cost of a pilot and what a private
+demo session is allowed to be.
+
