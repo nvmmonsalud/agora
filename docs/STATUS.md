@@ -346,7 +346,21 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    [verification record](reviews/2026-10-28-energy-ma-offline-study.md). See the
    [API guide](evaluation-energy-ma-offline.md). These are offline mechanics, not
    observed benefit or a news feed. No real adapter/grant or M5 reopening was added;
-   user fit remains unverified and M4 stays held.
+   user fit remains unverified and M4 stays held. The branch was published as PR #24
+   and merged as `a1b62af` after hosted test, browser and security jobs passed on head
+   `ef2e8f8` (the test job's JUnit gate counted 1,911 cases with no skips), and the
+   post-merge `main` run also passed. Hosted green does not establish benefit.
+
+32. The later real-execution path is scoped, not implemented, in the
+   [real-execution scope proposal](plans/2026-10-28-energy-ma-real-execution-scope.md).
+   It defines five packages — a separate real provenance/evidence namespace, guarded
+   transport with durable single-use grants and expiry recheck after journal
+   persistence, separated paid versus conditional Free funding, a digest-bound
+   readiness record and exact 42-call screen manifest, and independent real review
+   before any separate confirmation package — plus the refusals each must prove.
+   It adds no adapter, manifest, credential path, grant or approval. Region/cadence,
+   the benefit threshold, acceptable price and an actual request to operate Agora
+   remain with the owner. M4 stays held and the M5 deferral stands.
 
 ## Release and operational limits
 
