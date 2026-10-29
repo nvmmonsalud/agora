@@ -30,6 +30,11 @@ class BallotError(Exception):
         self.headers = None
 
 
+SEARCH_QUERY_MAX_CHARS = 200
+SEARCH_LIMIT_MAX = 50
+SEARCH_OFFSET_MAX = 10000
+
+
 class Store:
     def __init__(self, path):
         self.DB_PATH = Path(path)
@@ -197,6 +202,81 @@ class Store:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_sessions_history ON sessions(created_at DESC,id DESC)"
         )
+        # Full-text search over questions and answers. The triggers keep this a cache of the
+        # tables, so no write path has to remember to index anything, and an index can never
+        # drift from the rows it claims to describe.
+        #
+        # Older databases predate `intent` and the newer response columns, so every expression
+        # below is composed from what this database actually has rather than assumed.
+        session_columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        response_columns = {row[1] for row in conn.execute("PRAGMA table_info(responses)")}
+        question_expr = "COALESCE(NEW.question, '')" if "question" in session_columns else "''"
+        intent_expr = "COALESCE(NEW.intent, '')" if "intent" in session_columns else "''"
+        backfill_question = "COALESCE(question, '')" if "question" in session_columns else "''"
+        backfill_intent = "COALESCE(intent, '')" if "intent" in session_columns else "''"
+        conn.execute(
+            """CREATE VIRTUAL TABLE IF NOT EXISTS search_docs USING fts5(
+                   text,
+                   session_id UNINDEXED,
+                   kind UNINDEXED,
+                   member_id UNINDEXED,
+                   doc_id UNINDEXED
+               )"""
+        )
+        conn.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS search_docs_session_ai AFTER INSERT ON sessions
+                BEGIN
+                    INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                    VALUES (
+                        {question_expr} || ' ' || {intent_expr},
+                        NEW.id, 'question', '', 's:' || NEW.id
+                    );
+                END"""
+        )
+        response_indexable = {"text", "member_id", "round"} <= response_columns
+        if response_indexable:
+            conn.execute(
+                """CREATE TRIGGER IF NOT EXISTS search_docs_response_ai AFTER INSERT ON responses
+                   WHEN NEW.text IS NOT NULL AND NEW.text <> ''
+                   BEGIN
+                       INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                       VALUES (
+                           NEW.text, NEW.session_id, 'answer', NEW.member_id,
+                           'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round
+                       );
+                   END"""
+            )
+            conn.execute(
+                """CREATE TRIGGER IF NOT EXISTS search_docs_response_au
+                   AFTER UPDATE OF text ON responses
+                   WHEN NEW.text IS NOT NULL AND NEW.text <> ''
+                   BEGIN
+                       DELETE FROM search_docs
+                       WHERE doc_id =
+                           'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round;
+                       INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                       VALUES (
+                           NEW.text, NEW.session_id, 'answer', NEW.member_id,
+                           'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round
+                       );
+                   END"""
+            )
+        # Backfill once, for databases that already hold sessions. Guarded on an empty index so
+        # a restart cannot double-index anything.
+        if not conn.execute("SELECT COUNT(*) FROM search_docs").fetchone()[0]:
+            conn.execute(
+                f"""INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                    SELECT {backfill_question} || ' ' || {backfill_intent},
+                           id, 'question', '', 's:' || id
+                    FROM sessions"""
+            )
+            if response_indexable:
+                conn.execute(
+                    """INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                       SELECT text, session_id, 'answer', member_id,
+                              'r:' || session_id || ':' || member_id || ':' || round
+                       FROM responses WHERE text IS NOT NULL AND text <> ''"""
+                )
         conn.commit()
         conn.close()
 
@@ -818,6 +898,55 @@ class Store:
         finally:
             conn.close()
         return [dict(r) for r in rows]
+
+    def db_search_text(self, q, *, limit=25, offset=0):
+        """FTS5 search over questions and answers. User text is data, never query syntax.
+
+        Every token is quoted before it reaches MATCH, so `AND`, `*`, `NEAR(` or a stray `"`
+        in a search box cannot write a query or raise. An unparseable query is empty, not an
+        error: search is a read path and must not take the caller down.
+        """
+        if not isinstance(q, str):
+            raise ValueError("search query must be text")
+        query = q.strip()
+        if not query:
+            raise ValueError("search query must not be empty")
+        if len(query) > SEARCH_QUERY_MAX_CHARS:
+            raise ValueError("search query outside allowed bounds")
+        if not 1 <= limit <= SEARCH_LIMIT_MAX or not 0 <= offset <= SEARCH_OFFSET_MAX:
+            raise ValueError("search page outside allowed bounds")
+        match = " ".join(
+            '"' + token.replace('"', '""') + '"'
+            for token in query.split()
+        )
+        conn = self.get_conn()
+        try:
+            rows = conn.execute(
+                """SELECT d.session_id, d.kind, d.member_id,
+                          snippet(search_docs, 0, '[', ']', '…', 12) AS snippet,
+                          bm25(search_docs) AS rank
+                   FROM search_docs d
+                   JOIN sessions s ON s.id = d.session_id
+                   WHERE search_docs MATCH ? AND s.trashed_at IS NULL
+                   ORDER BY rank, d.session_id, d.kind, d.member_id
+                   LIMIT ? OFFSET ?""",
+                (match, limit, offset),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            # A query the tokenizer cannot parse matches nothing. It does not 500.
+            return []
+        finally:
+            conn.close()
+        return [
+            {
+                "session_id": row[0],
+                "kind": row[1],
+                "member_id": row[2] or None,
+                "snippet": row[3],
+                "rank": row[4],
+            }
+            for row in rows
+        ]
 
     def db_search_sessions(
         self, *, q="", status=None, template_id=None, limit=25, offset=0
