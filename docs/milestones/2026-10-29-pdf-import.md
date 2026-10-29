@@ -50,6 +50,29 @@ agora/pdf.py
    would reject *after* a successful extraction; stripping them is the importer's job, not the
    boundary's. Nothing here loosens a security allowlist to make an import fit.
 
+## Resource bounds (added after review)
+
+The byte cap bounds the input, not the work the input can demand. A 10 KiB PDF can contain a
+compressed stream that decompresses to hundreds of megabytes, which is what happened: extraction
+peaked at **349 MB RSS** before the refusal fired. Bounding bytes and calling it bound work was a
+claim the code did not support.
+
+1. **Extraction runs in a separate worker process** with a memory ceiling and a wall-clock
+   deadline, so a decompression bomb is killed rather than merely refused afterwards. The parent
+   refuses with a stable reason; it never inherits the damage.
+2. **Pages are capped** before extraction begins, so a document that declares a million pages is
+   refused without walking them.
+3. **Malformed structure is refused**, not tolerated: the parser runs in strict mode, because a
+   file missing `endobj` that still yields "most" of its text is a truncated document reported as
+   a complete one.
+4. **A page that cannot be read refuses the document.** Partial success is the failure mode this
+   whole contract exists to prevent: half a document silently becomes the whole record.
+5. **A missing text layer is a refusal** (unchanged), and **JBIG2 is refused before parsing**:
+   that codec can invoke an external decoder and write temporary files, which violates the
+   no-writes, no-decoding-off-the-machine rule.
+6. **Parser diagnostics are silenced.** A parser warning must never carry document content or
+   internal detail into a log or an error message.
+
 ## Dependency
 
 One addition: `pypdf` (pure Python, no system libraries, pinned in `requirements.txt`). Chosen
