@@ -36,9 +36,26 @@ customisation.
   answers.json       required, per-member answer text and selection status
   sources.json       required, source identity and passage text (may be empty)
   citations.json     required, every citation_report, each stored verbatim
+  ballots.json       required, the peer ballots and tally behind the selection
   answer.md          required, the peer-selected answer with its ballot basis
   README.txt         required, plain-language limits, generated last
 ```
+
+## What `ballots.json` carries
+
+A bundle that says "this answer won" without the ballots is an assertion, not evidence. The
+recipient must be able to recompute the selection from the artifact alone.
+
+```json
+{"ballot_version": 1, "eligible_candidate_ids": ["herald", "scholar", "seer"],
+ "matrix": {"herald": ["herald", "scholar"], "…": ["…"]},
+ "plurality": {"herald": 1, "seer": 2}, "leader": "seer", "n_voters": 3,
+ "consensus": "clear", "human_vote_present": false}
+```
+
+The writer copies `leader`, `consensus`, `matrix` and `plurality` from `aggregate_rankings` for
+the same ballot data it used to choose `answer.md`. If those two disagree the bundle is
+inconsistent, and the reader must refuse rather than pick one.
 
 ## What `answer.md` is — and is not
 
@@ -97,6 +114,14 @@ is the highest `version` across the reports, or `null` when there are none.
   "files": {"session.json": "<sha256 hex>", "…": "…"}
 }
 ```
+
+Counts are **derived from the artifacts, never assumed from a shape**: `members` is the number
+of distinct member ids in `answers.json`; `answers` the number of response rows; `sources` the
+number of sources; `citations` the total number of `items` across every report in
+`citations.json`. `citation_report_version` is the highest `version` across those reports, or
+`null` when there are none. A manifest reporting zero citations while `citations.json` carries
+resolved items is a defect, not a rounding choice — it is the exact misrepresentation this
+artifact exists to prevent.
 
 - `files` covers every file in the directory **except `manifest.json` itself**.
 - Hashes are SHA-256 over exact bytes, lowercase hex.
@@ -177,7 +202,10 @@ M6 is done when, on a machine with no Agora database:
 1. `read_bundle` succeeds on a bundle produced elsewhere;
 2. every citation in `citations.json` is either resolved with a passage span present in
    `sources.json`, or explicitly counted as unresolved/invalid by the report — no silent drops;
-3. tampering with any file makes `read_bundle` raise;
+3. tampering with any **hashed** file makes `read_bundle` raise. Manifest metadata is not
+   hashed and no signature exists, so a bundle detects altered content, not an altered
+   manifest: an attacker who rewrites a file *and* its manifest entry is outside this
+   threat model, and the artifact must say so rather than imply otherwise;
 4. the manifest still says `mechanical_only: true` / `claim_support: not_evaluated`.
 
 Criterion 2 is the one that matters. If the bundle only opens next to the original database,

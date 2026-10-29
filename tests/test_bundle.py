@@ -18,6 +18,25 @@ from pathlib import Path
 import pytest
 
 from agora.bundle import BUNDLE_VERSION, BundleError, read_bundle, write_bundle
+from agora.voting import aggregate_rankings
+
+
+def _ballots():
+    aggregation = aggregate_rankings(
+        {"m2": ["m1", "m3"], "m3": ["m1", "m2"]}, ["m1", "m2", "m3"])
+    return {
+        "ballot_version": 1,
+        "eligible_candidate_ids": ["m1", "m2", "m3"],
+        "matrix": aggregation["matrix"],
+        "plurality": aggregation["plurality"],
+        "leader": aggregation["leader"],
+        "n_voters": aggregation["n_voters"],
+        "consensus": aggregation["consensus"],
+        "human_vote_present": False,
+    }
+
+
+ANSWER_TEXT = "The filing was late. [src_0123456789abcdef:L1-L3]"
 
 
 @pytest.fixture
@@ -32,8 +51,8 @@ def bundle_input():
         },
         "answers": {
             "answers": [
-                {"member_id": "m1", "selected": True, "text": "The filing was late. [src_0123456789abcdef:L1-L3]"},
-                {"member_id": "m2", "selected": False, "text": "It was on time."},
+                {"member_id": "m1", "member_name": "member-m1", "round": 1, "selected": True, "text": ANSWER_TEXT},
+                {"member_id": "m2", "member_name": "member-m2", "round": 1, "selected": False, "text": "It was on time."},
             ]
         },
         "sources": {
@@ -46,17 +65,34 @@ def bundle_input():
             ]
         },
         "citations": {
-            "version": 1,
-            "mechanical_only": True,
-            "status": "resolved",
-            "answer_status": "complete",
-            "answer_sha256": "0" * 64,
-            "resolved_count": 1,
-            "invalid_count": 0,
-            "limit_exceeded": False,
-            "items": [{"source_id": "src_0123456789abcdef", "first": 1, "last": 3, "status": "resolved"}],
+            "reports": [
+                {
+                    "member_id": "m1",
+                    "round": 1,
+                    "report": {
+                        "version": 1,
+                        "mechanical_only": True,
+                        "status": "resolved",
+                        "answer_status": "completed",
+                        "answer_sha256": "0" * 64,
+                        "resolved_count": 1,
+                        "invalid_count": 0,
+                        "limit_exceeded": False,
+                        "items": [{"source_id": "src_0123456789abcdef", "first": 1,
+                                   "last": 3, "status": "resolved"}],
+                    },
+                }
+            ]
         },
-        "answer_markdown": "# Council answer\n\nThe filing was late.\n",
+        # Derived, not invented: the writer refuses a ballots block that disagrees with
+        # peer ballot aggregation, so the fixture must be what aggregation actually returns.
+        "ballots": _ballots(),
+        "answer_markdown": (
+            "# Answer selected by peer ballot\n\n"
+            "Selected: member-m1 (m1), round 1\n"
+            "Ballot: 2 of 2 first-choice votes \u00b7 consensus: clear\n\n"
+            + ANSWER_TEXT
+        ),
     }
 
 
@@ -77,6 +113,7 @@ def test_round_trip_returns_the_supplied_artifacts(bundle_input, tmp_path):
     assert bundle["answers"] == bundle_input["answers"]
     assert bundle["sources"] == bundle_input["sources"]
     assert bundle["citations"] == bundle_input["citations"]
+    assert bundle["ballots"] == bundle_input["ballots"]
     assert bundle["answer_markdown"] == bundle_input["answer_markdown"]
 
 
@@ -97,7 +134,8 @@ def test_manifest_states_its_own_limits(bundle_input, tmp_path):
 
     assert manifest["mechanical_only"] is True
     assert manifest["claim_support"] == "not_evaluated"
-    assert manifest["citation_report_version"] == bundle_input["citations"]["version"]
+    report_versions = [r["report"]["version"] for r in bundle_input["citations"]["reports"]]
+    assert manifest["citation_report_version"] == max(report_versions)
 
 
 def test_tampering_any_file_is_refused(bundle_input, tmp_path):

@@ -6,11 +6,12 @@ import json as _json
 from pathlib import Path as _Path
 
 from .provenance import ENGINE_VERSION as _ENGINE_VERSION
+from .voting import aggregate_rankings as _aggregate_rankings
 
 __all__ = ["BUNDLE_VERSION", "BundleError", "write_bundle", "read_bundle"]
 
 BUNDLE_VERSION = "agora-evidence-bundle-1"
-_JSON_NAMES = ("session", "answers", "sources", "citations")
+_JSON_NAMES = ("session", "answers", "sources", "citations", "ballots")
 _REQUIRED_FILES = {name + ".json" for name in _JSON_NAMES} | {
     "answer.md", "README.txt"
 }
@@ -18,7 +19,7 @@ _INPUT_KEYS = set(_JSON_NAMES) | {"answer_markdown"}
 _README = (
     "Agora evidence bundle\n\n"
     "This directory contains the session, member answers, source passages, "
-    "citation report, and council answer. manifest.json records SHA-256 hashes "
+    "citation reports, peer ballots, and selected answer. manifest.json records SHA-256 hashes "
     "of every other file, over their exact bytes.\n\n"
     "Verification is mechanical only. Consensus is not truth. Mechanical "
     "citation resolution does not establish claim support. Answer correctness, "
@@ -66,9 +67,90 @@ def _parse_object(data, name):
     return value
 
 
-def _count(container, key):
-    value = container.get(key, [])
-    return len(value) if isinstance(value, (list, dict)) else 0
+def _artifact_metadata(artifacts):
+    answers = artifacts["answers"].get("answers", [])
+    sources = artifacts["sources"].get("sources", [])
+    reports = artifacts["citations"].get("reports", [])
+    if artifacts["citations"] and "reports" not in artifacts["citations"]:
+        raise BundleError("citations.json must contain the reports wrapper")
+    if not all(isinstance(rows, list) for rows in (answers, sources, reports)):
+        raise BundleError("Invalid answers, sources, or citation reports: expected lists")
+    members = set()
+    for answer in answers:
+        if not isinstance(answer, dict) or not isinstance(answer.get("member_id"), str):
+            raise BundleError("Invalid answer: missing member_id")
+        members.add(answer["member_id"])
+    versions = []
+    citation_count = 0
+    for entry in reports:
+        if not isinstance(entry, dict) or not isinstance(entry.get("report"), dict):
+            raise BundleError("Invalid citation report entry")
+        report = entry["report"]
+        if type(report.get("version")) is not int or report["version"] < 1:
+            raise BundleError("Invalid citation report version")
+        if not isinstance(report.get("items"), list):
+            raise BundleError("Invalid citation report items")
+        versions.append(report["version"])
+        citation_count += len(report["items"])
+    return {
+        "members": len(members),
+        "answers": len(answers),
+        "sources": len(sources),
+        "citations": citation_count,
+    }, max(versions, default=None)
+
+
+def _validate_ballots(artifacts):
+    ballots = artifacts["ballots"]
+    required = {
+        "ballot_version", "eligible_candidate_ids", "matrix", "plurality",
+        "leader", "n_voters", "consensus", "human_vote_present",
+    }
+    if not required <= ballots.keys():
+        raise BundleError("ballots.json is missing required fields")
+    eligible = ballots["eligible_candidate_ids"]
+    if (
+        type(ballots["ballot_version"]) is not int
+        or ballots["ballot_version"] != 1
+        or type(ballots["human_vote_present"]) is not bool
+        or not isinstance(eligible, list)
+        or not all(isinstance(member, str) and member for member in eligible)
+        or not isinstance(ballots["matrix"], dict)
+        or type(ballots["n_voters"]) is not int
+        or not isinstance(ballots["plurality"], dict)
+        or not all(type(count) is int for count in ballots["plurality"].values())
+    ):
+        raise BundleError("Invalid ballots.json version, eligibility, matrix, or human flag")
+    aggregate = _aggregate_rankings(ballots["matrix"], eligible)
+    for key in ("matrix", "plurality", "leader", "n_voters", "consensus"):
+        if ballots[key] != aggregate[key]:
+            raise BundleError(f"ballots.json {key} disagrees with peer ballot aggregation")
+    if aggregate["consensus"] != "clear":
+        raise BundleError("ballots.json peer consensus must be clear")
+    matches = [
+        answer for answer in artifacts["answers"].get("answers", [])
+        if answer.get("member_id") == aggregate["leader"]
+        and type(answer.get("round")) is int and answer["round"] == 1
+    ]
+    if len(matches) != 1:
+        raise BundleError("Ballot leader must have exactly one round-1 answer")
+    selected = matches[0]
+    if (
+        not isinstance(selected.get("member_name"), str)
+        or not selected["member_name"]
+        or not isinstance(selected.get("text"), str)
+    ):
+        raise BundleError("Selected answer is missing member_name or text")
+    leader = aggregate["leader"]
+    expected = (
+        "# Answer selected by peer ballot\n\n"
+        f"Selected: {selected['member_name']} ({leader}), round 1\n"
+        f"Ballot: {aggregate['plurality'][leader]} of {aggregate['n_voters']} "
+        "first-choice votes · consensus: clear\n\n"
+        + selected["text"]
+    )
+    if artifacts["answer_markdown"] != expected:
+        raise BundleError("answer.md disagrees with ballots.json or the selected answer")
 
 
 def write_bundle(bundle_input: dict, out_dir: _Path) -> _Path:
@@ -90,21 +172,23 @@ def write_bundle(bundle_input: dict, out_dir: _Path) -> _Path:
         }
         payloads["answer.md"] = bundle_input["answer_markdown"].encode("utf-8")
         payloads["README.txt"] = _README
+        artifacts = {
+            name: _parse_object(payloads[name + ".json"], name + ".json")
+            for name in _JSON_NAMES
+        }
+        artifacts["answer_markdown"] = bundle_input["answer_markdown"]
+        counts, citation_report_version = _artifact_metadata(artifacts)
+        _validate_ballots(artifacts)
         manifest = {
             "bundle_version": BUNDLE_VERSION,
             "created_at": _datetime.datetime.now(_datetime.timezone.utc).isoformat(),
             "session_id": bundle_input["session"].get("id"),
             "engine_version": _ENGINE_VERSION,
             "provenance_schema_version": 1,
-            "citation_report_version": bundle_input["citations"].get("version"),
+            "citation_report_version": citation_report_version,
             "mechanical_only": True,
             "claim_support": "not_evaluated",
-            "counts": {
-                "members": _count(bundle_input["session"], "members"),
-                "answers": _count(bundle_input["answers"], "answers"),
-                "sources": _count(bundle_input["sources"], "sources"),
-                "citations": _count(bundle_input["citations"], "items"),
-            },
+            "counts": counts,
             "files": {
                 name: _hashlib.sha256(data).hexdigest()
                 for name, data in payloads.items()
@@ -194,6 +278,12 @@ def read_bundle(path):
             result["answer_markdown"] = payloads["answer.md"].decode("utf-8")
         except UnicodeError as exc:
             raise BundleError(f"Invalid answer.md encoding: {exc}") from exc
+        counts, citation_report_version = _artifact_metadata(result)
+        if manifest.get("counts") != counts:
+            raise BundleError("Manifest counts disagree with the artifacts")
+        if manifest.get("citation_report_version") != citation_report_version:
+            raise BundleError("Manifest citation_report_version disagrees with the reports")
+        _validate_ballots(result)
         return result
     except (OSError, ValueError, TypeError, RecursionError) as exc:
         if isinstance(exc, BundleError):

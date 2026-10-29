@@ -26,7 +26,7 @@ class _ReadOnlyStore(Store):
         return conn
 
 
-def _answer_markdown(data, summary):
+def _ballots(data, summary):
     if not isinstance(summary, dict):
         raise BundleError("Missing peer ballot summary; no bundle written")
     eligible = data["eligible_candidate_ids"]
@@ -43,6 +43,21 @@ def _answer_markdown(data, summary):
         {voter: ranking for voter, ranking in rankings.items() if voter != "human"},
         eligible,
     )
+    return {
+        "ballot_version": summary["ballot_version"],
+        "eligible_candidate_ids": eligible,
+        "matrix": aggregate["matrix"],
+        "plurality": aggregate["plurality"],
+        "leader": aggregate["leader"],
+        "n_voters": aggregate["n_voters"],
+        "consensus": aggregate["consensus"],
+        "human_vote_present": summary["human_vote"] is not None or any(
+            vote["voter_id"] == "human" for vote in summary["legacy_votes"]
+        ),
+    }
+
+
+def _answer_markdown(data, aggregate):
     if aggregate["consensus"] != "clear":
         raise BundleError(
             f"Peer consensus is {aggregate['consensus']}; no bundle written"
@@ -77,7 +92,7 @@ def _answer_markdown(data, summary):
     )
 
 
-def _bundle_input(data, answer_markdown):
+def _bundle_input(data, answer_markdown, ballots):
     if not isinstance(data["id"], str) or not data["id"]:
         raise BundleError("Missing session id; no bundle written")
     fields = (
@@ -104,6 +119,7 @@ def _bundle_input(data, answer_markdown):
             ]
         },
         "answer_markdown": answer_markdown,
+        "ballots": ballots,
     }
 
 
@@ -129,7 +145,8 @@ def main(argv=None):
                 f"(status: {data['status']}); no bundle written"
             )
         summary = store.db_vote_summary(args.session)
-        bundle_input = _bundle_input(data, _answer_markdown(data, summary))
+        ballots = _ballots(data, summary)
+        bundle_input = _bundle_input(data, _answer_markdown(data, ballots), ballots)
         path = write_bundle(bundle_input, args.out)
     except sqlite3.Error as exc:
         parser.error(f"Cannot read session {args.session!r}: {exc}; no bundle written")
