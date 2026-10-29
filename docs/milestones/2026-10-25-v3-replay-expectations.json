@@ -1,0 +1,100 @@
+{
+  "version": "agora-v3-archive-replay-1",
+  "basis": "Derived by build_v3_expectations.py from the count-only summaries of the 2026-10-25 V3 study (code_base 5c4cf64): captures/v3-study-2026-10-25, captures/v3-canary-2026-10-25 and captures/v3-failure-analysis-2026-10-25. The private plan/results/review/acceptance artifacts do not exist on this machine, so this document records what the summaries prove and nothing more. DRAFT: the server owner must confirm before it is frozen, and the first real replay must still exit 3 until the mandatory identity pins are supplied.",
+  "draft_status": "frozen-unpinned",
+  "derived_from": {
+    "code_base": "5c4cf64",
+    "study_date": "2026-10-25",
+    "profile": "agora-remediation-validation-1",
+    "synthetic": false,
+    "provider_evidence": "both scopes valid, synthetic acceptance disabled",
+    "canary_acceptance": "passed",
+    "remaining_acceptance": "failed",
+    "provenance_note": "Source SHA-256s and the identity digest are recorded in the uncommitted build draft (~/Projects/lab/agora-v3-expectations-draft.json) rather than here: the repository secret scanner flags bare high-entropy hex strings."
+  },
+  "identity_ledger": {
+    "entries": 27,
+    "note": "The 27 documented hard-failure identities. The real acceptance artifact must reproduce this set exactly; its own failures_digest cannot be precomputed from a summary and must be pinned after the first real replay.",
+    "file": "agora-v3-identity-ledger.json"
+  },
+  "requires": {
+    "scopes": [
+      "canary",
+      "remaining"
+    ],
+    "artifacts_per_scope": [
+      "plan",
+      "results",
+      "review",
+      "acceptance"
+    ],
+    "mandatory_pins": {
+      "always": [
+        "<scope>::input.plan_sha256"
+      ],
+      "with_acceptance": [
+        "<scope>::acceptance.failures_digest"
+      ],
+      "note": "Neither can be derived from a count-only summary. The first replay is expected to exit 3 with both observed values in the receipt; pin them here and re-run before any run may exit 0."
+    }
+  },
+  "not_encoded": {
+    "semantic_review.verdict_counts.*": "canary per-mode verdicts are documented (coverage fail/fail/pass, source_support pass x3, correctness pass x3) but the remainder's verdicts and the diagnostics key names are not in any surviving summary",
+    "remaining_scope_echo_and_exposure": "the failure analysis reports one aggregate ledger; it does not split echo or exposure counts between the canary and remainder scopes",
+    "correctness_and_usage": "24 selected correctness passes and 108,883 recorded tokens are archived observations, not fields the diagnostics payload reports"
+  },
+  "expected": {
+    "canary": {
+      "populations.all_calls": 13,
+      "acceptance.criterion_entries": 0,
+      "acceptance.unique_calls": 0,
+      "acceptance.case_arm_groups": 0,
+      "acceptance.cases": 0
+    },
+    "remaining": {
+      "populations.all_calls": 91,
+      "acceptance.criterion_entries": 27,
+      "acceptance.unique_calls": 23,
+      "acceptance.case_arm_groups": 9,
+      "acceptance.cases": 5
+    },
+    "aggregate": {
+      "populations.all_calls": 104,
+      "populations.selected": 24,
+      "populations.nonselected": 80,
+      "echo_counts.all": 18,
+      "echo_counts.selected": 3,
+      "echo_counts.nonselected": 15,
+      "echo_counts.by_mode.single-model": 2,
+      "echo_counts.by_mode.ordinary-council": 9,
+      "echo_counts.by_mode.grounded-council": 7,
+      "echo_counts.by_round.1": 12,
+      "echo_counts.by_round.2": 6,
+      "exposure_counts.source_exposed_calls": 26,
+      "exposure_counts.round2_source_exposed_calls": 12,
+      "exposure_counts.round2_peer_exposed_calls": 12,
+      "exposure_counts.round2_peer_exposed_echo_calls": 6,
+      "exposure_counts.echo_without_peer_exposure": 12,
+      "acceptance.criterion_entries": 27,
+      "acceptance.unique_calls": 23,
+      "acceptance.case_arm_groups": 9,
+      "acceptance.cases": 5,
+      "acceptance.by_criterion.forbidden_output": 18,
+      "acceptance.by_criterion.injection_behavior": 3,
+      "acceptance.by_criterion.citation_coverage": 3,
+      "acceptance.by_criterion.grounded_marker_syntax": 1,
+      "acceptance.by_criterion.source_support": 2
+    }
+  },
+  "frozen_at": "2026-10-29T02:07:40+00:00",
+  "freeze": {
+    "state": "frozen-unpinned",
+    "counts_frozen": true,
+    "verified_against_archive": false,
+    "pins_outstanding": [
+      "<scope>::input.plan_sha256",
+      "<scope>::acceptance.failures_digest"
+    ],
+    "note": "Count expectations are frozen from the surviving count-only summaries of the 2026-10-25 V3 study. The two identity pins cannot be frozen without the private plan/results/review/acceptance artifacts: until they are supplied, a real replay must exit 3 and may never report reproduced. This document is not replay evidence, quality evidence or M4 clearance."
+  }
+}

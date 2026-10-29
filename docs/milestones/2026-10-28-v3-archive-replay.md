@@ -86,6 +86,20 @@ for a digest and 64 for an artifact hash; counts stay integers.
 The first replay against a new archive is therefore expected to exit 3 with the
 observed pins in the receipt: pin them, re-run, and only then can it exit 0.
 
+The count expectations derived from the surviving summaries are frozen as
+[2026-10-25-v3-replay-expectations.json](2026-10-25-v3-replay-expectations.json)
+(`frozen-unpinned`, 35 paths), with the 27 documented hard-failure identities in
+[2026-10-25-v3-failure-identities.json](2026-10-25-v3-failure-identities.json).
+`verified_against_archive` is false: the private artifacts do not exist on the build
+machine, so those identities are what the real archive must reproduce, not a replay
+that happened. Both files are regenerable from the three `captures/v3-*` summaries by
+`build_v3_expectations.py`, which asserts the arithmetic against the summaries' own
+totals rather than trusting a transcription. The builder also computes source SHA-256s
+and an identity digest; those stay in the uncommitted build draft because the
+repository secret scanner flags bare high-entropy hex strings, and a line-bound
+allowlist entry would break on every regeneration. The sources are in-repo, so the
+hashes remain recomputable from git history.
+
 The aggregation across two scopes sums only documented metadata using stable
 identities; it never recomputes an unregistered merged result or double-counts the
 shared plan. Disjointness is enforced on **executed call identities** and on results
