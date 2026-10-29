@@ -341,11 +341,20 @@ class Store:
                     FROM sessions"""
             )
             if response_indexable:
+                # Only the newest row per answer is indexed. The legacy write path could
+                # leave two rows for one (session, member, round); rebuilding from all of them
+                # would restore a superseded text alongside the current one, so the repair
+                # would reintroduce the very drift it exists to fix.
                 conn.execute(
                     """INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
-                       SELECT text, session_id, 'answer', member_id, round,
-                              'r:' || session_id || ':' || member_id || ':' || round
-                       FROM responses WHERE text IS NOT NULL AND text <> ''"""
+                       SELECT r.text, r.session_id, 'answer', r.member_id, r.round,
+                              'r:' || r.session_id || ':' || r.member_id || ':' || r.round
+                       FROM responses r
+                       WHERE r.text IS NOT NULL AND r.text <> ''
+                         AND r.id = (SELECT MAX(x.id) FROM responses x
+                                     WHERE x.session_id = r.session_id
+                                       AND x.member_id = r.member_id
+                                       AND x.round = r.round)"""
                 )
             conn.execute("DELETE FROM search_docs_meta")
             conn.execute(

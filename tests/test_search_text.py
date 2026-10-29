@@ -290,3 +290,31 @@ def test_one_document_per_answer_even_if_the_table_holds_two_rows(tmp_path):
 
     assert store.db_search_text("firstcanary") == [], "stale duplicate document survived"
     assert len(store.db_search_text("secondcanary")) == 1
+
+
+def test_a_rebuild_does_not_resurrect_superseded_duplicate_rows(tmp_path):
+    """The repair must not reintroduce drift: two rows for one answer means the newest wins."""
+    store = _store(tmp_path)
+    store.db_begin_session("sess-dup2", "Question")
+    store.db_save_response("sess-dup2", "herald", "The Herald", 1, "olderdraft text", 1.0, 10, 0)
+    store.db_save_response("sess-dup2", "herald", "The Herald", 1, "newestfinal text", 1.0, 10, 0)
+
+    conn = store.get_conn()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("DELETE FROM search_docs_meta")   # force the migration/repair path
+        conn.commit()
+    finally:
+        conn.close()
+    store.db_init()
+
+    assert store.db_search_text("olderdraft") == [], "rebuild restored a superseded answer"
+    assert len(store.db_search_text("newestfinal")) == 1
+    conn = store.get_conn()
+    try:
+        dupes = conn.execute(
+            "SELECT doc_id, COUNT(*) c FROM search_docs GROUP BY doc_id HAVING c > 1"
+        ).fetchall()
+    finally:
+        conn.close()
+    assert dupes == [], f"duplicate document ids after rebuild: {dupes}"
