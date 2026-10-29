@@ -123,3 +123,101 @@ def test_bounds_are_enforced(tmp_path):
         store.db_search_text("notable", limit=51)
     with pytest.raises(ValueError):
         store.db_search_text("notable", offset=-1)
+
+
+# --- regressions for the four drifts found in adversarial review -------------------------
+# The first version only watched INSERTs, so the index could quietly disagree with the tables
+# it claims to describe. Each case below failed before the triggers covered it.
+
+
+def _docs(store, where="1=1", params=()):
+    conn = store.get_conn()
+    try:
+        return conn.execute(f"SELECT doc_id FROM search_docs WHERE {where}", params).fetchall()
+    finally:
+        conn.close()
+
+
+def test_intent_written_after_insert_is_searchable(tmp_path):
+    """db_checkpoint_run updates sessions.intent on a row that already exists."""
+    store = _store(tmp_path)
+    _seed(store, "sess-intent", "Vague opening question", "an answer")
+    conn = store.get_conn()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("UPDATE sessions SET intent=? WHERE id=?",
+                     ("classify this as a compliance deadline question", "sess-intent"))
+        conn.commit()
+    finally:
+        conn.close()
+    assert any(r["kind"] == "question" for r in store.db_search_text("compliance"))
+
+
+def test_blanking_answer_text_removes_it_from_the_index(tmp_path):
+    store = _store(tmp_path)
+    _seed(store, "sess-blank", "Question", "the ephemeral wording")
+    assert store.db_search_text("ephemeral")
+    conn = store.get_conn()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("UPDATE responses SET text='' WHERE session_id=?", ("sess-blank",))
+        conn.commit()
+    finally:
+        conn.close()
+    assert store.db_search_text("ephemeral") == [], "stale document survived a blanked answer"
+
+
+def test_deleting_a_response_removes_its_document(tmp_path):
+    store = _store(tmp_path)
+    _seed(store, "sess-del", "Question", "the retractable wording")
+    assert store.db_search_text("retractable")
+    conn = store.get_conn()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("DELETE FROM responses WHERE session_id=?", ("sess-del",))
+        conn.commit()
+    finally:
+        conn.close()
+    assert store.db_search_text("retractable") == []
+
+
+def test_deleting_a_session_removes_every_document(tmp_path):
+    store = _store(tmp_path)
+    _seed(store, "sess-gone", "vanishing question", "vanishing answer")
+    assert store.db_search_text("vanishing")
+    conn = store.get_conn()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("DELETE FROM responses WHERE session_id=?", ("sess-gone",))
+        conn.execute("DELETE FROM sessions WHERE id=?", ("sess-gone",))
+        conn.commit()
+    finally:
+        conn.close()
+    assert store.db_search_text("vanishing") == []
+
+
+def test_a_partially_populated_index_is_repaired_not_trusted(tmp_path):
+    """A crash mid-backfill, a restore, or an older index leaves rows but loses documents."""
+    store = _store(tmp_path)
+    _seed(store, "sess-repair", "repairable question", "repairable answer")
+    conn = store.get_conn()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("DELETE FROM search_docs WHERE kind='answer'")   # partial index
+        conn.execute("DELETE FROM search_docs_meta")                  # older database
+        conn.commit()
+    finally:
+        conn.close()
+    assert store.db_search_text("repairable answer") == []
+    store.db_init()  # startup repair
+    kinds = {r["kind"] for r in store.db_search_text("repairable")}
+    assert kinds == {"question", "answer"}, kinds
+
+
+def test_repeated_startup_does_not_duplicate_documents(tmp_path):
+    store = _store(tmp_path)
+    _seed(store, "sess-twice", "counting question", "counting answer")
+    before = len(_docs(store))
+    store.db_init()
+    store.db_init()
+    assert len(_docs(store)) == before

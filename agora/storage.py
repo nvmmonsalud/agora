@@ -30,6 +30,7 @@ class BallotError(Exception):
         self.headers = None
 
 
+SEARCH_INDEX_VERSION = 2
 SEARCH_QUERY_MAX_CHARS = 200
 SEARCH_LIMIT_MAX = 50
 SEARCH_OFFSET_MAX = 10000
@@ -202,18 +203,26 @@ class Store:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_sessions_history ON sessions(created_at DESC,id DESC)"
         )
-        # Full-text search over questions and answers. The triggers keep this a cache of the
-        # tables, so no write path has to remember to index anything, and an index can never
-        # drift from the rows it claims to describe.
+        # Full-text search over questions and answers.
+        #
+        # The index is a cache of the tables and every mutation that can change indexed text
+        # has a trigger: session insert/update/delete, response insert/update/delete. Review
+        # caught three drifts in a version that only watched inserts, so each path is covered
+        # here explicitly:
+        #   - db_checkpoint_run updates sessions.intent after the row exists;
+        #   - a response whose text is blanked would otherwise keep its stale document, because
+        #     a WHEN guard on the update trigger also skips the delete;
+        #   - deletions left orphaned documents behind entirely.
         #
         # Older databases predate `intent` and the newer response columns, so every expression
-        # below is composed from what this database actually has rather than assumed.
+        # and every trigger is composed from what this database actually has.
         session_columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
         response_columns = {row[1] for row in conn.execute("PRAGMA table_info(responses)")}
-        question_expr = "COALESCE(NEW.question, '')" if "question" in session_columns else "''"
-        intent_expr = "COALESCE(NEW.intent, '')" if "intent" in session_columns else "''"
-        backfill_question = "COALESCE(question, '')" if "question" in session_columns else "''"
-        backfill_intent = "COALESCE(intent, '')" if "intent" in session_columns else "''"
+        question_new = "COALESCE(NEW.question, '')" if "question" in session_columns else "''"
+        intent_new = "COALESCE(NEW.intent, '')" if "intent" in session_columns else "''"
+        question_row = "COALESCE(question, '')" if "question" in session_columns else "''"
+        intent_row = "COALESCE(intent, '')" if "intent" in session_columns else "''"
+
         conn.execute(
             """CREATE VIRTUAL TABLE IF NOT EXISTS search_docs USING fts5(
                    text,
@@ -223,60 +232,112 @@ class Store:
                    doc_id UNINDEXED
                )"""
         )
+
         conn.execute(
             f"""CREATE TRIGGER IF NOT EXISTS search_docs_session_ai AFTER INSERT ON sessions
                 BEGIN
                     INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
                     VALUES (
-                        {question_expr} || ' ' || {intent_expr},
+                        {question_new} || ' ' || {intent_new},
                         NEW.id, 'question', '', 's:' || NEW.id
                     );
                 END"""
         )
-        response_indexable = {"text", "member_id", "round"} <= response_columns
-        if response_indexable:
+        session_text_columns = [c for c in ("question", "intent") if c in session_columns]
+        if session_text_columns:
             conn.execute(
-                """CREATE TRIGGER IF NOT EXISTS search_docs_response_ai AFTER INSERT ON responses
-                   WHEN NEW.text IS NOT NULL AND NEW.text <> ''
-                   BEGIN
-                       INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
-                       VALUES (
-                           NEW.text, NEW.session_id, 'answer', NEW.member_id,
-                           'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round
-                       );
-                   END"""
+                f"""CREATE TRIGGER IF NOT EXISTS search_docs_session_au
+                    AFTER UPDATE OF {", ".join(session_text_columns)} ON sessions
+                    BEGIN
+                        DELETE FROM search_docs WHERE doc_id = 's:' || NEW.id;
+                        INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                        VALUES (
+                            {question_new} || ' ' || {intent_new},
+                            NEW.id, 'question', '', 's:' || NEW.id
+                        );
+                    END"""
+            )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS search_docs_session_ad AFTER DELETE ON sessions
+               BEGIN
+                   DELETE FROM search_docs
+                   WHERE session_id = OLD.id;
+               END"""
+        )
+
+        if {"text", "member_id", "round"} <= response_columns:
+            response_doc_id = (
+                "'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round"
             )
             conn.execute(
-                """CREATE TRIGGER IF NOT EXISTS search_docs_response_au
+                f"""CREATE TRIGGER IF NOT EXISTS search_docs_response_ai
+                    AFTER INSERT ON responses
+                    WHEN NEW.text IS NOT NULL AND NEW.text <> ''
+                    BEGIN
+                        INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                        VALUES (
+                            NEW.text, NEW.session_id, 'answer', NEW.member_id,
+                            {response_doc_id}
+                        );
+                    END"""
+            )
+            # Delete and insert are separate triggers on purpose: a single trigger with a
+            # WHEN guard skips the delete too, which is how blanked text stayed searchable.
+            conn.execute(
+                """CREATE TRIGGER IF NOT EXISTS search_docs_response_au_clear
                    AFTER UPDATE OF text ON responses
-                   WHEN NEW.text IS NOT NULL AND NEW.text <> ''
                    BEGIN
                        DELETE FROM search_docs
-                       WHERE doc_id =
-                           'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round;
-                       INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
-                       VALUES (
-                           NEW.text, NEW.session_id, 'answer', NEW.member_id,
-                           'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round
-                       );
+                       WHERE doc_id = 'r:' || NEW.session_id || ':' || NEW.member_id
+                                     || ':' || NEW.round;
                    END"""
             )
-        # Backfill once, for databases that already hold sessions. Guarded on an empty index so
-        # a restart cannot double-index anything.
-        if not conn.execute("SELECT COUNT(*) FROM search_docs").fetchone()[0]:
+            conn.execute(
+                f"""CREATE TRIGGER IF NOT EXISTS search_docs_response_au_set
+                    AFTER UPDATE OF text ON responses
+                    WHEN NEW.text IS NOT NULL AND NEW.text <> ''
+                    BEGIN
+                        INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                        VALUES (
+                            NEW.text, NEW.session_id, 'answer', NEW.member_id,
+                            {response_doc_id}
+                        );
+                    END"""
+            )
+            conn.execute(
+                """CREATE TRIGGER IF NOT EXISTS search_docs_response_ad
+                   AFTER DELETE ON responses
+                   BEGIN
+                       DELETE FROM search_docs
+                       WHERE doc_id = 'r:' || OLD.session_id || ':' || OLD.member_id
+                                     || ':' || OLD.round;
+                   END"""
+            )
+
+        # Repair is a rebuild, not a "fill if empty": a partially populated index (from a crash
+        # mid-backfill, a restore, or a schema change) is not empty, so the old guard would
+        # never fix it. The version marker makes the rebuild once-per-version and idempotent.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS search_docs_meta (version INTEGER NOT NULL)"
+        )
+        current = conn.execute("SELECT version FROM search_docs_meta").fetchone()
+        if current is None or current[0] != SEARCH_INDEX_VERSION:
+            conn.execute("DELETE FROM search_docs")
             conn.execute(
                 f"""INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
-                    SELECT {backfill_question} || ' ' || {backfill_intent},
+                    SELECT {question_row} || ' ' || {intent_row},
                            id, 'question', '', 's:' || id
                     FROM sessions"""
             )
-            if response_indexable:
+            if {"text", "member_id", "round"} <= response_columns:
                 conn.execute(
                     """INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
                        SELECT text, session_id, 'answer', member_id,
                               'r:' || session_id || ':' || member_id || ':' || round
                        FROM responses WHERE text IS NOT NULL AND text <> ''"""
                 )
+            conn.execute("DELETE FROM search_docs_meta")
+            conn.execute("INSERT INTO search_docs_meta(version) VALUES (?)", (SEARCH_INDEX_VERSION,))
         conn.commit()
         conn.close()
 
