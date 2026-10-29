@@ -30,7 +30,7 @@ class BallotError(Exception):
         self.headers = None
 
 
-SEARCH_INDEX_VERSION = 3
+SEARCH_INDEX_VERSION = 4
 SEARCH_QUERY_MAX_CHARS = 200
 SEARCH_LIMIT_MAX = 50
 SEARCH_OFFSET_MAX = 10000
@@ -235,8 +235,9 @@ class Store:
         if stale:
             for trigger in (
                 "search_docs_session_ai", "search_docs_session_au", "search_docs_session_ad",
-                "search_docs_response_ai", "search_docs_response_au_clear",
-                "search_docs_response_au_set", "search_docs_response_ad",
+                "search_docs_response_ai", "search_docs_response_au",
+                "search_docs_response_au_clear", "search_docs_response_au_set",
+                "search_docs_response_ad",
             ):
                 conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
             conn.execute("DROP TABLE IF EXISTS search_docs")
@@ -288,38 +289,38 @@ class Store:
                 "'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round"
             )
             conn.execute(
+                # Delete first as well: a document id is unique in the index even if the
+                # responses table holds more than one row for that key, so the index can never
+                # carry two texts for one answer.
                 f"""CREATE TRIGGER IF NOT EXISTS search_docs_response_ai
                     AFTER INSERT ON responses
-                    WHEN NEW.text IS NOT NULL AND NEW.text <> ''
                     BEGIN
+                        DELETE FROM search_docs
+                        WHERE doc_id = 'r:' || NEW.session_id || ':' || NEW.member_id
+                                      || ':' || NEW.round;
                         INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
-                        VALUES (
-                            NEW.text, NEW.session_id, 'answer', NEW.member_id, NEW.round,
-                            {response_doc_id}
-                        );
+                        SELECT NEW.text, NEW.session_id, 'answer', NEW.member_id, NEW.round,
+                               {response_doc_id}
+                        WHERE NEW.text IS NOT NULL AND NEW.text <> '';
                     END"""
             )
-            # Delete and insert are separate triggers on purpose: a single trigger with a
-            # WHEN guard skips the delete too, which is how blanked text stayed searchable.
+            # One trigger, not two. SQLite does not define the order in which multiple
+            # triggers on the same event fire, so an "au_clear" plus an "au_set" pair could
+            # insert and then delete the fresh document, making a canonical streamed answer
+            # unsearchable depending on the engine's choice. The delete and the conditional
+            # insert are ordered by being in the same BEGIN...END. The row is skipped rather
+            # than inserted-and-then-removed when the new text is blank.
             conn.execute(
-                """CREATE TRIGGER IF NOT EXISTS search_docs_response_au_clear
-                   AFTER UPDATE OF text ON responses
-                   BEGIN
-                       DELETE FROM search_docs
-                       WHERE doc_id = 'r:' || NEW.session_id || ':' || NEW.member_id
-                                     || ':' || NEW.round;
-                   END"""
-            )
-            conn.execute(
-                f"""CREATE TRIGGER IF NOT EXISTS search_docs_response_au_set
+                f"""CREATE TRIGGER IF NOT EXISTS search_docs_response_au
                     AFTER UPDATE OF text ON responses
-                    WHEN NEW.text IS NOT NULL AND NEW.text <> ''
                     BEGIN
+                        DELETE FROM search_docs
+                        WHERE doc_id = 'r:' || NEW.session_id || ':' || NEW.member_id
+                                      || ':' || NEW.round;
                         INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
-                        VALUES (
-                            NEW.text, NEW.session_id, 'answer', NEW.member_id, NEW.round,
-                            {response_doc_id}
-                        );
+                        SELECT NEW.text, NEW.session_id, 'answer', NEW.member_id, NEW.round,
+                               {response_doc_id}
+                        WHERE NEW.text IS NOT NULL AND NEW.text <> '';
                     END"""
             )
             conn.execute(

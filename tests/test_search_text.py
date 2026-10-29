@@ -256,3 +256,37 @@ def test_a_missing_index_is_a_fault_not_an_empty_result(tmp_path):
         conn.close()
     with pytest.raises(sqlite3.OperationalError):
         store.db_search_text("unremarkable")
+
+
+def test_an_updated_answer_replaces_its_document(tmp_path):
+    """The canonical path checkpoints a running answer and then completes it.
+
+    Two separate triggers on one event (clear + set) made this depend on an firing order
+    SQLite does not define: the set could land before the clear and the finished answer would
+    be deleted from the index. Order is now guaranteed by being inside one trigger body.
+    """
+    from agora.outcomes import MemberOutcome
+
+    store = _store(tmp_path)
+    store.db_begin_session("sess-upd", "Question")
+    store.db_save_member_outcome("sess-upd", 1, MemberOutcome(
+        member_id="herald", member_name="The Herald", status="running",
+        text="draftcanary partial", elapsed=0.5, tokens=5, tokens_estimated=False))
+    store.db_save_member_outcome("sess-upd", 1, MemberOutcome(
+        member_id="herald", member_name="The Herald", status="completed",
+        text="finalcanary answer", elapsed=1.0, tokens=12, tokens_estimated=False))
+
+    assert store.db_search_text("draftcanary") == [], "superseded draft is still searchable"
+    found = store.db_search_text("finalcanary")
+    assert len(found) == 1 and found[0]["round"] == 1
+
+
+def test_one_document_per_answer_even_if_the_table_holds_two_rows(tmp_path):
+    """The legacy write path can insert rather than update; the index must still hold one text."""
+    store = _store(tmp_path)
+    store.db_begin_session("sess-dup", "Question")
+    store.db_save_response("sess-dup", "herald", "The Herald", 1, "firstcanary text", 1.0, 10, 0)
+    store.db_save_response("sess-dup", "herald", "The Herald", 1, "secondcanary text", 1.2, 12, 0)
+
+    assert store.db_search_text("firstcanary") == [], "stale duplicate document survived"
+    assert len(store.db_search_text("secondcanary")) == 1
