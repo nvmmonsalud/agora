@@ -30,7 +30,7 @@ class BallotError(Exception):
         self.headers = None
 
 
-SEARCH_INDEX_VERSION = 4
+SEARCH_INDEX_VERSION = 5
 SEARCH_QUERY_MAX_CHARS = 200
 SEARCH_LIMIT_MAX = 50
 SEARCH_OFFSET_MAX = 10000
@@ -338,6 +338,9 @@ class Store:
                           AND x.text IS NOT NULL AND x.text <> '';
                     END"""
             )
+            # Deleting one row must not remove the answer if another row for it survives:
+            # the document is re-derived from the newest remaining row, and removed only when
+            # none is left. Deleting an older duplicate therefore leaves the newest indexed.
             conn.execute(
                 """CREATE TRIGGER IF NOT EXISTS search_docs_response_ad
                    AFTER DELETE ON responses
@@ -345,6 +348,18 @@ class Store:
                        DELETE FROM search_docs
                        WHERE doc_id = 'r:' || OLD.session_id || ':' || OLD.member_id
                                      || ':' || OLD.round;
+                       INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                       SELECT x.text, x.session_id, 'answer', x.member_id, x.round,
+                              'r:' || x.session_id || ':' || x.member_id || ':' || x.round
+                       FROM responses x
+                       WHERE x.session_id = OLD.session_id
+                         AND x.member_id = OLD.member_id
+                         AND x.round = OLD.round
+                         AND x.id = (SELECT MAX(y.id) FROM responses y
+                                     WHERE y.session_id = OLD.session_id
+                                       AND y.member_id = OLD.member_id
+                                       AND y.round = OLD.round)
+                         AND x.text IS NOT NULL AND x.text <> '';
                    END"""
             )
 

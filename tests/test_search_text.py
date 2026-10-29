@@ -362,3 +362,63 @@ def test_updating_an_older_duplicate_cannot_displace_the_newest(tmp_path):
     assert store.db_search_text("newcanary"), "newest answer disappeared after an older update"
     assert store.db_search_text("staleolder") == [], "an older duplicate became searchable"
     assert store.db_search_text("oldcanary") == []
+
+
+def test_deleting_an_older_duplicate_keeps_the_newest_indexed(tmp_path):
+    """A delete of a superseded row must not remove the answer that still exists."""
+    store = _store(tmp_path)
+    store.db_begin_session("sess-dup4", "Question")
+    store.db_save_response("sess-dup4", "seer", "The Seer", 1, "survivorcanary text", 1.0, 10, 0)
+    store.db_save_response("sess-dup4", "seer", "The Seer", 1, "newestcanary text", 1.0, 10, 0)
+
+    conn = store.get_conn()
+    try:
+        ids = [r[0] for r in conn.execute(
+            "SELECT id FROM responses WHERE session_id='sess-dup4' ORDER BY id")]
+        conn.execute("BEGIN")
+        conn.execute("DELETE FROM responses WHERE id=?", (min(ids),))
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert store.db_search_text("newestcanary"), "deleting an older duplicate removed the answer"
+    assert store.db_search_text("survivorcanary") == []
+
+
+def test_a_changed_trigger_definition_forces_a_rebuild(tmp_path):
+    """A new trigger body with an unchanged version would never reach existing databases."""
+    import sqlite3 as _sqlite3
+    from agora.storage import SEARCH_INDEX_VERSION
+
+    store = _store(tmp_path)
+    _seed(store, "sess-ver", "Question", "versioncanary answer")
+    conn = store.get_conn()
+    try:
+        # Simulate an older install: previous version marker plus the previous trigger body.
+        conn.execute("BEGIN")
+        conn.execute("UPDATE search_docs_meta SET version=?", (SEARCH_INDEX_VERSION - 1,))
+        conn.execute("DROP TRIGGER search_docs_response_ad")
+        conn.execute(
+            """CREATE TRIGGER search_docs_response_ad AFTER DELETE ON responses
+               BEGIN
+                   DELETE FROM search_docs
+                   WHERE doc_id = 'r:' || OLD.session_id || ':' || OLD.member_id
+                                 || ':' || OLD.round;
+               END"""
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    store.db_init()   # startup must notice the stale version and replace the trigger
+
+    conn = store.get_conn()
+    try:
+        body = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE name='search_docs_response_ad'"
+        ).fetchone()[0]
+        version = conn.execute("SELECT version FROM search_docs_meta").fetchone()[0]
+    finally:
+        conn.close()
+    assert version == SEARCH_INDEX_VERSION
+    assert "MAX(y.id)" in body, "the updated trigger never replaced the old one"
