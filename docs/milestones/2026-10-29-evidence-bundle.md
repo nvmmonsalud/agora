@@ -182,3 +182,22 @@ M6 is done when, on a machine with no Agora database:
 
 Criterion 2 is the one that matters. If the bundle only opens next to the original database,
 it is a copy, not evidence.
+
+## Seeding a test session (three traps, all found by failing)
+
+`tests/test_export_bundle_cli.py` seeds a completed session through `Store`. Each of these
+was a silent failure that produced an empty export rather than an error:
+
+1. **`db_save_response` is not usable for this.** It writes `legacy_unverified` rows and
+   `db_store_eligibility` deliberately refuses to freeze them. Use `db_save_member_outcome`
+   with a `MemberOutcome(status="completed", ...)`.
+2. **Member ids must exist in the curated council.** Eligibility intersects responses with
+   `COUNCIL_BY_ID`; an invented id freezes zero candidates, after which every ballot is
+   rejected with "peer voter is not active and eligible".
+3. **Sources must be prepared before admission.** `db_begin_session(sources=...)` expects
+   `prepare_sources()` output (id/sha256/bytes/lines), and the provenance record must carry
+   `schema_version` plus `source_metadata(rows)` under `sources`, or `read_bound_sources`
+   returns `provenance_mismatch` and the bundle ships with no sources.
+
+Order matters: begin (running) → member outcomes → `db_store_eligibility` → ballots →
+`db_finalize_session("completed")`. Ballots cannot be written after finalization.
