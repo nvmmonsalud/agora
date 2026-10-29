@@ -318,3 +318,47 @@ def test_a_rebuild_does_not_resurrect_superseded_duplicate_rows(tmp_path):
     finally:
         conn.close()
     assert dupes == [], f"duplicate document ids after rebuild: {dupes}"
+
+
+def test_a_real_update_is_indexed_not_just_an_insert(tmp_path):
+    """db_save_member_outcome inserts a second row, so it never exercised the UPDATE trigger.
+
+    This drives an actual UPDATE of the newest row, which is the only path that fires it.
+    """
+    store = _store(tmp_path)
+    store.db_begin_session("sess-upd2", "Question")
+    store.db_save_response("sess-upd2", "herald", "The Herald", 1, "beforecanary text", 1.0, 10, 0)
+    conn = store.get_conn()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("UPDATE responses SET text='aftercanary text' WHERE session_id='sess-upd2'")
+        conn.commit()
+    finally:
+        conn.close()
+
+    assert store.db_search_text("beforecanary") == [], "UPDATE did not clear the old document"
+    found = store.db_search_text("aftercanary")
+    assert len(found) == 1 and found[0]["round"] == 1
+
+
+def test_updating_an_older_duplicate_cannot_displace_the_newest(tmp_path):
+    """The index and the rebuild must agree: newest row wins regardless of which row changed."""
+    store = _store(tmp_path)
+    store.db_begin_session("sess-dup3", "Question")
+    store.db_save_response("sess-dup3", "scholar", "The Scholar", 1, "oldcanary text", 1.0, 10, 0)
+    store.db_save_response("sess-dup3", "scholar", "The Scholar", 1, "newcanary text", 1.0, 10, 0)
+
+    conn = store.get_conn()
+    try:
+        ids = [r[0] for r in conn.execute(
+            "SELECT id FROM responses WHERE session_id='sess-dup3' ORDER BY id")]
+        conn.execute("BEGIN")
+        conn.execute("UPDATE responses SET text='staleolder text' WHERE id=?", (min(ids),))
+        conn.commit()
+    finally:
+        conn.close()
+
+    # The older row was updated, but the newest row's text is what belongs in the index.
+    assert store.db_search_text("newcanary"), "newest answer disappeared after an older update"
+    assert store.db_search_text("staleolder") == [], "an older duplicate became searchable"
+    assert store.db_search_text("oldcanary") == []

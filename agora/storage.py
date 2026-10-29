@@ -304,12 +304,22 @@ class Store:
                         WHERE NEW.text IS NOT NULL AND NEW.text <> '';
                     END"""
             )
-            # One trigger, not two. SQLite does not define the order in which multiple
-            # triggers on the same event fire, so an "au_clear" plus an "au_set" pair could
-            # insert and then delete the fresh document, making a canonical streamed answer
-            # unsearchable depending on the engine's choice. The delete and the conditional
-            # insert are ordered by being in the same BEGIN...END. The row is skipped rather
-            # than inserted-and-then-removed when the new text is blank.
+            # One trigger, not two: SQLite does not define the order in which several
+            # triggers on the same event fire, so a clear/set pair could delete a document it
+            # had just written.
+            #
+            # The document is always re-derived from the NEWEST row for the answer rather than
+            # from NEW. The responses table can hold more than one row for one
+            # (session, member, round); indexing NEW would let an update to an older duplicate
+            # replace the current text, and the result would then contradict the rebuild, which
+            # takes MAX(id). Deriving from the newest row makes update and rebuild agree by
+            # construction, and lets either of them repair the other.
+            newest_row = (
+                "(SELECT MAX(x.id) FROM responses x"
+                " WHERE x.session_id = NEW.session_id"
+                "   AND x.member_id = NEW.member_id"
+                "   AND x.round = NEW.round)"
+            )
             conn.execute(
                 f"""CREATE TRIGGER IF NOT EXISTS search_docs_response_au
                     AFTER UPDATE OF text ON responses
@@ -318,9 +328,14 @@ class Store:
                         WHERE doc_id = 'r:' || NEW.session_id || ':' || NEW.member_id
                                       || ':' || NEW.round;
                         INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
-                        SELECT NEW.text, NEW.session_id, 'answer', NEW.member_id, NEW.round,
-                               {response_doc_id}
-                        WHERE NEW.text IS NOT NULL AND NEW.text <> '';
+                        SELECT x.text, x.session_id, 'answer', x.member_id, x.round,
+                               'r:' || x.session_id || ':' || x.member_id || ':' || x.round
+                        FROM responses x
+                        WHERE x.session_id = NEW.session_id
+                          AND x.member_id = NEW.member_id
+                          AND x.round = NEW.round
+                          AND x.id = {newest_row}
+                          AND x.text IS NOT NULL AND x.text <> '';
                     END"""
             )
             conn.execute(
