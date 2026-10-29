@@ -42,9 +42,13 @@ agora/pdf.py
    single trailing newline.
 7. **No writes, no network, no credentials.** Parsing happens in memory. Nothing is cached to
    disk and nothing leaves the machine.
-8. **It composes with the existing source boundary**: the returned dict feeds
-   `sources.prepare_sources`, which still enforces its own byte caps and identity rules. This
-   module does not bypass them.
+8. **It composes with the existing source boundary, without widening it.** `prepare_sources`
+   accepts `.txt` and `.md` basenames only and rejects control characters other than newline and
+   tab. So the extracted text enters as a **text source** — `name` keeps the original document
+   name, `filename` describes what the content actually is — and the extractor must already
+   produce control-character-free text. pypdf emits form feeds between pages, which the boundary
+   would reject *after* a successful extraction; stripping them is the importer's job, not the
+   boundary's. Nothing here loosens a security allowlist to make an import fit.
 
 ## Dependency
 

@@ -120,11 +120,32 @@ def test_extracted_text_is_bounded_for_the_source_boundary():
 
 
 def test_it_composes_with_the_source_boundary():
-    """The importer must produce something prepare_sources accepts, and not bypass its caps."""
+    """The extracted text is text, so it enters the boundary as a text source.
+
+    prepare_sources only accepts .txt/.md basenames (sources.py:56) and rejects control
+    characters other than newline and tab (sources.py:60). The PDF name is carried as the
+    display name; the filename the boundary sees describes what the content actually is.
+    """
     result = extract_pdf_text(_minimal_pdf(["Registrar note about the filing"]))
     prepared = prepare_sources([
-        {"name": "filing-note.pdf", "filename": "filing-note.pdf", "text": result["text"]}
+        {
+            "name": "filing-note.pdf",
+            "filename": "filing-note.txt",
+            "text": result["text"],
+        }
     ])
     assert len(prepared) == 1
     assert "Registrar note" in prepared[0]["text"]
     assert len(prepared[0]["text"].splitlines()) > 1
+
+
+def test_extracted_text_contains_no_control_characters():
+    """pypdf emits form feeds between pages; the source boundary rejects them.
+
+    Extraction that succeeds and is then refused for containing \x0c would be a silent trap,
+    so the text must already be plain: tabs and newlines only.
+    """
+    result = extract_pdf_text(_minimal_pdf(["First page", "Second page"]))
+    offenders = {c for c in result["text"] if ord(c) < 32 and c not in "\n\t"}
+    assert not offenders, f"control characters survived extraction: {offenders!r}"
+    assert "\r" not in result["text"]
