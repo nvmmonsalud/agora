@@ -62,4 +62,9 @@ COUNCIL = [
 
 COUNCIL_BY_ID = {m["id"]: m for m in COUNCIL}
 
-REASONING_MODELS = {"nemotron-3-super", "nemotron-3-ultra", "nemotron-3-nano:30b-cloud"}
+# Models that stream reasoning tokens before any visible answer. Reasoning is charged
+# against max_tokens, so these need headroom or they return an empty answer.
+REASONING_MODELS = {
+    "nemotron-3-super", "nemotron-3-ultra", "nemotron-3-nano:30b-cloud",
+    "gpt-oss:20b-cloud", "gpt-oss:120b-cloud",
+}
