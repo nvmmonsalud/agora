@@ -35,12 +35,22 @@ customisation.
   session.json       required, question + roster + run outcome + usage
   answers.json       required, per-member answer text and selection status
   sources.json       required, source identity and passage text (may be empty)
-  citations.json     required, the citation_report output, verbatim
+  citations.json     required, every citation_report, each stored verbatim
   answer.md          required, human-readable council answer
   README.txt         required, plain-language limits, generated last
 ```
 
 `sources.json` may be empty when no sources were supplied; the file must still exist.
+
+`citations.json` is a wrapper, because a session produces one report per response:
+
+```json
+{"reports": [{"member_id": "m1", "round": 1, "report": { …citation_report output, verbatim… }}]}
+```
+
+Each `report` is stored exactly as `citation_report` returned it — the writer does not add,
+remove or recompute `mechanical_only`, `status`, counts or items. `manifest.citation_report_version`
+is the highest `version` across the reports, or `null` when there are none.
 
 ## manifest.json
 
