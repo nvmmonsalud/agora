@@ -18,10 +18,10 @@ CURATED = {"code-review", "essay-grade", "trip-plan", "decision-help", "research
 
 def _js() -> str:
     """Read the exact local script referenced by the served page."""
-    import app
     from agora.browser import STATIC_ROOT
+    from agora.ui import HTML
 
-    assert '<script src="/static/agora.js" defer></script>' in app.HTML
+    assert '<script src="/static/agora.js" defer></script>' in HTML
     return (STATIC_ROOT / "agora.js").read_text(encoding="utf-8")
 
 
@@ -29,7 +29,7 @@ def _js() -> str:
 def test_template_catalogue_endpoint_lists_the_curated_councils(fake_client):
     from tests.conftest import authorized_client
 
-    from app import app as api
+    from tests.conftest import api
 
     with authorized_client(api) as client:
         r = client.get("/api/templates")
@@ -47,7 +47,7 @@ def test_catalogue_ships_persona_details_for_the_picker(fake_client):
     sending only ids would force a second round-trip or a silent no-op."""
     from tests.conftest import authorized_client
 
-    from app import app as api
+    from tests.conftest import api
 
     with authorized_client(api) as client:
         templates = client.get("/api/templates").json()["templates"]
@@ -61,8 +61,6 @@ def test_catalogue_ships_persona_details_for_the_picker(fake_client):
 def test_picker_re_skins_cards_on_selection():
     import re
 
-    import app
-
     from tests.test_client_js import _inline_script
     js = _inline_script()
     assert "function applyCouncilSkin(" in js
@@ -71,10 +69,10 @@ def test_picker_re_skins_cards_on_selection():
 
 
 def test_template_picker_is_in_the_served_ui():
-    import app
+    from agora.ui import HTML
 
-    assert 'id="template"' in app.HTML, "no template selector in the UI"
-    assert "template-desc" in app.HTML, "no place to describe the chosen template"
+    assert 'id="template"' in HTML, "no template selector in the UI"
+    assert "template-desc" in HTML, "no place to describe the chosen template"
 
 
 def test_client_loads_the_template_catalogue():

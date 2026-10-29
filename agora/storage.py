@@ -30,6 +30,12 @@ class BallotError(Exception):
         self.headers = None
 
 
+SEARCH_INDEX_VERSION = 5
+SEARCH_QUERY_MAX_CHARS = 200
+SEARCH_LIMIT_MAX = 50
+SEARCH_OFFSET_MAX = 10000
+
+
 class Store:
     def __init__(self, path):
         self.DB_PATH = Path(path)
@@ -197,6 +203,193 @@ class Store:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_sessions_history ON sessions(created_at DESC,id DESC)"
         )
+        # Full-text search over questions and answers.
+        #
+        # The index is a cache of the tables and every mutation that can change indexed text
+        # has a trigger: session insert/update/delete, response insert/update/delete. Review
+        # caught three drifts in a version that only watched inserts, so each path is covered
+        # explicitly:
+        #   - db_checkpoint_run updates sessions.intent after the row exists;
+        #   - a response whose text is blanked would otherwise keep its stale document, because
+        #     a WHEN guard on the update trigger also skips the delete;
+        #   - deletions left orphaned documents behind entirely.
+        #
+        # Older databases predate `intent` and the newer response columns, so every expression
+        # and every trigger is composed from what this database actually has.
+        session_columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+        response_columns = {row[1] for row in conn.execute("PRAGMA table_info(responses)")}
+        question_new = "COALESCE(NEW.question, '')" if "question" in session_columns else "''"
+        intent_new = "COALESCE(NEW.intent, '')" if "intent" in session_columns else "''"
+        question_row = "COALESCE(question, '')" if "question" in session_columns else "''"
+        intent_row = "COALESCE(intent, '')" if "intent" in session_columns else "''"
+        response_indexable = {"text", "member_id", "round"} <= response_columns
+
+        # An index version drives a rebuild when the schema or the trigger set changes, so a
+        # partial or older index is replaced rather than trusted. FTS5 tables cannot be ALTERed,
+        # so a version change drops the table and its triggers and recreates them.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS search_docs_meta (version INTEGER NOT NULL)"
+        )
+        stored = conn.execute("SELECT version FROM search_docs_meta").fetchone()
+        stale = stored is None or stored[0] != SEARCH_INDEX_VERSION
+        if stale:
+            for trigger in (
+                "search_docs_session_ai", "search_docs_session_au", "search_docs_session_ad",
+                "search_docs_response_ai", "search_docs_response_au",
+                "search_docs_response_au_clear", "search_docs_response_au_set",
+                "search_docs_response_ad",
+            ):
+                conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+            conn.execute("DROP TABLE IF EXISTS search_docs")
+
+        conn.execute(
+            """CREATE VIRTUAL TABLE IF NOT EXISTS search_docs USING fts5(
+                   text,
+                   session_id UNINDEXED,
+                   kind UNINDEXED,
+                   member_id UNINDEXED,
+                   round_no UNINDEXED,
+                   doc_id UNINDEXED
+               )"""
+        )
+
+        conn.execute(
+            f"""CREATE TRIGGER IF NOT EXISTS search_docs_session_ai AFTER INSERT ON sessions
+                BEGIN
+                    INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                    VALUES (
+                        {question_new} || ' ' || {intent_new},
+                        NEW.id, 'question', '', NULL, 's:' || NEW.id
+                    );
+                END"""
+        )
+        session_text_columns = [c for c in ("question", "intent") if c in session_columns]
+        if session_text_columns:
+            conn.execute(
+                f"""CREATE TRIGGER IF NOT EXISTS search_docs_session_au
+                    AFTER UPDATE OF {", ".join(session_text_columns)} ON sessions
+                    BEGIN
+                        DELETE FROM search_docs WHERE doc_id = 's:' || NEW.id;
+                        INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                        VALUES (
+                            {question_new} || ' ' || {intent_new},
+                            NEW.id, 'question', '', NULL, 's:' || NEW.id
+                        );
+                    END"""
+            )
+        conn.execute(
+            """CREATE TRIGGER IF NOT EXISTS search_docs_session_ad AFTER DELETE ON sessions
+               BEGIN
+                   DELETE FROM search_docs WHERE session_id = OLD.id;
+               END"""
+        )
+
+        if response_indexable:
+            response_doc_id = (
+                "'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round"
+            )
+            conn.execute(
+                # Delete first as well: a document id is unique in the index even if the
+                # responses table holds more than one row for that key, so the index can never
+                # carry two texts for one answer.
+                f"""CREATE TRIGGER IF NOT EXISTS search_docs_response_ai
+                    AFTER INSERT ON responses
+                    BEGIN
+                        DELETE FROM search_docs
+                        WHERE doc_id = 'r:' || NEW.session_id || ':' || NEW.member_id
+                                      || ':' || NEW.round;
+                        INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                        SELECT NEW.text, NEW.session_id, 'answer', NEW.member_id, NEW.round,
+                               {response_doc_id}
+                        WHERE NEW.text IS NOT NULL AND NEW.text <> '';
+                    END"""
+            )
+            # One trigger, not two: SQLite does not define the order in which several
+            # triggers on the same event fire, so a clear/set pair could delete a document it
+            # had just written.
+            #
+            # The document is always re-derived from the NEWEST row for the answer rather than
+            # from NEW. The responses table can hold more than one row for one
+            # (session, member, round); indexing NEW would let an update to an older duplicate
+            # replace the current text, and the result would then contradict the rebuild, which
+            # takes MAX(id). Deriving from the newest row makes update and rebuild agree by
+            # construction, and lets either of them repair the other.
+            newest_row = (
+                "(SELECT MAX(x.id) FROM responses x"
+                " WHERE x.session_id = NEW.session_id"
+                "   AND x.member_id = NEW.member_id"
+                "   AND x.round = NEW.round)"
+            )
+            conn.execute(
+                f"""CREATE TRIGGER IF NOT EXISTS search_docs_response_au
+                    AFTER UPDATE OF text ON responses
+                    BEGIN
+                        DELETE FROM search_docs
+                        WHERE doc_id = 'r:' || NEW.session_id || ':' || NEW.member_id
+                                      || ':' || NEW.round;
+                        INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                        SELECT x.text, x.session_id, 'answer', x.member_id, x.round,
+                               'r:' || x.session_id || ':' || x.member_id || ':' || x.round
+                        FROM responses x
+                        WHERE x.session_id = NEW.session_id
+                          AND x.member_id = NEW.member_id
+                          AND x.round = NEW.round
+                          AND x.id = {newest_row}
+                          AND x.text IS NOT NULL AND x.text <> '';
+                    END"""
+            )
+            # Deleting one row must not remove the answer if another row for it survives:
+            # the document is re-derived from the newest remaining row, and removed only when
+            # none is left. Deleting an older duplicate therefore leaves the newest indexed.
+            conn.execute(
+                """CREATE TRIGGER IF NOT EXISTS search_docs_response_ad
+                   AFTER DELETE ON responses
+                   BEGIN
+                       DELETE FROM search_docs
+                       WHERE doc_id = 'r:' || OLD.session_id || ':' || OLD.member_id
+                                     || ':' || OLD.round;
+                       INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                       SELECT x.text, x.session_id, 'answer', x.member_id, x.round,
+                              'r:' || x.session_id || ':' || x.member_id || ':' || x.round
+                       FROM responses x
+                       WHERE x.session_id = OLD.session_id
+                         AND x.member_id = OLD.member_id
+                         AND x.round = OLD.round
+                         AND x.id = (SELECT MAX(y.id) FROM responses y
+                                     WHERE y.session_id = OLD.session_id
+                                       AND y.member_id = OLD.member_id
+                                       AND y.round = OLD.round)
+                         AND x.text IS NOT NULL AND x.text <> '';
+                   END"""
+            )
+
+        if stale:
+            conn.execute(
+                f"""INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                    SELECT {question_row} || ' ' || {intent_row},
+                           id, 'question', '', NULL, 's:' || id
+                    FROM sessions"""
+            )
+            if response_indexable:
+                # Only the newest row per answer is indexed. The legacy write path could
+                # leave two rows for one (session, member, round); rebuilding from all of them
+                # would restore a superseded text alongside the current one, so the repair
+                # would reintroduce the very drift it exists to fix.
+                conn.execute(
+                    """INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                       SELECT r.text, r.session_id, 'answer', r.member_id, r.round,
+                              'r:' || r.session_id || ':' || r.member_id || ':' || r.round
+                       FROM responses r
+                       WHERE r.text IS NOT NULL AND r.text <> ''
+                         AND r.id = (SELECT MAX(x.id) FROM responses x
+                                     WHERE x.session_id = r.session_id
+                                       AND x.member_id = r.member_id
+                                       AND x.round = r.round)"""
+                )
+            conn.execute("DELETE FROM search_docs_meta")
+            conn.execute(
+                "INSERT INTO search_docs_meta(version) VALUES (?)", (SEARCH_INDEX_VERSION,)
+            )
         conn.commit()
         conn.close()
 
@@ -818,6 +1011,63 @@ class Store:
         finally:
             conn.close()
         return [dict(r) for r in rows]
+
+    def db_search_text(self, q, *, limit=25, offset=0):
+        """FTS5 search over questions and answers. User text is data, never query syntax.
+
+        Every token is quoted before it reaches MATCH, so `AND`, `*`, `NEAR(` or a stray `"`
+        in a search box cannot write a query or raise. An unparseable query is empty, not an
+        error: search is a read path and must not take the caller down.
+        """
+        if not isinstance(q, str):
+            raise ValueError("search query must be text")
+        query = q.strip()
+        if not query:
+            raise ValueError("search query must not be empty")
+        if len(query) > SEARCH_QUERY_MAX_CHARS:
+            raise ValueError("search query outside allowed bounds")
+        if not 1 <= limit <= SEARCH_LIMIT_MAX or not 0 <= offset <= SEARCH_OFFSET_MAX:
+            raise ValueError("search page outside allowed bounds")
+        # d.rowid finishes the ordering: two rounds of the same member can tie on rank and on
+        # every earlier key, and an unstable order lets offset pages skip or repeat rows.
+        match = " ".join(
+            '"' + token.replace('"', '""') + '"'
+            for token in query.split()
+        )
+        conn = self.get_conn()
+        try:
+            rows = conn.execute(
+"""SELECT d.session_id, d.kind, d.member_id, d.round_no,
+          snippet(search_docs, 0, '[', ']', '…', 12) AS snippet,
+          bm25(search_docs) AS rank
+                   FROM search_docs d
+                   JOIN sessions s ON s.id = d.session_id
+                   WHERE search_docs MATCH ? AND s.trashed_at IS NULL
+                   ORDER BY rank, d.session_id, d.kind, d.member_id, d.rowid
+                   LIMIT ? OFFSET ?""",
+                (match, limit, offset),
+            ).fetchall()
+        except sqlite3.OperationalError as error:
+            # Only the query-shape case is "no results": a missing table, a locked database or
+            # a corrupt file are faults, and a search that reported them as an empty result
+            # would hide real breakage behind a confident zero.
+            message = str(error).lower()
+            if "fts5" in message or "syntax" in message or "match" in message:
+                return []
+            raise
+        finally:
+            conn.close()
+        return [
+            {
+                "session_id": row[0],
+                "kind": row[1],
+                "member_id": row[2] or None,
+                "round": row[3],
+                "snippet": row[4],
+                "rank": row[5],
+            }
+            for row in rows
+        ]
 
     def db_search_sessions(
         self, *, q="", status=None, template_id=None, limit=25, offset=0

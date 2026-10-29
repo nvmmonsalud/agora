@@ -206,6 +206,28 @@ def register_routes(app, runtime):
         except ValueError:
             raise HTTPException(422, "invalid history query")
 
+    @app.get("/api/search")
+    async def search_text(
+        q: str = Query("", max_length=200),
+        limit: int = Query(25, ge=1, le=50),
+        offset: int = Query(0, ge=0, le=10000),
+    ):
+        """Full-text search over questions and answers. Read-only; no provider, no writes.
+
+        The query is data: db_search_text quotes it before it reaches FTS5, so operators
+        typed into the box cannot rewrite the query.
+        """
+        if not q.strip():
+            return JSONResponse({"error": "q is required"}, status_code=400)
+        results = runtime.store.db_search_text(q, limit=limit, offset=offset)
+        return {
+            "query": q,
+            "limit": limit,
+            "offset": offset,
+            "engine": "fts5",
+            "results": results,
+        }
+
     @app.get("/api/sessions")
     async def search_sessions(
         q: str = Query("", max_length=200),

@@ -188,7 +188,8 @@ from agora.application import create_app
 from agora.config import Settings
 from agora.service import Runtime
 runtime = Runtime(Settings(db_path=pathlib.Path(_TMPDIR) / 'test.db', api_key='test-key-not-real'), client=FakeClient())
-create_app(runtime=runtime)
+# Kept so tests can exercise the app without app.py's lifespan reading real credentials.
+api = create_app(runtime=runtime)
 
 # --------------------------------------------------------------------------
 # Fixtures
