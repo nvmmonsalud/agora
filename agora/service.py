@@ -26,6 +26,19 @@ from agora.provenance import run_snapshot
 from agora.diagnostics import diagnostic
 from agora.llm import CallGateway, CallResult
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
+
+
+# A reasoning model spends part of this budget thinking before it writes anything. At the old
+# 500/1200 split, `nemotron-3-ultra` burned 1,182 tokens reasoning and returned no visible
+# answer at all, and `gpt-oss:120b` was cut off after 82 characters. The budget has to cover
+# the thinking plus a real answer, per model family.
+MEMBER_MAX_TOKENS_REASONING = 4000
+MEMBER_MAX_TOKENS_DEFAULT = 800
+
+
+def member_max_tokens(model: str) -> int:
+    """Per-call completion budget, allowing for reasoning that precedes visible output."""
+    return MEMBER_MAX_TOKENS_REASONING if model in REASONING_MODELS else MEMBER_MAX_TOKENS_DEFAULT
 from agora.runner import ProviderLimiter, QueueFull, SessionScheduler, heartbeat_events
 from agora.voting import ANSWER_EXCERPT_CHARS, normalize_ballot
 
@@ -502,7 +515,7 @@ class Runtime:
     ) -> AsyncGenerator[dict, None]:
         """Yield exactly one typed terminal member outcome, never done after error."""
         if max_tokens is None:
-            max_tokens = 1200 if member["model"] in REASONING_MODELS else 500
+            max_tokens = member_max_tokens(member["model"])
         if image_data_url and member["model"] == "gemma4:31b":
             messages = [dict(message) for message in messages]
             for i in range(len(messages) - 1, -1, -1):
