@@ -1,0 +1,141 @@
+# M6 — Agora evidence bundle (frozen contract)
+
+Date: 2026-10-29. Base: `3cd1a00`. Status: **frozen**; changes require a bundle version bump.
+
+## Purpose
+
+A session currently lives in one SQLite file on one machine. The bundle makes a completed
+session **portable and auditable**: someone who has never run Agora can open the directory,
+read the question, the answers, the source passages and the citation resolution, and verify
+nothing was altered.
+
+This is the first sellable deliverable (see `agora-expansion-2026-10-29`). It is also the
+market test: if a stranger will not open the artifact, no amount of further building matters.
+
+## What the bundle is not
+
+It is **not** a claim that any answer is correct, supported, or endorsed. `PRODUCT.md` is
+binding: *"Consensus is not truth. Mechanical citation resolution does not establish claim
+support."* Every bundle therefore carries, in its manifest:
+
+```json
+"mechanical_only": true,
+"claim_support": "not_evaluated"
+```
+
+A consumer must be able to learn the limits of the artifact from the artifact itself, without
+reading this repository. Stripping or flipping those two fields is a contract violation, not a
+customisation.
+
+## Files
+
+```
+<bundle>/
+  manifest.json      required, hashes every other file
+  session.json       required, question + roster + run outcome + usage
+  answers.json       required, per-member answer text and selection status
+  sources.json       required, source identity and passage text (may be empty)
+  citations.json     required, the citation_report output, verbatim
+  answer.md          required, human-readable council answer
+  README.txt         required, plain-language limits, generated last
+```
+
+`sources.json` may be empty when no sources were supplied; the file must still exist.
+
+## manifest.json
+
+```json
+{
+  "bundle_version": "agora-evidence-bundle-1",
+  "created_at": "2026-10-29T08:00:00+00:00",
+  "session_id": "…",
+  "engine_version": "<agora.provenance.ENGINE_VERSION>",
+  "provenance_schema_version": 1,
+  "citation_report_version": 1,
+  "mechanical_only": true,
+  "claim_support": "not_evaluated",
+  "counts": {"members": 0, "answers": 0, "sources": 0, "citations": 0},
+  "files": {"session.json": "<sha256 hex>", "…": "…"}
+}
+```
+
+- `files` covers every file in the directory **except `manifest.json` itself**.
+- Hashes are SHA-256 over exact bytes, lowercase hex.
+- `session.json`, `answers.json`, `sources.json` and `citations.json` are copied byte-for-byte
+  from what the caller supplied; the writer does not reformat, reorder or "clean" them.
+  A bundle that silently normalises its inputs cannot be used to audit them.
+
+## Reader contract
+
+`read_bundle(path)` must fail closed, raising `BundleError` with a message naming the defect,
+on any of:
+
+1. directory missing, or `manifest.json` unreadable;
+2. `bundle_version` not exactly `agora-evidence-bundle-1`;
+3. a file listed in `manifest.files` that is missing;
+4. a file whose SHA-256 does not match its manifest entry;
+5. a file present but absent from `manifest.files` (undeclared content is a defect, not a bonus);
+6. an entry in `manifest.files` whose name contains `/`, `\`, or begins with `.` — path
+   traversal and hidden-file smuggling.
+
+On success it returns the parsed dict:
+
+```python
+{
+  "manifest": {...},
+  "session": {...},
+  "answers": {...},
+  "sources": {...},
+  "citations": {...},
+  "answer_markdown": "…",
+}
+```
+
+The reader never contacts the network, never opens SQLite, and never imports a provider.
+
+## Writer contract
+
+```python
+write_bundle(bundle_input: dict, out_dir: pathlib.Path) -> pathlib.Path
+```
+
+`bundle_input` is a strict dict; unknown keys are refused:
+
+```python
+{
+  "session": dict,        # question, roster, run outcome, usage; caller's shape, opaque here
+  "answers": dict,        # per-member answers and selection status; opaque here
+  "sources": dict,        # source identity and passages; opaque here, may be {}
+  "citations": dict,      # a citation_report result, stored verbatim
+  "answer_markdown": str,
+}
+```
+
+- Creates `out_dir` if absent; refuses if it exists and is non-empty.
+- Writes `README.txt` last, so its presence implies a complete write.
+- `citations` is stored as given. If it lacks `mechanical_only`, the writer does not add it —
+  it is the producer's job, and inventing it here would misrepresent the source artifact.
+- Makes no inference call of any kind (`model_calls: 0`).
+
+## CLI
+
+```
+python -m scripts.export_bundle --session <session_id> --out <dir>
+```
+
+Reads the local store read-only, assembles `bundle_input` from the stored session, and calls
+`write_bundle`. Must refuse (exit 2) when the session is missing or unfinished — an interrupted
+run is not evidence. Exit 0 on success, printing the bundle path.
+
+## Acceptance
+
+M6 is done when, on a machine with no Agora database:
+
+1. `read_bundle` succeeds on a bundle produced elsewhere;
+2. every citation in `citations.json` is either resolved with a passage span present in
+   `sources.json`, or explicitly counted as unresolved/invalid by the report — no silent drops;
+3. tampering with any file makes `read_bundle` raise;
+4. the manifest still says `mechanical_only: true` / `claim_support: not_evaluated`.
+
+Criterion 2 is the one that matters. If the bundle only opens next to the original database,
+it is a copy, not evidence.
