@@ -221,3 +221,38 @@ def test_repeated_startup_does_not_duplicate_documents(tmp_path):
     store.db_init()
     store.db_init()
     assert len(_docs(store)) == before
+
+
+def test_pagination_is_total_when_rounds_tie(tmp_path):
+    """Two rounds of the same member tie on rank and on every coarse key. Order must still
+    be total, or a paging client silently loses or repeats rows."""
+    store = _store(tmp_path)
+    store.db_begin_session("sess-tie", "tied question")
+    for round_num in (1, 2, 3, 4):
+        store.db_save_response("sess-tie", "herald", "The Herald", round_num,
+                              "identical tied text", 1.0, 10, round_num)
+    store.db_finalize_session("sess-tie", "completed")
+
+    seen, limit = [], 1
+    for offset in range(6):
+        page = store.db_search_text("identical", limit=limit, offset=offset)
+        if not page:
+            break
+        seen.extend(page)
+    keys = [(r["session_id"], r["kind"], r["member_id"], r["round"]) for r in seen]
+    assert len(keys) == len(set(keys)), "paging returned the same row twice"
+
+
+def test_a_missing_index_is_a_fault_not_an_empty_result(tmp_path):
+    """A dropped table must raise, not look like 'nothing matched'."""
+    store = _store(tmp_path)
+    _seed(store, "sess-gone-index", "Question", "unremarkable answer")
+    conn = store.get_conn()
+    try:
+        conn.execute("BEGIN")
+        conn.execute("DROP TABLE search_docs")
+        conn.commit()
+    finally:
+        conn.close()
+    with pytest.raises(sqlite3.OperationalError):
+        store.db_search_text("unremarkable")

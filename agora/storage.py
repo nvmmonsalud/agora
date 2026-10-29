@@ -30,7 +30,7 @@ class BallotError(Exception):
         self.headers = None
 
 
-SEARCH_INDEX_VERSION = 2
+SEARCH_INDEX_VERSION = 3
 SEARCH_QUERY_MAX_CHARS = 200
 SEARCH_LIMIT_MAX = 50
 SEARCH_OFFSET_MAX = 10000
@@ -208,7 +208,7 @@ class Store:
         # The index is a cache of the tables and every mutation that can change indexed text
         # has a trigger: session insert/update/delete, response insert/update/delete. Review
         # caught three drifts in a version that only watched inserts, so each path is covered
-        # here explicitly:
+        # explicitly:
         #   - db_checkpoint_run updates sessions.intent after the row exists;
         #   - a response whose text is blanked would otherwise keep its stale document, because
         #     a WHEN guard on the update trigger also skips the delete;
@@ -222,6 +222,24 @@ class Store:
         intent_new = "COALESCE(NEW.intent, '')" if "intent" in session_columns else "''"
         question_row = "COALESCE(question, '')" if "question" in session_columns else "''"
         intent_row = "COALESCE(intent, '')" if "intent" in session_columns else "''"
+        response_indexable = {"text", "member_id", "round"} <= response_columns
+
+        # An index version drives a rebuild when the schema or the trigger set changes, so a
+        # partial or older index is replaced rather than trusted. FTS5 tables cannot be ALTERed,
+        # so a version change drops the table and its triggers and recreates them.
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS search_docs_meta (version INTEGER NOT NULL)"
+        )
+        stored = conn.execute("SELECT version FROM search_docs_meta").fetchone()
+        stale = stored is None or stored[0] != SEARCH_INDEX_VERSION
+        if stale:
+            for trigger in (
+                "search_docs_session_ai", "search_docs_session_au", "search_docs_session_ad",
+                "search_docs_response_ai", "search_docs_response_au_clear",
+                "search_docs_response_au_set", "search_docs_response_ad",
+            ):
+                conn.execute(f"DROP TRIGGER IF EXISTS {trigger}")
+            conn.execute("DROP TABLE IF EXISTS search_docs")
 
         conn.execute(
             """CREATE VIRTUAL TABLE IF NOT EXISTS search_docs USING fts5(
@@ -229,6 +247,7 @@ class Store:
                    session_id UNINDEXED,
                    kind UNINDEXED,
                    member_id UNINDEXED,
+                   round_no UNINDEXED,
                    doc_id UNINDEXED
                )"""
         )
@@ -236,10 +255,10 @@ class Store:
         conn.execute(
             f"""CREATE TRIGGER IF NOT EXISTS search_docs_session_ai AFTER INSERT ON sessions
                 BEGIN
-                    INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                    INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
                     VALUES (
                         {question_new} || ' ' || {intent_new},
-                        NEW.id, 'question', '', 's:' || NEW.id
+                        NEW.id, 'question', '', NULL, 's:' || NEW.id
                     );
                 END"""
         )
@@ -250,22 +269,21 @@ class Store:
                     AFTER UPDATE OF {", ".join(session_text_columns)} ON sessions
                     BEGIN
                         DELETE FROM search_docs WHERE doc_id = 's:' || NEW.id;
-                        INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                        INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
                         VALUES (
                             {question_new} || ' ' || {intent_new},
-                            NEW.id, 'question', '', 's:' || NEW.id
+                            NEW.id, 'question', '', NULL, 's:' || NEW.id
                         );
                     END"""
             )
         conn.execute(
             """CREATE TRIGGER IF NOT EXISTS search_docs_session_ad AFTER DELETE ON sessions
                BEGIN
-                   DELETE FROM search_docs
-                   WHERE session_id = OLD.id;
+                   DELETE FROM search_docs WHERE session_id = OLD.id;
                END"""
         )
 
-        if {"text", "member_id", "round"} <= response_columns:
+        if response_indexable:
             response_doc_id = (
                 "'r:' || NEW.session_id || ':' || NEW.member_id || ':' || NEW.round"
             )
@@ -274,9 +292,9 @@ class Store:
                     AFTER INSERT ON responses
                     WHEN NEW.text IS NOT NULL AND NEW.text <> ''
                     BEGIN
-                        INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                        INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
                         VALUES (
-                            NEW.text, NEW.session_id, 'answer', NEW.member_id,
+                            NEW.text, NEW.session_id, 'answer', NEW.member_id, NEW.round,
                             {response_doc_id}
                         );
                     END"""
@@ -297,9 +315,9 @@ class Store:
                     AFTER UPDATE OF text ON responses
                     WHEN NEW.text IS NOT NULL AND NEW.text <> ''
                     BEGIN
-                        INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                        INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
                         VALUES (
-                            NEW.text, NEW.session_id, 'answer', NEW.member_id,
+                            NEW.text, NEW.session_id, 'answer', NEW.member_id, NEW.round,
                             {response_doc_id}
                         );
                     END"""
@@ -314,30 +332,24 @@ class Store:
                    END"""
             )
 
-        # Repair is a rebuild, not a "fill if empty": a partially populated index (from a crash
-        # mid-backfill, a restore, or a schema change) is not empty, so the old guard would
-        # never fix it. The version marker makes the rebuild once-per-version and idempotent.
-        conn.execute(
-            "CREATE TABLE IF NOT EXISTS search_docs_meta (version INTEGER NOT NULL)"
-        )
-        current = conn.execute("SELECT version FROM search_docs_meta").fetchone()
-        if current is None or current[0] != SEARCH_INDEX_VERSION:
-            conn.execute("DELETE FROM search_docs")
+        if stale:
             conn.execute(
-                f"""INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
+                f"""INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
                     SELECT {question_row} || ' ' || {intent_row},
-                           id, 'question', '', 's:' || id
+                           id, 'question', '', NULL, 's:' || id
                     FROM sessions"""
             )
-            if {"text", "member_id", "round"} <= response_columns:
+            if response_indexable:
                 conn.execute(
-                    """INSERT INTO search_docs(text, session_id, kind, member_id, doc_id)
-                       SELECT text, session_id, 'answer', member_id,
+                    """INSERT INTO search_docs(text, session_id, kind, member_id, round_no, doc_id)
+                       SELECT text, session_id, 'answer', member_id, round,
                               'r:' || session_id || ':' || member_id || ':' || round
                        FROM responses WHERE text IS NOT NULL AND text <> ''"""
                 )
             conn.execute("DELETE FROM search_docs_meta")
-            conn.execute("INSERT INTO search_docs_meta(version) VALUES (?)", (SEARCH_INDEX_VERSION,))
+            conn.execute(
+                "INSERT INTO search_docs_meta(version) VALUES (?)", (SEARCH_INDEX_VERSION,)
+            )
         conn.commit()
         conn.close()
 
@@ -976,6 +988,8 @@ class Store:
             raise ValueError("search query outside allowed bounds")
         if not 1 <= limit <= SEARCH_LIMIT_MAX or not 0 <= offset <= SEARCH_OFFSET_MAX:
             raise ValueError("search page outside allowed bounds")
+        # d.rowid finishes the ordering: two rounds of the same member can tie on rank and on
+        # every earlier key, and an unstable order lets offset pages skip or repeat rows.
         match = " ".join(
             '"' + token.replace('"', '""') + '"'
             for token in query.split()
@@ -983,19 +997,24 @@ class Store:
         conn = self.get_conn()
         try:
             rows = conn.execute(
-                """SELECT d.session_id, d.kind, d.member_id,
-                          snippet(search_docs, 0, '[', ']', '…', 12) AS snippet,
-                          bm25(search_docs) AS rank
+"""SELECT d.session_id, d.kind, d.member_id, d.round_no,
+          snippet(search_docs, 0, '[', ']', '…', 12) AS snippet,
+          bm25(search_docs) AS rank
                    FROM search_docs d
                    JOIN sessions s ON s.id = d.session_id
                    WHERE search_docs MATCH ? AND s.trashed_at IS NULL
-                   ORDER BY rank, d.session_id, d.kind, d.member_id
+                   ORDER BY rank, d.session_id, d.kind, d.member_id, d.rowid
                    LIMIT ? OFFSET ?""",
                 (match, limit, offset),
             ).fetchall()
-        except sqlite3.OperationalError:
-            # A query the tokenizer cannot parse matches nothing. It does not 500.
-            return []
+        except sqlite3.OperationalError as error:
+            # Only the query-shape case is "no results": a missing table, a locked database or
+            # a corrupt file are faults, and a search that reported them as an empty result
+            # would hide real breakage behind a confident zero.
+            message = str(error).lower()
+            if "fts5" in message or "syntax" in message or "match" in message:
+                return []
+            raise
         finally:
             conn.close()
         return [
@@ -1003,8 +1022,9 @@ class Store:
                 "session_id": row[0],
                 "kind": row[1],
                 "member_id": row[2] or None,
-                "snippet": row[3],
-                "rank": row[4],
+                "round": row[3],
+                "snippet": row[4],
+                "rank": row[5],
             }
             for row in rows
         ]
