@@ -1,45 +1,38 @@
-"""In-memory PDF text extraction for the existing plain-text source boundary."""
+"""Bounded PDF import through a disposable, resource-limited worker."""
 
 import hashlib
-import io
-import re
-
-from pypdf import PdfReader
+import json
+import logging
+import os
+import subprocess
+import sys
 
 from agora.sources import MAX_SOURCE_BYTES
 
 MAX_PDF_BYTES = MAX_SOURCE_BYTES
+MAX_PDF_PAGES = 100
+_PDF_TIMEOUT_SECONDS = 5
+_REFUSAL_REASONS = frozenset({
+    "invalid_pdf", "pdf_too_large", "too_many_pages", "no_visible_text",
+    "encrypted", "jbig2", "extracted_text_too_large",
+})
+
+# No parser diagnostic may propagate into application logging.
+_PYPDF_LOGGER = logging.getLogger("pypdf")
+_PYPDF_LOGGER.handlers.clear()
+_PYPDF_LOGGER.propagate = False
+_PYPDF_LOGGER.setLevel(logging.CRITICAL + 1)
 
 
 class PdfImportError(ValueError):
     """A document cannot be imported as a bounded text source."""
 
 
-class _UnencryptedPdfReader(PdfReader):
-    def _handle_encryption(self, password):
-        # pypdf 6.21.4 otherwise verifies an empty password during construction.
-        # Refuse at that hook, before any password verification or decryption.
-        raise PdfImportError("encrypted")
-
-
-def _page_text_lines(text):
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
-    lines = []
-    for line in text.split("\n"):
-        line = line.rstrip()
-        if line or (lines and lines[-1]):
-            lines.append(line)
-    if lines and not lines[-1]:
-        lines.pop()
-    return lines
-
-
 def extract_pdf_text(data: bytes) -> dict:
     """Return normalized text and zero-based page-marker line indices.
 
-    Both input and normalized UTF-8 output must fit the source byte cap.
-    Parser failures are translated to a stable refusal without parser details.
+    Only the child imports the parser. Crashes, resource exhaustion, deadlines
+    and malformed worker replies all refuse without exposing parser details.
     """
     if not isinstance(data, bytes):
         raise PdfImportError("invalid_pdf_bytes")
@@ -49,28 +42,52 @@ def extract_pdf_text(data: bytes) -> dict:
         raise PdfImportError("invalid_pdf_header")
 
     try:
-        reader = _UnencryptedPdfReader(io.BytesIO(data))
-        lines = []
-        page_lines = []
-        text_bytes = 0
-        has_visible_text = False
-        for number, page in enumerate(reader.pages, start=1):
-            body = _page_text_lines(page.extract_text() or "")
-            has_visible_text = has_visible_text or any(line.strip() for line in body)
-            page_lines.append(len(lines))
-            page_lines_text = [f"[page {number}]", *body]
-            text_bytes += sum(len(line.encode("utf-8")) + 1 for line in page_lines_text)
-            if text_bytes > MAX_SOURCE_BYTES:
-                raise PdfImportError("extracted_text_too_large")
-            lines.extend(page_lines_text)
-        if not has_visible_text:
-            raise PdfImportError("no_visible_text")
-        return {
-            "text": "\n".join(lines) + "\n",
-            "page_count": len(page_lines),
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "page_lines": page_lines,
-        }
+        completed = subprocess.run(
+            [sys.executable, "-m", "agora.pdf_worker"],
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=_PDF_TIMEOUT_SECONDS,
+            check=False,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+        if completed.returncode != 0:
+            raise PdfImportError("invalid_pdf")
+        result = json.loads(completed.stdout)
+        if not isinstance(result, dict):
+            raise PdfImportError("invalid_pdf")
+        if set(result) == {"error"}:
+            reason = result["error"]
+            raise PdfImportError(reason if reason in _REFUSAL_REASONS else "invalid_pdf")
+        if set(result) != {"text", "page_count", "sha256", "page_lines"}:
+            raise PdfImportError("invalid_pdf")
+        text = result["text"]
+        count = result["page_count"]
+        markers = result["page_lines"]
+        if (
+            not isinstance(text, str)
+            or not text.endswith("\n")
+            or len(text.encode("utf-8")) > MAX_SOURCE_BYTES
+            or any(ord(c) < 32 and c not in "\n\t" or 127 <= ord(c) <= 159 for c in text)
+            or type(count) is not int
+            or not 1 <= count <= MAX_PDF_PAGES
+            or not isinstance(markers, list)
+            or len(markers) != count
+            or result["sha256"] != hashlib.sha256(data).hexdigest()
+        ):
+            raise PdfImportError("invalid_pdf")
+        lines = text.split("\n")
+        previous = -1
+        for number, index in enumerate(markers, start=1):
+            if (
+                type(index) is not int
+                or not previous < index < len(lines)
+                or lines[index] != f"[page {number}]"
+                or number == 1 and index != 0
+            ):
+                raise PdfImportError("invalid_pdf")
+            previous = index
+        return result
     except PdfImportError:
         raise
     except Exception:

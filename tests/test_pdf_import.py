@@ -157,21 +157,25 @@ def test_extracted_text_contains_no_control_characters():
 
 
 def _pdf_with_declared_pages(count):
-    """Declare many pages while staying inside the byte cap: the cap must bound work too."""
-    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(count))
-    page_body = (
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
-        "/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"
-    )
+    """Declare many pages while staying inside the byte cap: the cap must bound work too.
+
+    Every page shares one content object, so the file grows by ~90 bytes per declared page and
+    the page-count refusal is reached before the byte cap is.
+    """
+    kids = " ".join(f"{5 + i} 0 R" for i in range(count))
     content = "BT /F1 12 Tf 72 720 Td (page) Tj ET"
     objects = [
         (1, "<< /Type /Catalog /Pages 2 0 R >>"),
         (2, f"<< /Type /Pages /Kids [{kids}] /Count {count} >>"),
         (3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, f"<< /Length {len(content)} >>\nstream\n{content}\nendstream"),
     ]
     for index in range(count):
-        objects.append((4 + 2 * index, page_body))
-        objects.append((5 + 2 * index, f"<< /Length {len(content)} >>\nstream\n{content}\nendstream"))
+        objects.append((
+            5 + index,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            "/Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>",
+        ))
     out = bytearray(b"%PDF-1.4\n")
     offsets = {}
     for number, body in sorted(objects):
@@ -227,13 +231,22 @@ def test_a_jbig2_document_is_refused_before_parsing():
     assert "jbig2" in str(error.value).lower()
 
 
-def test_parser_diagnostics_are_silenced():
-    """A parser warning must never carry document content or internals into a log."""
+def test_parser_diagnostics_are_silenced(caplog):
+    """A parser warning must never carry document content or internals into a log.
+
+    pypdf installs its own handlers at import, so "no handlers" is not the property to assert.
+    The property is that nothing propagates to the application's root logger, which is where
+    records actually escape into stdout, files or a log shipping pipeline.
+    """
     import logging
 
     logger = logging.getLogger("pypdf")
     assert logger.propagate is False
-    assert not logger.handlers
+
+    with caplog.at_level(logging.DEBUG, logger="pypdf"):
+        extract_pdf_text(_minimal_pdf(["quiet page"]))
+    leaked = [record for record in caplog.records if record.name.startswith("pypdf")]
+    assert not leaked, f"parser diagnostics reached the root logger: {leaked[:2]}"
 
 
 def test_extraction_runs_out_of_process(tmp_path, monkeypatch):
