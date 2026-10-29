@@ -33,13 +33,17 @@ README.txt      what this is, what it is not, and how to restore it
    that the manifest does not list, a listed file that is missing, any SHA-256 mismatch,
    `PRAGMA integrity_check` not returning `ok`, or a database whose schema is newer than this
    code understands.
-4. **Restore never overwrites.** It verifies first, then refuses a target that exists and is
-   non-empty. It writes to a sibling temporary path and renames into place, so an interrupted
-   restore cannot leave a half-written database under the real name.
+4. **Restore never overwrites, and refuses to race.** It verifies first and then requires a
+   target path that does not exist at all. "Exists but empty" is not accepted: deciding whether
+   a file is empty and then replacing it is a check-then-act window in which a concurrent writer
+   can be silently destroyed. The restore stages to a sibling temporary file, fsyncs it,
+   re-digests it against the manifest, and publishes with `os.link`, which either creates the
+   name or fails. A target that appears in the meantime survives, and the restore refuses.
 5. **No execution, no credentials, no network.** Backup and restore read and write files. They
    never start a run, contact a provider, or read provider keys.
-6. **Exit codes are the interface.** The CLI returns 0 on success and 2 on any refusal, with a
-   single human-readable line on stderr and nothing written.
+6. **Exit codes are the interface.** `python -m scripts.backup create|verify|restore` returns 0
+   on success and 2 on any refusal, with a single human-readable line on stderr and nothing
+   written. The CLI makes no decisions of its own: every refusal comes from `agora.backup`.
 
 ## What this is not
 

@@ -174,11 +174,17 @@ def verify_backup(archive_dir) -> dict:
         return {**manifest, "sessions": metadata["row_counts"]["sessions"]}
 
 
-def _empty_target(path):
+def _absent_target(path):
+    """Refuse any existing target. Emptiness cannot be checked without a race.
+
+    The previous version checked "exists but empty, then replace". Between that check and the
+    replace, another writer could create the file and be silently destroyed. Publishing with
+    os.link below makes the name creation itself the atomic test, so there is no window.
+    """
     if path.is_symlink():
         raise BackupError("Restore target must not be a symbolic link")
-    if path.exists() and (not path.is_file() or path.stat().st_size != 0):
-        raise BackupError("Restore target exists and is not an empty file")
+    if path.exists():
+        raise BackupError("Restore target already exists")
     # Old SQLite sidecars could replay stale data into a newly restored file.
     for suffix in ("-wal", "-shm", "-journal"):
         sidecar = Path(str(path) + suffix)
@@ -191,7 +197,7 @@ def restore_backup(archive_dir, target_path) -> Path:
     with _errors("Restore"):
         report = verify_backup(archive_dir)
         target = Path(target_path)
-        _empty_target(target)
+        _absent_target(target)
         descriptor, name = tempfile.mkstemp(prefix=f".{target.name}-", dir=target.parent)
         temporary = Path(name)
         try:
@@ -204,8 +210,12 @@ def restore_backup(archive_dir, target_path) -> Path:
             if _digest(temporary) != report["files"]["agora.db"]:
                 raise BackupError("Archive database changed during restore")
             _inspect_database(temporary)
-            _empty_target(target)
-            temporary.replace(target)
+            # Atomic no-clobber publish: link() either creates the name or fails with EEXIST.
+            # There is no check-then-act window in which a concurrent writer can be destroyed.
+            try:
+                os.link(temporary, target)
+            except FileExistsError:
+                raise BackupError("Restore target appeared while restoring") from None
         finally:
             temporary.unlink(missing_ok=True)
         return target

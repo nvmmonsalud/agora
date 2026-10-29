@@ -10,6 +10,8 @@ Written before the implementation, against the frozen contract in
 
 import hashlib
 import json
+import os
+import pathlib
 import sqlite3
 from pathlib import Path
 
@@ -164,3 +166,75 @@ def test_creating_a_backup_refuses_an_occupied_directory(tmp_path):
 def test_creating_a_backup_refuses_a_missing_database(tmp_path):
     with pytest.raises(BackupError):
         create_backup(tmp_path / "nope.db", tmp_path / "archive")
+
+
+def test_an_existing_empty_target_is_refused(tmp_path):
+    """Emptiness cannot be checked without a race, so any existing target is refused."""
+    db, _ = _database(tmp_path)
+    archive = create_backup(db, tmp_path / "archive")
+    target = tmp_path / "empty.db"
+    target.write_bytes(b"")
+    with pytest.raises(BackupError):
+        restore_backup(archive, target)
+    assert target.stat().st_size == 0, "refusal must not touch the target"
+
+
+def test_a_writer_that_appears_mid_restore_is_not_destroyed(tmp_path, monkeypatch):
+    """The old check-then-replace could silently overwrite a file created in the gap.
+
+    Publishing is now os.link, which fails if the name exists, so the intruder survives.
+    """
+    import agora.backup as backup_module
+
+    db, _ = _database(tmp_path)
+    archive = create_backup(db, tmp_path / "archive")
+    target = tmp_path / "raced.db"
+    real_link = os.link
+
+    def racing_link(source, destination):
+        pathlib.Path(destination).write_bytes(b"written by someone else")
+        return real_link(source, destination)
+
+    monkeypatch.setattr(backup_module.os, "link", racing_link)
+    with pytest.raises(BackupError):
+        restore_backup(archive, target)
+    assert target.read_bytes() == b"written by someone else", "the concurrent write was clobbered"
+
+
+def _cli(*arguments):
+    import subprocess
+    import sys
+
+    return subprocess.run(
+        [sys.executable, "-m", "scripts.backup", *arguments],
+        capture_output=True, text=True, timeout=120,
+        cwd=str(Path(__file__).resolve().parents[1]),
+    )
+
+
+def test_cli_round_trip_and_refusals(tmp_path):
+    """Exit codes are the contract: 0 on success, 2 on refusal, one line on stderr."""
+    db, _ = _database(tmp_path)
+    archive = tmp_path / "archive"
+
+    created = _cli("create", "--db", str(db), "--out", str(archive))
+    assert created.returncode == 0, created.stderr
+    assert "created" in created.stdout
+
+    verified = _cli("verify", str(archive))
+    assert verified.returncode == 0, verified.stderr
+    assert "sessions=3" in verified.stdout
+
+    target = tmp_path / "restored.db"
+    restored = _cli("restore", str(archive), "--target", str(target))
+    assert restored.returncode == 0, restored.stderr
+    assert _counts(target) == (3, 3)
+
+    again = _cli("restore", str(archive), "--target", str(target))
+    assert again.returncode == 2, "restoring onto an existing path must refuse"
+    assert again.stderr.startswith("refused:"), again.stderr
+    assert _counts(target) == (3, 3)
+
+    missing = _cli("verify", str(tmp_path / "nope"))
+    assert missing.returncode == 2, "a missing archive must not exit 0"
+    assert missing.stderr.startswith("refused:")
