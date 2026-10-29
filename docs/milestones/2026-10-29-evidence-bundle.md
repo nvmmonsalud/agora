@@ -61,9 +61,11 @@ customisation.
 
 - `files` covers every file in the directory **except `manifest.json` itself**.
 - Hashes are SHA-256 over exact bytes, lowercase hex.
-- `session.json`, `answers.json`, `sources.json` and `citations.json` are copied byte-for-byte
-  from what the caller supplied; the writer does not reformat, reorder or "clean" them.
-  A bundle that silently normalises its inputs cannot be used to audit them.
+- `session.json`, `answers.json`, `sources.json` and `citations.json` are written from the
+  caller's dicts by deterministic serialisation: key insertion order preserved, nothing
+  sorted, cleaned, enriched or dropped. Byte-for-byte preservation is not achievable through
+  a dict API and is not claimed; a bundle that silently normalises its inputs cannot be used
+  to audit them, so the writer must not reorder or rewrite values either.
 
 ## Reader contract
 
