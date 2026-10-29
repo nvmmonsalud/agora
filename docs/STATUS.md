@@ -15,9 +15,23 @@ This index routes work; it is not execution approval or proof of private artifac
   remain historical implementation bases, not instructions to switch checkouts.
 - Other worktrees can have older bases; establish their HEAD/status before use.
 
-The integrated implementation is merged, but hosted checks did not run because
-GitHub reported billing/spending-limit startup failures. Local test/review evidence
-and merge state are separate from hosted CI, live quality, readiness or M4 clearance.
+The integrated implementation is merged. That historical integration had **no hosted result**:
+run [40282378282](https://github.com/nvmmonsalud/agora/actions/runs/40282378282) at `de73cc6`
+reported test, browser and security each failing after about 2 s with **0 steps**, and the
+annotation attributed it to failed account payments or an exceeded spending limit. That is neither
+a code-test failure nor a pass, and it says nothing about the current tree.
+
+Current hosted status is a separate observation: run
+[40640852718](https://github.com/nvmmonsalud/agora/actions/runs/40640852718) on exact HEAD
+`0f69b74` completed successfully — test 220 s, browser 90 s, security 33 s, every step executed —
+and the preceding post-merge and PR runs (`40639414847`, `40638686326`) also passed. Billing was
+repaired before those runs; the header paragraph above is historical reporting, not present state.
+
+Local test/review evidence and merge state remain separate from hosted CI, live quality, readiness
+or M4 clearance. Later green runs do not retroactively make the blocked run green, do not prove
+old-commit portability, and do not exercise private V3 archive replay, which is deliberately absent
+from the repository.
+
 See the [integration report](reviews/2026-10-26-integration-release.md) and
 [execution plan](plans/2026-10-24-milestones-2-5.md).
 
