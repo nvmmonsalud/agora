@@ -36,9 +36,38 @@ customisation.
   answers.json       required, per-member answer text and selection status
   sources.json       required, source identity and passage text (may be empty)
   citations.json     required, every citation_report, each stored verbatim
-  answer.md          required, human-readable council answer
+  answer.md          required, the peer-selected answer with its ballot basis
   README.txt         required, plain-language limits, generated last
 ```
+
+## What `answer.md` is — and is not
+
+Agora stores **no generated synthesis**. The "council answer" in this product is the member
+answer that the peer ballot selected, which is why it must never be presented as a synthesis,
+a majority opinion or an endorsement.
+
+`answer.md` is therefore:
+
+```markdown
+# Answer selected by peer ballot
+
+Selected: <member_name> (<member_id>), round <n>
+Ballot: <k> of <voters> first-choice votes · consensus: clear
+
+<verbatim response text>
+```
+
+Rules the exporter must follow:
+
+- The selection comes from `aggregate_rankings` (`leader`), never from the response order,
+  the longest answer, or the first row in the table.
+- `consensus` must be `clear`. On `split` (first-choice tie) or `none` (no counted peer
+  ballots) the export **refuses** and writes nothing. A tie is not a winner, and picking one
+  side is exactly the fabrication this artifact exists to prevent.
+- The selected response's text is copied verbatim; the exporter does not trim, rewrite or
+  summarise it.
+- The human vote is never part of the selection: peer consensus excludes the replaceable
+  human ballot, and the bundle must not silently merge the two.
 
 `sources.json` may be empty when no sources were supplied; the file must still exist.
 
