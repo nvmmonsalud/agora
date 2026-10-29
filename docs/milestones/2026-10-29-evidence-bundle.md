@@ -165,8 +165,10 @@ python -m scripts.export_bundle --session <session_id> --out <dir>
 ```
 
 Reads the local store read-only, assembles `bundle_input` from the stored session, and calls
-`write_bundle`. Must refuse (exit 2) when the session is missing or unfinished — an interrupted
-run is not evidence. Exit 0 on success, printing the bundle path.
+`write_bundle`. Must refuse (exit 2) when the session is missing, or when its status is anything other than
+`completed` — the literal success value in `agora.outcomes.TERMINAL_STATUSES`. `partial`,
+`failed`, `cancelled`, `interrupted` and `legacy_unverified` are terminal but are **not**
+evidence of a finished run, and an interrupted run is not evidence at all. Exit 0 on success, printing the bundle path.
 
 ## Acceptance
 

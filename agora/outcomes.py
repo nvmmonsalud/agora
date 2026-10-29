@@ -9,7 +9,10 @@ from typing import Literal
 
 MemberStatus = Literal["running", "completed", "partial", "failed", "no_answer", "cancelled", "skipped"]
 RunStatus = Literal["queued", "running", "completed", "partial", "failed", "cancelled", "interrupted", "legacy_unverified"]
-TERMINAL_STATUSES = frozenset({"completed", "partial", "failed", "cancelled", "interrupted", "legacy_unverified"})
+# The only status that means a run finished on purpose. Everything else in
+# TERMINAL_STATUSES stopped for a reason and is not evidence of a completed study.
+COMPLETED_STATUS = "completed"
+TERMINAL_STATUSES = frozenset({COMPLETED_STATUS, "partial", "failed", "cancelled", "interrupted", "legacy_unverified"})
 
 
 @dataclass(frozen=True)
