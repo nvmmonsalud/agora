@@ -92,3 +92,30 @@ over PDFium/Poppler bindings because the app is loopback-only and must install w
 A text PDF imports, its pages are addressable in the extracted text, the extraction is
 deterministic, and every unreadable file is refused with a specific reason rather than arriving
 as an empty source.
+
+## Open findings — not shipped
+
+Two independent adversarial passes were run against this module. The first found a resource
+amplification (a 10 KiB file reaching 349 MB RSS) and partial-document success; both were fixed
+in `914527a`. The second found four more, and they are the reason this module is not merged:
+
+1. **Escaped names defeat the JBIG2 guard (P1).** The refusal is a raw substring search for
+   `JBIG2Decode`, but PDF names may be hex-escaped, so `/#4A#42#49#47#32Decode` is the same name
+   and bypasses it. A guard that a document can spell differently is not a guard. The fix is to
+   resolve filter names through the parsed object graph and refuse on the decoded value, and to
+   refuse image XObjects rather than trusting that text extraction never touches them.
+2. **Parser recovery still allows silent partial extraction (P1).** `strict=True` narrows the
+   shapes that survive but does not close the class; a document can still yield some pages and no
+   error. The only trustworthy test is structural: every declared page must yield a text object,
+   and the file's object/terminator structure must be verified independently of the parser.
+3. **`strict=True` does not enforce `endobj` (P2).** Structure has to be checked directly.
+4. **The parent's reply validation is weaker than claimed (P2).** It recomputes the *input*
+   digest, which proves the worker saw these bytes, not that the text came from them. The commit
+   message claiming a compromised worker cannot smuggle a result through overstates it; that
+   protection is not available in this design and the sentence must go.
+
+Status: **deferred, PR #34 left unmerged.** PDF import is the widest attack surface in M6 and it
+is not on the critical path for the evidence bundle, which is the artifact M6 exists to prove.
+Building it to the standard the rest of this codebase holds means name resolution through the
+object graph, an independent structural validator, and another adversarial pass; that is a scoped
+piece of work, not the last hour of a milestone.
