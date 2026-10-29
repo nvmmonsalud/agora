@@ -344,6 +344,19 @@ def test_pinned_identities_are_accepted_by_the_loader(tmp_path):
             load_expectations(path)
 
 
+def test_aggregate_mismatches_are_labelled_aggregate():
+    mismatches = compare({}, {"populations.all_calls": 3}, {"populations.all_calls": 104}, [])
+    assert mismatches == [{
+        "scope": "aggregate",
+        "path": "populations.all_calls",
+        "expected": 104,
+        "observed": 3,
+    }]
+    # A scoped key keeps its scope name, not the aggregate label.
+    assert compare({"canary": {"populations.all_calls": 1}}, {},
+                   {"canary::populations.all_calls": 2}, [])[0]["scope"] == "canary"
+
+
 def test_unpinned_failure_identities_are_a_mismatch_not_a_pass():
     scope = {"name": "canary", "has_acceptance": True}
     observed = {"canary": {"acceptance.failures_digest": "abcdef0123456789",

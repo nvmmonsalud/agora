@@ -251,14 +251,17 @@ def load_expectations(path):
 def compare(observed_by_scope, aggregate, expected, scopes=()):
     mismatches = []
     for key, want in sorted(expected.items()):
-        scope, _, path = key.partition("::")
-        source = aggregate if not path else observed_by_scope.get(scope, {})
-        actual = source.get(path) if path else source.get(key)
+        scope, separator, path = key.partition("::")
+        if not separator:
+            # An unprefixed key is an aggregate path, not a scope named after the path.
+            scope, path = "aggregate", key
+        source = aggregate if scope == "aggregate" else observed_by_scope.get(scope, {})
+        actual = source.get(path)
         if actual is None:
-            mismatches.append({"scope": scope or "aggregate", "path": path or key,
+            mismatches.append({"scope": scope, "path": path,
                                "expected": want, "observed": None})
         elif actual != want:
-            mismatches.append({"scope": scope or "aggregate", "path": path or key,
+            mismatches.append({"scope": scope, "path": path,
                                "expected": want, "observed": actual})
 
     # Reproduction of failure COUNTS is not reproduction of failure IDENTITIES. When an
