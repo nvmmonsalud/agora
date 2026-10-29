@@ -13,7 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from agora.pdf import MAX_PDF_BYTES, PdfImportError, extract_pdf_text
+from agora.pdf import (
+    MAX_PDF_BYTES,
+    MAX_PDF_PAGES,
+    PdfImportError,
+    extract_pdf_text,
+)
 from agora.sources import prepare_sources
 
 
@@ -149,3 +154,141 @@ def test_extracted_text_contains_no_control_characters():
     offenders = {c for c in result["text"] if ord(c) < 32 and c not in "\n\t"}
     assert not offenders, f"control characters survived extraction: {offenders!r}"
     assert "\r" not in result["text"]
+
+
+def _pdf_with_declared_pages(count):
+    """Declare many pages while staying inside the byte cap: the cap must bound work too."""
+    kids = " ".join(f"{4 + 2 * i} 0 R" for i in range(count))
+    page_body = (
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+        "/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"
+    )
+    content = "BT /F1 12 Tf 72 720 Td (page) Tj ET"
+    objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, f"<< /Type /Pages /Kids [{kids}] /Count {count} >>"),
+        (3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ]
+    for index in range(count):
+        objects.append((4 + 2 * index, page_body))
+        objects.append((5 + 2 * index, f"<< /Length {len(content)} >>\nstream\n{content}\nendstream"))
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for number, body in sorted(objects):
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    xref_at = len(out)
+    size = max(offsets) + 1
+    out += f"xref\n0 {size}\n".encode("latin-1")
+    out += b"0000000000 65535 f \n"
+    for number in range(1, size):
+        out += f"{offsets.get(number, 0):010d} 00000 n \n".encode("latin-1")
+    out += (
+        f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    ).encode("latin-1")
+    return bytes(out)
+
+
+def test_a_document_declaring_too_many_pages_is_refused_before_extraction():
+    import time
+
+    started = time.monotonic()
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_pdf_with_declared_pages(MAX_PDF_PAGES + 1))
+    assert "too_many_pages" in str(error.value)
+    assert time.monotonic() - started < 10, "the refusal must not walk every declared page"
+
+
+def test_declared_page_count_bound_is_documented():
+    assert isinstance(MAX_PDF_PAGES, int) and 0 < MAX_PDF_PAGES <= 5000
+
+
+def test_a_structurally_truncated_pdf_is_refused_rather_than_partly_read():
+    """Most of the text is not the document. A missing endobj means an incomplete file."""
+    broken = _minimal_pdf(["First page", "Second page"]).replace(b"endobj", b"", 1)
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(broken)
+
+
+def test_truncated_later_content_does_not_return_partial_success():
+    data = _minimal_pdf(["First page", "Second page"])
+    cut = data.rindex(b"stream") + 20
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(data[:cut])
+
+
+def test_a_jbig2_document_is_refused_before_parsing():
+    """That codec can call an external decoder and write temporary files. Neither may happen."""
+    data = _minimal_pdf(["scan"]).replace(
+        b"trailer", b"/Filter /JBIG2Decode trailer", 1
+    )
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "jbig2" in str(error.value).lower()
+
+
+def test_parser_diagnostics_are_silenced():
+    """A parser warning must never carry document content or internals into a log."""
+    import logging
+
+    logger = logging.getLogger("pypdf")
+    assert logger.propagate is False
+    assert not logger.handlers
+
+
+def test_extraction_runs_out_of_process(tmp_path, monkeypatch):
+    """The memory claim is only true if extraction does not run in the caller's process."""
+    import subprocess as subprocess_module
+
+    seen = []
+    real_run = subprocess_module.run
+
+    def recording_run(*args, **kwargs):
+        seen.append(args[0] if args else kwargs.get("args"))
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess_module, "run", recording_run)
+    extract_pdf_text(_minimal_pdf(["runs elsewhere"]))
+    assert seen, "extraction ran in-process; a decompression bomb would hit the caller"
+
+
+def test_a_decompression_bomb_is_contained(tmp_path):
+    """The parent must not absorb the expansion, whatever the worker decides."""
+    import resource
+    import zlib
+
+    payload = zlib.compress(b"BT /F1 12 Tf " + b"(AAAAAAAA) Tj " * 400_000)
+    assert len(payload) < MAX_PDF_BYTES, "bomb must fit inside the input cap to be interesting"
+    stream = payload
+    objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            "/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for number, body in objects:
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    offsets[5] = len(out)
+    out += b"5 0 obj\n<< /Length " + str(len(stream)).encode() + b" /Filter /FlateDecode >>\nstream\n"
+    out += stream + b"\nendstream\nendobj\n"
+    xref_at = len(out)
+    out += f"xref\n0 6\n".encode("latin-1")
+    out += b"0000000000 65535 f \n"
+    for number in range(1, 6):
+        out += f"{offsets[number]:010d} 00000 n \n".encode("latin-1")
+    out += f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n".encode("latin-1")
+    bomb = bytes(out)
+    assert len(bomb) < MAX_PDF_BYTES
+
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    try:
+        extract_pdf_text(bomb)
+    except PdfImportError:
+        pass
+    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    growth_mb = (after - before) / (1024 * 1024 if after > 10_000_000 else 1024)
+    assert growth_mb < 64, f"the caller absorbed {growth_mb:.1f} MB of decompression"
