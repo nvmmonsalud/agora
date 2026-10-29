@@ -31,6 +31,10 @@ CITATION_POLICY = {
 EXACT_MARKER = re.compile(r"\[(src_[0-9a-f]{16}):L([0-9]{1,5})-L([0-9]{1,5})\]")
 # Include incomplete/oversized/unknown-id candidates so they cannot pass as valid.
 CANDIDATE = re.compile(r"\[src_[^\]\r\n]*(?:\]|(?=[\r\n])|$)", re.IGNORECASE)
+# Text that is trying to cite even if this policy cannot parse it. Used only to keep the
+# report honest: a fullwidth 【src_…】 marker under the V1 policy must not be reported as
+# "the answer cited nothing", because it did cite.
+CITATION_LIKE = re.compile(r"(?:【|［|\[)\s*src_", re.IGNORECASE)
 V2_CANDIDATE = re.compile(
     r"【(?:src_|\[src_)[^】\r\n]*(?:】|(?=[\r\n])|$)|"
     r"\[src_[^\]\r\n]*(?:\]|(?=[\r\n])|$)",
@@ -169,7 +173,13 @@ def citation_report(text, *, sources, source_status, provenance, response_status
     elif report["resolved_count"]:
         report["status"] = "checked"
     else:
+        # The legacy status stays exactly what it was: historical V1/V2 evidence is compared
+        # on this field and must not be reclassified. Observed live, a model wrote
+        # 【src_…:L3-L3】 against a real source and the V1 policy cannot parse it, so the
+        # status is accurate about the POLICY and mute about the ANSWER. The additive flag
+        # records the difference without changing any verdict.
         report["status"] = "no_citations"
+        report["citation_like_text"] = bool(CITATION_LIKE.search(text))
     return report
 
 
