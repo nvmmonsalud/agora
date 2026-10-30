@@ -58,13 +58,18 @@ answer to that class is not input validation, it is not shipping a C parser.
 4. **A page cannot be silently half-read.** Every declared page must yield a defined text object;
    any exception, `None`, or skipped page refuses the whole document. Count alone is not content:
    the parser's deflate recovery returns partial bytes for a truncated stream **without raising**,
-   so the worker strict-decompresses every single-filter Flate stream before extraction and refuses
-   `stream_corrupt`. The earlier wording said partial extraction was "impossible to report as
-   success"; a fourth pass demonstrated a truncated page extracted as empty text with the document
-   reported as successful, and a fifth pass reproduced a bit-flipped variant. **Limitation:** only
-   the deflate path is integrity-checked. A damaged LZW, ASCII85, ASCIIHex or RunLength stream is
-   decoded in-process without a completeness check, so a partial page remains possible there; the
-   supported input class in practice is Flate, and that path is covered.
+   so the worker strict-decompresses the deflate layer before extraction and refuses
+   `stream_corrupt`. History, stated correctly: the **fifth** pass found that a truncated stream
+   extracted as an empty page while the document was reported successful (the fourth pass had found
+   no mechanism defect, only false refusals and overclaims). A bit-flip is *not* the silent case -
+   the parser raises on it by itself - so the fixture for this criterion is truncation, and an
+   earlier version of this paragraph attributed that distinction to the wrong pass. The **sixth**
+   pass then showed the fix only covered a lone Flate filter: `[/ASCIIHexDecode /FlateDecode]` and
+   its relatives skipped the check entirely. Flate is now checked **anywhere in the chain**, with
+   the preceding ASCIIHex/ASCII85/RunLength layers decoded here first. **Limitation:** a chain
+   whose prefix cannot be decoded here (LZW before Flate) is refused as `stream_unverified` rather
+   than assumed intact, and a document whose only filter is LZW, RunLength, ASCII85 or ASCIIHex has
+   no completeness check at all.
 5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
    and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
 6. **Claims must match the mechanism.** (Implemented as the output digest, with the boundary

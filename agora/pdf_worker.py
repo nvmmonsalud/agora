@@ -136,42 +136,128 @@ def _skeleton(data):
     return bytes(out)
 
 
+_STRUCTURE_TOKEN = re.compile(
+    rb"(?m)^[ \t]*(?P<open>\d+[ \t]+\d+[ \t]+obj)\b|(?P<close>endobj)\b"
+)
+
+
 def _check_structure(data):
-    """Validate the file from its bytes, so a lenient parser cannot call a broken file whole."""
+    """Validate the file from its bytes, so a lenient parser cannot call a broken file whole.
+
+    Tokens are paired in order, not counted. Equal counts accept a file whose first object was
+    never terminated as long as some stray `endobj` appears later, and the parser reads it
+    happily; only sequencing rejects that. `obj` is anchored to a line start because it is the
+    only form a real header takes, while `endobj` is matched anywhere, since `>> endobj` on one
+    line is common and refusing it was a false refusal.
+    """
     if not data.rstrip().endswith(b"%%EOF"):
         raise PdfImportError("structure_invalid")
     if b"startxref" not in data:
         raise PdfImportError("structure_invalid")
     normalised = _LINE_ENDINGS.sub(b"\n", data)
     skeleton = _skeleton(normalised)
-    objects = len(re.findall(rb"(?m)^" + _OBJ_HEAD.pattern, skeleton))
-    terminators = len(re.findall(rb"(?m)^" + _END_OBJ.pattern, skeleton))
-    if objects == 0 or objects != terminators:
+    open_object = False
+    objects = 0
+    for token in _STRUCTURE_TOKEN.finditer(skeleton):
+        if token.group("open") is not None:
+            if open_object:
+                raise PdfImportError("structure_invalid")
+            open_object = True
+            objects += 1
+        else:
+            if not open_object:
+                raise PdfImportError("structure_invalid")
+            open_object = False
+    if open_object or objects == 0:
         raise PdfImportError("structure_invalid")
+
+
+def _ascii_hex(data):
+    cleaned = re.sub(rb"[^0-9A-Fa-f]", b"", data.split(b">")[0])
+    if len(cleaned) % 2:
+        cleaned += b"0"
+    return bytes.fromhex(cleaned.decode("ascii"))
+
+
+def _ascii85(data):
+    import base64
+
+    body = data.strip()
+    if body.startswith(b"<~"):
+        body = body[2:]
+    body = body.split(b"~>")[0]
+    return base64.a85decode(body, adobe=False)
+
+
+def _run_length(data):
+    out = bytearray()
+    index = 0
+    while index < len(data):
+        length = data[index]
+        index += 1
+        if length == 128:
+            break
+        if length < 128:
+            out += data[index:index + length + 1]
+            index += length + 1
+        else:
+            out += data[index:index + 1] * (257 - length)
+            index += 1
+    return bytes(out)
+
+
+_PREFIX_DECODERS = {
+    "/ASCIIHexDecode": _ascii_hex, "/AHx": _ascii_hex,
+    "/ASCII85Decode": _ascii85, "/A85": _ascii85,
+    "/RunLengthDecode": _run_length, "/RL": _run_length,
+}
+
+_CANONICAL = {
+    "/Fl": "/FlateDecode", "/AHx": "/ASCIIHexDecode", "/A85": "/ASCII85Decode",
+    "/RL": "/RunLengthDecode", "/LZW": "/LZWDecode",
+}
 
 
 def _verify_flate(node):
     """A corrupt deflate stream must refuse, not decode to whatever the parser can salvage.
 
-    pypdf recovers partial data from a damaged stream without raising: a corrupted 61-byte page
-    yielded 35 bytes and empty text, which the caller could not distinguish from a blank page.
-    Strict zlib is the check the parser does not perform.
+    pypdf recovers partial data from a damaged stream without raising: a truncated stream yielded
+    an empty page and a successful import. Strict zlib is the check the parser does not perform.
+
+    Flate anywhere in the filter chain is checked, not just Flate alone. An earlier version
+    required the filter list to be exactly one Flate name, so `[/ASCIIHexDecode /FlateDecode]`
+    sailed past it and the same silent truncation returned - the bug simply moved to a different
+    spelling. The filters before Flate are decoded here so the deflate layer can be tested; a
+    chain whose prefix cannot be decoded (LZW) is refused rather than assumed intact.
     """
     from pypdf.generic import EncodedStreamObject
 
     if not isinstance(node, EncodedStreamObject):
         return
-    filters = _names_of(node.get("/Filter")) if node.get("/Filter") is not None else []
-    if filters not in (["/FlateDecode"], ["/Fl"]):
+    filters = node.get("/Filter")
+    if filters is None:
         return
+    chain = [_CANONICAL.get(name, name) for name in _names_of(filters)]
+    if "/FlateDecode" not in chain:
+        return
+    position = chain.index("/FlateDecode")
     raw = getattr(node, "_data", None)
     if not isinstance(raw, (bytes, bytearray)):
         return
+    payload = bytes(raw)
+    for name in chain[:position]:
+        decoder = _PREFIX_DECODERS.get(name)
+        if decoder is None:
+            raise PdfImportError("stream_unverified")
+        try:
+            payload = decoder(payload)
+        except Exception:
+            raise PdfImportError("stream_corrupt") from None
     import zlib
 
     decompressor = zlib.decompressobj()
     try:
-        decompressor.decompress(bytes(raw))
+        decompressor.decompress(payload)
     except zlib.error:
         raise PdfImportError("stream_corrupt") from None
     if not decompressor.eof:

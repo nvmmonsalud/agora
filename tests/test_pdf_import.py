@@ -713,3 +713,60 @@ def test_an_object_header_at_the_start_of_a_line_inside_a_string_is_not_counted(
     """
     data = _document_with_title(b"first line of the title\n9 0 obj second line of the title")
     assert extract_pdf_text(data)["page_count"] == 1
+
+
+def _chained_flate_document(truncate=True, prefix=b"/ASCIIHexDecode", payload=None):
+    """Flate behind another filter, optionally truncated inside the deflate layer."""
+    import zlib
+
+    text = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    compressed = zlib.compress(text)
+    if truncate:
+        compressed = compressed[: int(len(compressed) * 0.6)]
+    if payload is None:
+        payload = compressed.hex().encode("ascii") + b">"
+    content = b"BT /F1 12 Tf 72 720 Td (page two text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(payload)).encode() + b" /Filter [" + prefix.decode().encode()
+            + b" /FlateDecode] >>\nstream\n" + payload + b"\nendstream"),
+        (6, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>"),
+        (7, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    return _hand_built(objects)
+
+
+def test_flate_behind_another_filter_is_also_integrity_checked():
+    """`[/ASCIIHexDecode /FlateDecode]` skipped the single-filter check and extracted silently."""
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_chained_flate_document())
+    assert "stream_corrupt" in str(error.value)
+
+
+def test_a_chain_whose_prefix_cannot_be_verified_is_refused():
+    """LZW before Flate cannot be decoded here, so the deflate layer cannot be tested."""
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_chained_flate_document(truncate=False, prefix=b"/LZWDecode"))
+    assert "stream_unverified" in str(error.value)
+
+
+def test_an_unterminated_object_with_a_stray_endobj_is_refused():
+    """Equal counts are not structure: pairing tokens in order is what rejects this."""
+    data = _document([_page(1)])
+    first = data.index(b"endobj\n")
+    data = data[:first] + data[first + len(b"endobj\n"):]
+    second = data.index(b"endobj\n")
+    data = data[:second] + b"endobj\n" + data[second:]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "structure_invalid" in str(error.value)
+
+
+def test_endobj_on_the_same_line_as_the_dictionary_close_is_accepted():
+    """`>> endobj` is valid and common; anchoring the terminator at line start refused it."""
+    assert extract_pdf_text(_document([_page(1)]).replace(b">>\nendobj", b">> endobj"))["page_count"] == 1
