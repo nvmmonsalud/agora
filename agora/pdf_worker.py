@@ -78,9 +78,62 @@ def _page_text_lines(text):
     return lines
 
 
-_OBJ_LINE = re.compile(rb"(?m)^\s*\d+\s+\d+\s+obj\b")
-_END_OBJ_LINE = re.compile(rb"(?m)^\s*endobj\b")
 _LINE_ENDINGS = re.compile(rb"\r\n?")
+_OBJ_HEAD = re.compile(rb"[ \t]*\d+[ \t]+\d+[ \t]+obj\b")
+_END_OBJ = re.compile(rb"[ \t]*endobj\b")
+
+
+def _skeleton(data):
+    """Mask comments, strings and stream bodies, leaving only file-level structure.
+
+    Counting bytes was wrong in every direction review tried: an `endobj` inside a string or a
+    `%` comment could balance a terminator that was missing, an object header inside a string was
+    counted, and a multi-line string could hide the objects after it. One pass that understands
+    the three contexts is the only way to count what the file actually declares.
+    """
+    out = bytearray()
+    index = 0
+    size = len(data)
+    while index < size:
+        byte = data[index:index + 1]
+        if byte == b"%":
+            end = data.find(b"\n", index)
+            index = size if end < 0 else end
+            continue
+        if byte == b"(":
+            depth = 1
+            index += 1
+            while index < size and depth:
+                char = data[index:index + 1]
+                if char == b"\\":
+                    index += 2
+                    continue
+                if char == b"(":
+                    depth += 1
+                elif char == b")":
+                    depth -= 1
+                index += 1
+            continue
+        if byte == b"<" and data[index:index + 2] == b"<<":
+            out += b"<<"
+            index += 2
+            continue
+        if byte == b">" and data[index:index + 2] == b">":
+            out += b">>"
+            index += 2
+            continue
+        if data[index:index + 6] == b"stream":
+            after = index + 6
+            if data[after:after + 2] == b"\r\n":
+                after += 2
+            elif data[after:after + 1] in (b"\n", b"\r"):
+                after += 1
+            end = data.find(b"endstream", after)
+            index = size if end < 0 else end + len(b"endstream")
+            continue
+        out += byte
+        index += 1
+    return bytes(out)
 
 
 def _check_structure(data):
@@ -89,17 +142,40 @@ def _check_structure(data):
         raise PdfImportError("structure_invalid")
     if b"startxref" not in data:
         raise PdfImportError("structure_invalid")
-    # Strip stream bodies first. Content that merely looks like "9 0 obj" is not an object, and a
-    # stream containing "endobj" could otherwise balance a count it does not belong to.
-    # Normalise line endings BEFORE anything line-oriented: a file using CR alone would otherwise
-    # count zero objects, and its stream bodies would not be stripped either.
-    normalised_data = _LINE_ENDINGS.sub(b"\n", data)
-    bodyless = re.sub(rb"stream\r?\n.*?endstream", b"", normalised_data, flags=re.S)
-    normalised = bodyless
-    objects = len(_OBJ_LINE.findall(normalised))
-    terminators = len(_END_OBJ_LINE.findall(normalised))
+    normalised = _LINE_ENDINGS.sub(b"\n", data)
+    skeleton = _skeleton(normalised)
+    objects = len(re.findall(rb"(?m)^" + _OBJ_HEAD.pattern, skeleton))
+    terminators = len(re.findall(rb"(?m)^" + _END_OBJ.pattern, skeleton))
     if objects == 0 or objects != terminators:
         raise PdfImportError("structure_invalid")
+
+
+def _verify_flate(node):
+    """A corrupt deflate stream must refuse, not decode to whatever the parser can salvage.
+
+    pypdf recovers partial data from a damaged stream without raising: a corrupted 61-byte page
+    yielded 35 bytes and empty text, which the caller could not distinguish from a blank page.
+    Strict zlib is the check the parser does not perform.
+    """
+    from pypdf.generic import EncodedStreamObject
+
+    if not isinstance(node, EncodedStreamObject):
+        return
+    filters = _names_of(node.get("/Filter")) if node.get("/Filter") is not None else []
+    if filters not in (["/FlateDecode"], ["/Fl"]):
+        return
+    raw = getattr(node, "_data", None)
+    if not isinstance(raw, (bytes, bytearray)):
+        return
+    import zlib
+
+    decompressor = zlib.decompressobj()
+    try:
+        decompressor.decompress(bytes(raw))
+    except zlib.error:
+        raise PdfImportError("stream_corrupt") from None
+    if not decompressor.eof:
+        raise PdfImportError("stream_corrupt")
 
 
 def _names_of(value):
@@ -120,6 +196,7 @@ def _inspect_objects(reader):
     from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
     seen = set()
+    seen_containers = set()
     stack = [reader.trailer, reader.root_object]
     visited = 0
     while stack:
@@ -132,6 +209,15 @@ def _inspect_objects(reader):
                 continue
             seen.add(node.idnum)
             node = node.get_object()
+        if isinstance(node, (DictionaryObject, ArrayObject)):
+            # Identity, not object number: `node[key]` resolves through __getitem__, so a
+            # reference arrives here already dereferenced and never reaches `seen`. Without this,
+            # a dict-only cycle (/K <-> /P) walks until the budget refuses a valid document.
+            marker = id(node)
+            if marker in seen_containers:
+                continue
+            seen_containers.add(marker)
+
         if isinstance(node, DictionaryObject):
             subtype = node.get("/Subtype")
             if hasattr(subtype, "get_object"):
@@ -143,6 +229,7 @@ def _inspect_objects(reader):
                 for name in _names_of(filters):
                     if name not in _INTERNAL_FILTERS:
                         raise PdfImportError("external_decoder")
+            _verify_flate(node)
             for key in node.keys():
                 if key in ("/Parent", "/Length", "/Prev"):
                     continue

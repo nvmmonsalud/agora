@@ -608,3 +608,108 @@ def test_the_object_visit_budget_refuses_a_document_that_exceeds_it(monkeypatch)
     with pytest.raises(PdfImportError) as error:
         worker._extract(_document([_page(1)]))
     assert "structure_invalid" in str(error.value)
+
+
+def _flate_document(pages, corrupt_index=None):
+    """A document whose content streams are Flate-compressed, optionally corrupted."""
+    import zlib
+
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % (4 + 2 * i) for i in range(len(pages)))
+            + b"] /Count " + str(len(pages)).encode() + b" >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ]
+    for index, text in enumerate(pages):
+        page_id, content_id = 4 + 2 * index, 5 + 2 * index
+        objects.append((page_id, (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents " + str(content_id).encode() + b" 0 R >>")))
+        raw = b"BT /F1 12 Tf 72 720 Td (" + text.encode() + b") Tj ET"
+        compressed = bytearray(zlib.compress(raw))
+        if corrupt_index is not None and index == corrupt_index:
+            compressed[len(compressed) // 2] ^= 0xFF
+        objects.append((content_id, (
+            b"<< /Length " + str(len(compressed)).encode() + b" /Filter /FlateDecode >>\nstream\n"
+            + bytes(compressed) + b"\nendstream")))
+    return _hand_built(objects)
+
+
+def test_a_truncated_deflate_stream_refuses_instead_of_returning_partial_text():
+    """The parser salvages a truncated stream silently; that is the failure this refuses.
+
+    Verified against pypdf directly: a deflate stream cut to 60% of its bytes makes
+    `extract_text()` return '' for that page with no exception, while the next page reads
+    normally. The document would be reported as successfully imported with a missing page.
+    A bit-flipped stream is NOT a valid fixture here - the parser raises on its own, so the
+    test would pass with the guard removed.
+    """
+    import zlib
+
+    raw = b"BT /F1 12 Tf 72 720 Td (page one text that will be cut short) Tj ET"
+    cut = zlib.compress(raw)
+    cut = cut[: int(len(cut) * 0.6)]
+    plain = b"BT /F1 12 Tf 72 720 Td (page two text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(cut)).encode() + b" /Filter /FlateDecode >>\nstream\n"
+            + cut + b"\nendstream"),
+        (6, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>"),
+        (7, b"<< /Length " + str(len(plain)).encode() + b" >>\nstream\n" + plain + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_hand_built(objects))
+    assert "stream_corrupt" in str(error.value)
+
+
+def test_a_valid_flate_document_is_still_accepted():
+    """The integrity check must not refuse the ordinary case."""
+    result = extract_pdf_text(_flate_document(["first page text", "second page text"]))
+    assert result["page_count"] == 2
+    assert "second page text" in result["text"]
+
+
+def test_a_dict_only_reference_cycle_does_not_exhaust_the_budget():
+    """`node[key]` resolves through __getitem__, so a dict-only cycle never reached `seen`."""
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> /PieceInfo 20 0 R >> /Contents 5 0 R >>"),
+        (5, b"<< /Length 44 >>\nstream\nBT /F1 12 Tf 72 720 Td (page one text) Tj ET\nendstream"),
+        (20, b"<< /K 21 0 R /Type /StructElem >>"),
+        (21, b"<< /P 20 0 R /Type /StructElem >>"),
+    ]
+    result = extract_pdf_text(_hand_built(objects))
+    assert result["page_count"] == 1
+
+
+def _document_with_title(title_payload):
+    """A valid document plus one extra object carrying an adversarial title string."""
+    content = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        (6, b"<< /Title (" + title_payload + b") >>"),
+    ]
+    return _hand_built(objects)
+
+
+def test_an_object_header_at_the_start_of_a_line_inside_a_string_is_not_counted():
+    """The distinguishing case: lexical counting sees 6 objects and 5 terminators, the scanner 5/5.
+
+    The payload must begin at a line start, because that is what the lexical counter anchors on;
+    any other placement would pass whether or not the scanner exists.
+    """
+    data = _document_with_title(b"first line of the title\n9 0 obj second line of the title")
+    assert extract_pdf_text(data)["page_count"] == 1

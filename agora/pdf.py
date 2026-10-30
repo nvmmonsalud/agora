@@ -17,7 +17,7 @@ _REFUSAL_REASONS = frozenset({
     "encrypted", "extracted_text_too_large",
     # Threat model criteria 1, 3 and 4. Each names a mechanism, not a symptom.
     "external_decoder", "image_content", "structure_invalid",
-    "page_count_mismatch", "page_extraction_failed",
+    "page_count_mismatch", "page_extraction_failed", "stream_corrupt",
 })
 
 # No parser diagnostic may propagate into application logging.

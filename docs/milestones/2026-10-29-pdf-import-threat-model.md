@@ -55,8 +55,16 @@ answer to that class is not input validation, it is not shipping a C parser.
    accuracy. "Declared pages == pages extracted" compares the parser's /Count against the pages
    the parser yielded — that catches truncation, which is the failure that occurred, but it is
    parser-derived rather than byte-derived, and the earlier wording overstated it.
-4. **Partial extraction is impossible to report as success.** Every declared page must yield a
-   defined text object; any exception, `None`, or skipped page refuses the whole document.
+4. **A page cannot be silently half-read.** Every declared page must yield a defined text object;
+   any exception, `None`, or skipped page refuses the whole document. Count alone is not content:
+   the parser's deflate recovery returns partial bytes for a truncated stream **without raising**,
+   so the worker strict-decompresses every single-filter Flate stream before extraction and refuses
+   `stream_corrupt`. The earlier wording said partial extraction was "impossible to report as
+   success"; a fourth pass demonstrated a truncated page extracted as empty text with the document
+   reported as successful, and a fifth pass reproduced a bit-flipped variant. **Limitation:** only
+   the deflate path is integrity-checked. A damaged LZW, ASCII85, ASCIIHex or RunLength stream is
+   decoded in-process without a completeness check, so a partial page remains possible there; the
+   supported input class in practice is Flate, and that path is covered.
 5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
    and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
 6. **Claims must match the mechanism.** (Implemented as the output digest, with the boundary
