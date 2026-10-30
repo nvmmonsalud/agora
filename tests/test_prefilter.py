@@ -376,3 +376,23 @@ def test_near_duplicates_are_not_detected_and_the_contract_says_so():
 
     contract = pathlib.Path("docs/milestones/2026-10-30-m7-prefilter-calibration.md").read_text()
     assert "near-duplicate" in contract.lower() or "near duplicate" in contract.lower()
+
+
+def test_ambiguity_is_not_detected_and_the_contract_says_so():
+    """A criterion a reader would call ambiguous returns `mechanical` if it contains a date.
+
+    The contract used to say ambiguity routes to a human "by construction". It does not. The
+    output vocabulary has no third state, which is a weaker guarantee than the one claimed, and
+    this test exists so the difference is visible to whoever reads the code next.
+    """
+    from agora.prefilter import classify
+
+    # A full ISO date is present, but which effective date governs is disputed - a reader would
+    # call this ambiguous. The predicate calls it mechanical because it sees the token.
+    ambiguous = ("the deal closed around 2026-03-14, though the parties dispute which effective "
+                 "date governs and the purchase price was later adjusted")
+    assert classify(ambiguous, criterion="price")["decision"] == "mechanical"
+
+    contract = pathlib.Path("docs/milestones/2026-10-30-m7-prefilter-calibration.md").read_text()
+    assert "does not detect ambiguity" in contract
+    assert "enforced by the output type: there is no `uncertain`" not in contract

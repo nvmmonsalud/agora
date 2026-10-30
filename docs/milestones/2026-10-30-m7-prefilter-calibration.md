@@ -31,9 +31,16 @@ So:
    `{"value", "numerator", "denominator"}`, so a reader can see 3/3 for what it is.
 4. **Abstention is a first-class outcome, not a rounding error.** Anything the pre-filter will not
    call mechanical is `needs_human`, counted and reported separately, and excluded from the
-   precision denominator. "Routes ambiguous cases to a human by construction" is the roadmap's
-   requirement, and it is enforced by the output type: there is no `uncertain` third state that a
-   downstream caller could mistake for a decision.
+   precision denominator.
+
+   What the output type buys is narrower than that, and an earlier draft of this contract claimed
+   more. There is no `uncertain` third state, so a caller cannot mistake an abstention for a
+   decision — that much is enforced by the type. But **the module does not detect ambiguity.** It
+   applies one predicate, and a criterion that a careful reader would call ambiguous returns
+   `mechanical` if its text contains an ISO date. "Routes ambiguous cases to a human by
+   construction" is therefore **not** a property of this code; it is the roadmap's aim, and the
+   calibration exists to measure how far short of it a single predicate falls. A test pins that
+   limitation so the gap cannot be quietly forgotten.
 5. **No duplicate items.** Two records for one `item_id` refuse the run; duplicates inflate
    denominators, which is the cheapest way to fake statistical power.
 6. **A metric needs a denominator worth trusting: `MIN_DECISIONS = 10` and
@@ -139,7 +146,8 @@ anything.
 ## Acceptance
 
 A report built from 100+ attested-human-labelled items contains a complete confusion
-matrix, per-class precision and recall each with numerator and denominator, the abstention count
+matrix, precision and recall for the mechanical class each with numerator and denominator (the
+judgment class is read from the matrix rows, not a separate headline metric), the abstention count
 and rate, the labelling provenance, and a dataset digest; it is byte-identical across runs; and
 every attempt to build one from too few items, duplicate ids, duplicate content, or a malformed
 attestation refuses with a specific reason.
