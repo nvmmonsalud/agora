@@ -41,9 +41,12 @@ answer to that class is not input validation, it is not shipping a C parser.
    search. Accept image-free and ASCII-only documents as the supported class.
 2. **No writes.** Extraction performs no file creation, at all, verified by running with a
    filesystem trap rather than by inspection.
-3. **Structural validation independent of the parser.** Object/terminator counts, xref and trailer
-   sanity, and "declared pages == pages extracted" are checked from the raw bytes, so a lenient
-   parser cannot report success on an incomplete file.
+3. **Structural validation independent of the parser.** Object/terminator counts (over the file
+   with stream bodies removed) and EOF/startxref presence are checked from the raw bytes, so a
+   lenient parser cannot report success on an incomplete file. **Not checked:** xref offset
+   accuracy. "Declared pages == pages extracted" compares the parser's /Count against the pages
+   the parser yielded — that catches truncation, which is the failure that occurred, but it is
+   parser-derived rather than byte-derived, and the earlier wording overstated it.
 4. **Partial extraction is impossible to report as success.** Every declared page must yield a
    defined text object; any exception, `None`, or skipped page refuses the whole document.
 5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
@@ -75,3 +78,36 @@ refusing image-bearing PDFs removes more code than it adds.
   it needs a proper scope, not a funeral.
 - **Sandboxing with an OS-level jail.** Worth revisiting, but it does not fix criteria 3, 4 or 6,
   which are correctness problems, not isolation problems.
+
+
+---
+
+## Third review (2026-10-30): what it found, and what closed it
+
+The first two passes are closed in `d15f51f`. A third pass against that commit found one P1 and
+three P2s, all reproduced here rather than taken on trust:
+
+- **[P1] XRef streams and object streams are decoded before the allowlist walk runs.** pypdf
+  decodes them during reader construction, so a `/Filter` on an xref stream or an `/ObjStm` was
+  never inspected. With a `jbig2dec` on PATH, the worker **executed it** and wrote
+  `TMPDIR/tmpXXXX/image.jbig2` — the exact failure this threat model exists to prevent, in a
+  vector the object walk cannot reach. Closed at the mechanism, not the walk:
+  `overwrite_configuration(jbig2dec_binary=None)` makes the decoder raise instead of spawning, so
+  no filter form can cause external execution regardless of what the walk misses. A test asserts
+  the boundary is installed and that the decoder refuses.
+- **[P2] The caller's digest cross-check was unverified.** Deleting it left every test passing:
+  the earlier mutation had removed the worker's *key*, which is a different change. A forged-reply
+  test now drives it, and deleting the cross-check fails it.
+- **[P2] `/Subtype 101 0 R` bypassed the image refusal.** Indirect values are now resolved.
+- **[P2] The object counters were blind to stream bodies.** Text inside a stream could look like
+  an object header, and an `endobj` inside a stream could balance one that was missing. Stream
+  bodies are stripped before counting, with a test for the false-refusal case.
+
+**What this review changed about the claims.** "No external decoder, ever" now means: no external
+decoder can be *launched*, because the binary is disabled in the parser's configuration. It does
+not mean every filter is visible to the walk — xref-stream and object-stream filters are not, and
+the walk no longer claims to be the whole story.
+
+**Still true and still not closed:** the byte check does not validate xref offsets; a document
+whose offsets are mildly wrong is refused only if the parser refuses it. The supported class is
+image-free, non-encrypted documents with in-process filters; anything outside it refuses.

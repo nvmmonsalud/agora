@@ -87,8 +87,11 @@ def _check_structure(data):
         raise PdfImportError("structure_invalid")
     if b"startxref" not in data:
         raise PdfImportError("structure_invalid")
-    objects = len(_OBJ_LINE.findall(data))
-    terminators = data.count(b"endobj")
+    # Strip stream bodies first. Content that merely looks like "9 0 obj" is not an object, and a
+    # stream containing "endobj" could otherwise balance a count it does not belong to.
+    bodyless = re.sub(rb"stream\r?\n.*?endstream", b"", data, flags=re.S)
+    objects = len(_OBJ_LINE.findall(bodyless))
+    terminators = bodyless.count(b"endobj")
     if objects == 0 or objects != terminators:
         raise PdfImportError("structure_invalid")
 
@@ -114,7 +117,10 @@ def _inspect_objects(reader):
             seen.add(node.idnum)
             node = node.get_object()
         if isinstance(node, DictionaryObject):
-            if node.get("/Subtype") == "/Image":
+            subtype = node.get("/Subtype")
+            if hasattr(subtype, "get_object"):
+                subtype = subtype.get_object()
+            if subtype == "/Image":
                 raise PdfImportError("image_content")
             filters = node.get("/Filter")
             if filters is not None:
@@ -144,13 +150,18 @@ def _extract(data):
         raise PdfImportError("invalid_pdf")
     _check_structure(data)
 
-    from pypdf import PdfReader
+    from pypdf import PdfReader, overwrite_configuration
 
     class UnencryptedPdfReader(PdfReader):
         def _handle_encryption(self, password):
             # Refuse before pypdf attempts even empty-password decryption.
             raise PdfImportError("encrypted")
 
+    # Defence in depth. The object walk below is the intended guard, but pypdf decodes XRef
+    # streams and object streams during construction - before any walk can run - and a filter
+    # there reached a real jbig2dec binary and wrote a temp file. With the binary disabled,
+    # pypdf raises instead of spawning, so no filter form can cause external execution.
+    overwrite_configuration(jbig2dec_binary=None)
     reader = UnencryptedPdfReader(io.BytesIO(data), strict=True)
     _inspect_objects(reader)
     # len(reader.pages) flattens the tree. Inspect /Count before any traversal.

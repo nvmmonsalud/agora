@@ -10,6 +10,9 @@ Written before the implementation, against the frozen contract in
 """
 
 import hashlib
+import json
+import subprocess
+import sys
 import os
 from pathlib import Path
 
@@ -345,7 +348,8 @@ def _page(n, parent=2, extra=b""):
 
 
 def _document(page_bodies, *, declared=None, image_filter=None, escape_filter=False,
-              drop_page_object=False, skip_eof=False, xobject_subtype=b"/Image"):
+              drop_page_object=False, skip_eof=False, xobject_subtype=b"/Image",
+              subtype_indirect=False):
     """A small valid document, optionally carrying the payloads this hardening must refuse."""
     n = len(page_bodies)
     declared = n if declared is None else declared
@@ -356,10 +360,12 @@ def _document(page_bodies, *, declared=None, image_filter=None, escape_filter=Fa
              f"/Count {declared} >>").encode("latin-1")),
         (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
     ]
+    if subtype_indirect:
+        objects.append((101, xobject_subtype))
     xobject = b""
     if image_filter is not None:
         objects.append((100, (
-            b"<< /Type /XObject /Subtype " + xobject_subtype +
+            b"<< /Type /XObject /Subtype " + (b"101 0 R" if subtype_indirect else xobject_subtype) +
             b" /Width 1 /Height 1 /ColorSpace /DeviceGray "
             b"/BitsPerComponent 8 /Filter " + image_filter + b" /Length 4 >>\nstream\n\x00\x00\x00\x00\nendstream"
         )))
@@ -452,3 +458,75 @@ def test_bytes_appended_after_the_eof_marker_are_refused():
     with pytest.raises(PdfImportError) as error:
         extract_pdf_text(data)
     assert "structure_invalid" in str(error.value)
+
+
+def test_extraction_installs_the_no_external_decoder_boundary(tmp_path):
+    """The P1 from the third review: pypdf decodes XRef and object streams before any walk runs.
+
+    The check runs in a FRESH PROCESS with a stub `jbig2dec` on PATH. In-process it proves nothing:
+    pypdf's default configuration is built at import time, so on a machine without the binary the
+    assertion holds whether or not the boundary is installed. Only a child process that sees the
+    stub at import can tell the two apart, and removing the boundary must fail this test.
+    """
+    import base64
+
+    stub = tmp_path / "jbig2dec"
+    stub.write_text("#!/bin/sh\nexit 1\n")
+    stub.chmod(0o755)
+    document = base64.b64encode(_document([_page(1)])).decode()
+    script = (
+        "import base64, sys;"
+        "sys.path.insert(0, %r);"
+        "from agora.pdf_worker import _extract;"
+        "_extract(base64.b64decode(sys.argv[1]));"
+        "from pypdf import get_configuration;"
+        "print(get_configuration().jbig2dec_binary)"
+    ) % str(Path.cwd())
+    completed = subprocess.run(
+        [sys.executable, "-c", script, document],
+        capture_output=True, text=True, timeout=120,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert completed.returncode == 0, completed.stderr[-600:]
+    assert completed.stdout.strip() == "None", (
+        f"the decoder binary resolved to {completed.stdout.strip()!r}: the boundary is not installed"
+    )
+
+
+def test_a_forged_worker_reply_is_refused():
+    """The caller's digest cross-check had no test: nothing forged a reply to prove it runs."""
+    real_run = subprocess.run
+
+    payload_bytes = b"%PDF-forged\n"
+
+    def forged(*_args, **_kwargs):
+        payload = {
+            "text": "[page 1]\nfabricated text\n",
+            "page_count": 1,
+            "sha256": hashlib.sha256(payload_bytes).hexdigest(),
+            "text_sha256": "0" * 64,            # does not match the text it carries
+            "page_lines": [0],
+        }
+        return subprocess.CompletedProcess([], 0, json.dumps(payload).encode())
+
+    subprocess.run = forged
+    try:
+        with pytest.raises(PdfImportError):
+            extract_pdf_text(payload_bytes)
+    finally:
+        subprocess.run = real_run
+
+
+def test_an_image_whose_subtype_is_an_indirect_reference_is_refused():
+    """`/Subtype 101 0 R` resolving to /Image is still an image."""
+    data = _document([_page(1)], image_filter=b"/FlateDecode", subtype_indirect=True)
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "image_content" in str(error.value)
+
+
+def test_object_headers_inside_a_stream_do_not_confuse_the_counters():
+    """A stream body containing "9 0 obj" is not an object, and must not cause a false refusal."""
+    body = b"9 0 obj\nBT /F1 12 Tf 72 720 Td (decoy header above) Tj ET"
+    data = _document([body])
+    assert extract_pdf_text(data)["page_count"] == 1
