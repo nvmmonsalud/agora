@@ -2,137 +2,91 @@
 
 Status: **frozen contract, amended under review**. `tests/test_prefilter.py` defines the seam.
 
-The original sentence here said the tests "must pass unchanged". They did not, and saying so now
-would be a false statement of fact, so this header records what changed and why. Verified from the
-diff against the contract commit:
+The original header said the tests "must pass unchanged". They did not, so this records what moved.
+Verified from `git diff 7aecebf..HEAD -- tests/test_prefilter.py`:
 
 - **No assertion was removed or weakened.** Zero `assert` lines deleted, zero test functions
-  deleted, all 15 original tests still present and still passing with their original expectations.
-- **15 tests added.** Eleven close a specific exploit found in review (coverage ceiling, casefolded
-  identity, content-bound identity, criterion-variant identity, identifier alphabet, invisible
-  identifiers, renamed copies, high-abstention-with-enough-decisions, minimum-decision boundary,
-  model-named attestation visibility, per-criterion dedup). **Two pin limitations rather than close
-  them** - near-duplicates and ambiguity detection - because no code change can close either, and a
-  limitation that is not tested is a limitation that quietly disappears. The remaining two cover the
-  documented constants and the item-count boundary.
-- **Two fixture lines changed** — the only deletions in the file, and the honest description is
-  narrower than an earlier draft of this ledger gave: one fixture reused **12** distinct date
-  strings across its mechanical items, the other reused **28** across 60, so several items shared a
-  passage. Content-bound identity is now a refusal and those fixtures would legitimately trip it.
-  The texts are now distinct per item. The behaviour asserted is unchanged — only the input stopped
-  containing repeated passages, and no item's classification changed as a result.
-- **One acceptance baseline replaced**: "per-class precision and recall" became "precision and
-  recall for the mechanical class", because the report never had a judgment-class metric and the
-  wording was the error.
-- **Four claims withdrawn** across review, not one: *"a filter that abstains cannot produce a
-  flattering number"* (25% coverage can publish 1.0), *"an identity naming a model refuses"* (the
-  denylist accepted deepseek, llama, qwen, o1), *"routes ambiguous cases to a human by
-  construction"* (a dated ambiguous clause returns mechanical), and *"decides which criteria are
-  mechanically checkable"* (the predicate only finds dates). All four are recorded in the rules they
-  touch, not only here.
+  deleted; all 15 original tests are present with their original expectations, still passing.
+- **One original test renamed**, no assertion touched:
+  `test_model_produced_labels_refuse_the_run_and_name_the_item` is now
+  `test_labels_without_a_human_attestation_refuse_the_run_and_name_the_item`. The old name asserted
+  the withdrawn "model detection" claim while the body always tested a malformed attestation. A
+  name that outlives its claim is how a false guarantee gets re-read as true.
+- **16 tests added.** Eleven close an exploit found in review. **Two pin limitations that no code
+  change can close** (near-duplicates, ambiguity), because an untested limitation quietly
+  disappears. Three cover documented constants, the coverage boundary and the evidence rule.
+- **Two fixture lines changed**, the only deletions in the file. One fixture generated **six**
+  distinct date strings (dates appear only on even indices, and `index % 12` over even indices
+  yields six months), the other **28** across 60 items. Content-bound identity is now a refusal and
+  those fixtures would legitimately trip it, so texts are distinct per item. No item's
+  classification changed as a result.
+- **Four claims withdrawn**: "a filter that abstains cannot produce a flattering number" (25%
+  coverage can publish 1.0), "an identity naming a model refuses" (the denylist accepted deepseek,
+  llama, qwen, o1), "routes ambiguous cases to a human by construction" (a dated ambiguous clause
+  returns mechanical), and "decides which criteria are mechanically checkable" (the predicate never
+  reads the criterion).
 
-Both of those are recorded below in the rules they touch, not only here. If a later change needs to
-weaken an original assertion to go green, it must appear in this list with the reason, and it must
-be visible in review - that is the whole point of writing the list down.
+## What this module is
 
-## What M7 is, in one sentence
+A predicate that reports whether an item's text contains a **calendar date written `YYYY-MM-DD`**,
+and a calibration harness that measures how often that report agrees with human labels, refusing to
+produce anything when the evidence is too thin.
 
-A cheap pre-filter decides whether an item's text contains a value a program can extract — today
-that value is an ISO date and nothing else — and a calibration report states how often that decision
-agrees with **human labels**, with the denominators attached, and refuses to exist if the evidence is
-too thin.
+It is **not** a checkability judge. The predicate never reads the criterion. Basic-format
+(`20261016`), week-date (`2026-W42-5`, `2026W425`) and ordinal (`2026-285`) ISO 8601 forms are **not
+matched** — the pattern is the extended calendar form only, validated by `date.fromisoformat`.
 
-It does **not** decide whether a criterion is *checkable*, and the earlier version of this sentence
-claimed it did. The predicate never looks at the criterion; it looks for a date in the text. A
-criterion about entity-name consistency, applied to a sentence that happens to contain a date,
-returns `mechanical`. What the report measures is the agreement of a date detector with human
-judgement about what is mechanical — a narrower thing, and the only thing the code does.
+The deliverable is a **confusion matrix**, not a claim.
 
-The deliverable is a **confusion matrix**, not a claim. M7's own roadmap line says as much: the
-acceptance is measured recall/precision on at least 100 labelled items, not an assertion that the
-pre-filter is good.
+## What the code enforces
 
-## Why the refusals are the feature
+Every row is a refusal the module actually performs, with the test that pins it.
 
-Every previous milestone in this repository has failed first at the same place: a mechanism that
-works on the happy path while quietly reporting more confidence than it earned. Here the failure
-mode is worse than a bug, because the output is *a number people will trust*: "94% precision"
-computed from eleven items, or from labels the same model wrote, is not a measurement — it is a
-decoration.
+| Check | Refusal | Test |
+|---|---|---|
+| fewer than 100 labelled items | `min_labelled` | `test_the_threshold_is_a_hundred_and_ninety_nine_refuses`, `test_exactly_the_threshold_produces_a_report` |
+| `labelled_by` not matching `human:<name>` | `label_not_human` | `test_provenance_must_name_a_human_not_a_prefix` |
+| `item_id` outside `[a-z0-9][a-z0-9._:-]{0,63}` | `invalid_item_id` | `test_invisible_and_case_variant_identifiers_are_refused`, `test_ids_that_differ_from_their_normalised_form_are_refused` |
+| repeated `item_id` | `duplicate_item` | `test_duplicate_item_ids_refuse_the_run` |
+| repeated `(criterion, text)`, casefolded | `duplicate_content` | `test_a_renamed_copy_is_the_same_item_and_refuses`, `test_case_variants_of_one_passage_are_one_item`, `test_criterion_whitespace_variants_do_not_create_new_items` |
+| a label outside `LABELS` | `invalid_label` | `test_an_unknown_label_refuses_the_run` |
+| a precision or recall denominator below 10 | `insufficient_decisions` | `test_a_degenerate_abstention_run_cannot_publish_a_perfect_score` |
+| more than 75% of items abstained | `insufficient_coverage` | `test_high_abstention_with_enough_decisions_still_refuses`, `test_at_the_item_minimum_coverage_binds_before_the_decision_floor` |
+| a zero denominator | `zero_denominator` | `test_every_rate_carries_its_denominator` |
+| a `mechanical` decision with no evidence payload | `PrefilterError` | `test_a_mechanical_decision_must_show_its_evidence` |
+| any third decision state | vocabulary | `test_the_decision_vocabulary_has_no_third_state` |
+| any provider call, network or credential read | none present | `test_building_a_report_makes_no_provider_call` |
+| any import of `sources.py` or `citations.py` | none present | `test_the_module_does_not_import_the_files_m7_must_not_touch` |
+| run-to-run variation | byte-identical report | `test_the_report_is_deterministic_and_records_a_dataset_digest` |
 
-So:
+Every rate is `{"value", "numerator", "denominator"}`. A reader can see 3/3 for what it is.
 
-1. **Under 100 labelled items, there is no report.** `MIN_LABELLED = 100`. 99 refuses; 100 does not.
-2. **Labels must be human.** Any record whose `labelled_by` does not start with `human:` refuses
-   the whole run. A model grading the model it is being compared against is not a label, and the
-   refusal names the offending record's `item_id` so it can be fixed rather than guessed at.
-3. **Every rate carries its denominator.** No bare percentages. Each precision/recall entry is
-   `{"value", "numerator", "denominator"}`, so a reader can see 3/3 for what it is.
-4. **Abstention is a first-class outcome, not a rounding error.** Anything the pre-filter will not
-   call mechanical is `needs_human`, counted and reported separately, and excluded from the
-   precision denominator.
+Two rules bind differently, and neither abolishes a perfect score: at the 100-item minimum the
+coverage ceiling requires 25 decisions, so the ceiling binds before the 10-item floor. A filter
+deciding a quarter of items and right about all of them publishes precision 1.0 — the honest result
+for that sample, provided the abstention rate is printed beside it, which it is. Read precision as
+*agreement on what the filter chose to decide*, never as the quality of the filter.
 
-   What the output type buys is narrower than that, and an earlier draft of this contract claimed
-   more. There is no `uncertain` third state, so a caller cannot mistake an abstention for a
-   decision — that much is enforced by the type. But **the module does not detect ambiguity.** It
-   applies one predicate, and a criterion that a careful reader would call ambiguous returns
-   `mechanical` if its text contains an ISO date. "Routes ambiguous cases to a human by
-   construction" is therefore **not** a property of this code; it is the roadmap's aim, and the
-   calibration exists to measure how far short of it a single predicate falls. A test pins that
-   limitation so the gap cannot be quietly forgotten.
-5. **No duplicate items.** Two records for one `item_id` refuse the run; duplicates inflate
-   denominators, which is the cheapest way to fake statistical power.
-6. **A metric needs a denominator worth trusting: `MIN_DECISIONS = 10` and
-   `MAX_ABSTENTION_RATE = 0.75`.** Abstention shrinks
-   denominators, and a shrunken denominator flatters a filter: 99 abstentions plus one lucky
-   mechanical decision gives precision 1/1 and recall 1/1. A filter that decides almost nothing
-   refuses with `insufficient_decisions` and states how many items it has. This is not a cosmetic
-   guard: it is the difference between a measurement and a coincidence.
+## What is an obligation, not an enforced check
 
-   What these rules do **not** do is make a perfect score impossible. At 74.99% abstention a filter
-   that is right about every item it decides still publishes precision 1.0 — and that is the
-   honest result for that sample, provided the abstention rate is printed beside it, which it is.
-   An earlier draft of this contract claimed a filter that abstains could not produce a flattering
-   number. That was false when written, and it is not true now; the rules bound the degenerate
-   case, they do not abolish it. Read precision as "agreement on what the filter chose to decide",
-   never as "quality of the filter".
-   A floor alone is insufficient, which the second review proved: ten decisions out of ten thousand
-   still published 1.0 and 1.0. The coverage ceiling refuses a report whose filter abstained on more
-   than three quarters of the sample, because a filter that routes almost everything to a human has
-   no precision to publish as a property of itself. At the 100-item minimum the ceiling binds
-   first, requiring 25 decisions rather than 10.
-7. **Identifiers use a closed alphabet.** `item_id` must match `[a-z0-9][a-z0-9._:-]{0,63}`.
-   Normalising was not enough: NUL, zero-width spaces, full-width digits and case variants each
-   produced a "distinct" identifier, and one repeated item with a hundred invisible suffixes
-   cleared the 100-item gate by itself. Non-conforming ids are REFUSED, never silently rewritten.
-   **Identity is the content, not the id.** One identical passage copied under a hundred valid ids
-   published precision 1.0 and recall 1.0; a record whose `(criterion, text)` matches an earlier
-   record refuses as `duplicate_content` and names the item it collides with. Text dedup is by
-   casefolded whitespace for both the text and the criterion. The same passage under a
-   *different* criterion is a different item, because labelling one passage against two criteria
-   is legitimate work, not duplication.
+These are duties on the person running the calibration. The code cannot verify them, and pretending
+otherwise would be the failure this milestone exists to avoid.
 
-   **This is exact-match dedup and it is not semantic.** Near-duplicate passages are not
-   detected. A paraphrase, a one-word edit, or two
-   passages that say the same thing in different words are counted as separate items, because
-   detecting that reliably is a judgement call this function does not make. Review demonstrated the
-   limit: a hundred passages at 99.98% similarity publish a perfect score. That is a real hole, it
-   is stated here rather than papered over, and closing it belongs to the labelling rules and the
-   pack validator — a human deciding whether two items are the same item — not to a string
-   comparison pretending to be judgement.
-8. **Provenance is a shape, and an attestation.** `labelled_by` must match `human:<name>`. This is
-   an **attestation, not authentication and not detection**. An earlier draft refused names
-   containing model markers; review showed the denylist accepted "deepseek", "llama", "qwen",
-   "mistral", "o1" and "g.p.t", because no list of model names can be complete. The check is now
-   shape only, a record attested as `human:deepseek` is **accepted and named in the report**, and
-   that acceptance is pinned by a test. An incomplete guard that invites trust is worse than a
-   documented limitation.
-9. **Deterministic.** The same records produce a byte-identical report, including a
-   `dataset_sha256` over the normalised records. A calibration report that changes between runs
-   cannot be cited.
-10. **Offline.** Building a report reads records and computes. No provider call, no network, no
-   credentials. The pre-filter's own decisions are supplied or computed deterministically; M7's
-   measurement step does not spend money.
+| Obligation | Why the code cannot enforce it |
+|---|---|
+| The labels are real, and written by a person | `labelled_by` is an **attestation, not authentication**. `human:gpt`, `human:deepseek` and `human:model` all match the shape and are accepted, then **named in the report**. A denylist was tried and accepted deepseek, llama, qwen, mistral, o1 and g.p.t. |
+| Synthetic labels are never published as a measurement | A test fixture is labelled `human:` in the fixture. Nothing in the module can tell a fixture from a study. The prohibition is a rule of the milestone, and the report's provenance field is the only trace. |
+| Items are independent observations | Dedup is **exact after casefold and whitespace normalisation, and it is not semantic.** A paraphrase, a one-word edit, punctuation variants and passages at 99.98% similarity are separate items. Review demonstrated that a hundred such passages publish precision 1.0 and recall 1.0. Closing this belongs to the labelling rules and the pack validator — a human deciding whether two passages are one item. |
+| An ambiguous criterion is not silently called mechanical | The module **does not detect ambiguity**. A clause whose effective date is disputed returns `mechanical` the moment its text contains a `YYYY-MM-DD` date. There is no `uncertain` third state, so a caller cannot mistake an abstention for a decision — a narrower guarantee than "ambiguity routes to a human". |
+
+## Not claimed
+
+- **Not truth.** `mechanical` means "the text contains a `YYYY-MM-DD` date". It does not mean the
+  date is relevant to the criterion, that the criterion is checkable, or that a claim is supported.
+- **Not quality.** A published precision describes agreement on the decided subset of one sample.
+- **Not impossibility of a perfect score.** The rules bound the degenerate case; they do not
+  abolish it.
+- **Not independence of items**, and **not authorship**.
 
 ## Surface
 
@@ -140,18 +94,17 @@ So:
 agora/prefilter.py
   MIN_LABELLED = 100
   MIN_DECISIONS = 10
+  MAX_ABSTENTION_RATE = 0.75
   LABELS      = ("mechanical", "judgment")     # what a human can say about an item
   DECISIONS   = ("mechanical", "needs_human")  # what the pre-filter is allowed to say
   PrefilterError
 
-  classify(text, *, criterion) -> {"decision", "reason", "evidence"?}
+  classify(text, *, criterion) -> {"decision", "reason", "evidence"}
   calibrate(records) -> report
 ```
 
-`classify` may return `"mechanical"` **only** when it can attach a machine-checkable `evidence`
-payload — a predicate, a pattern, a numeric bound that a reader could re-run. Absent such
-evidence it must return `needs_human`. A pre-filter that cannot show its work has not decided
-anything.
+`classify` returns `"mechanical"` only when it can attach evidence a reader could re-run — today
+that is the matched date itself. Absent evidence it returns `needs_human`.
 
 `calibrate` returns:
 
@@ -169,31 +122,25 @@ anything.
 }
 ```
 
+The confusion matrix is complete: every label × decision cell is present, including zeros, and the
+cells total `labelled_items`. Metrics are reported for the mechanical class; the judgment class is
+read from the matrix rows, because the product decision depends on how often a mechanical claim is
+wrong.
+
 ## What M7 must not do
 
-- **Not touch `sources.py` or `citations.py`.** The roadmap assigns those to M6, and a milestone
-  that edits the citation resolver while claiming to measure something else is measuring nothing.
-- **Not decide truth, and not decide checkability.** A `mechanical` decision means "the text
-  contains an ISO date". It does not mean the date is relevant to the criterion, that the criterion
-  is checkable by a deterministic procedure, or that this claim is supported. Earlier drafts said
-  the decision meant the criterion "can be checked by a deterministic procedure"; the predicate does
-  not evaluate criteria at all, so the wording is narrowed to what the code returns. Support stays with the citation
-  resolver and the review that reads it.
-- **Not advance M4.** A calibration report is instrumentation. It is not a semantic verdict, not a
-  study result, and it does not unlock anything the roadmap holds.
-- **Not publish from synthetic labels.** Test fixtures exist and are labelled `human:` in the
-  fixture only; a real report must come from real human labels, and the report records who
-  labelled it so that fact cannot be lost.
+- **Not touch `sources.py` or `citations.py`.** The roadmap assigns those to M6.
+- **Not decide truth, and not decide checkability** (see *Not claimed*).
+- **Not advance M4.** A calibration report is instrumentation, not a semantic verdict or study
+  result, and it unlocks nothing the roadmap holds.
 
 ## Acceptance
 
-A report built from 100+ attested-human-labelled items contains a complete confusion
-matrix, precision and recall for the mechanical class each with numerator and denominator (the
-judgment class is read from the matrix rows, not a separate headline metric), the abstention count
-and rate, the labelling provenance, and a dataset digest; it is byte-identical across runs; and
-every attempt to build one from too few items, duplicate ids, duplicate content, or a malformed
-attestation refuses with a specific reason.
+A report built from 100+ attested-human-labelled items contains a complete confusion matrix,
+precision and recall for the mechanical class each with numerator and denominator, the abstention
+count and rate, the labelling provenance and a dataset digest; it is byte-identical across runs; and
+every attempt to build one from too few items, duplicate ids, duplicate content, a malformed
+attestation, a thin denominator or excessive abstention refuses with a specific reason.
 
-Note what is **not** claimed: a malformed attestation is refused, but a well-formed one naming a
-model is accepted, because this module does not attempt to detect model authorship. Earlier drafts
-promised otherwise in this very section; that promise is withdrawn.
+What the acceptance does **not** include, because the code cannot check it: that the labels are
+truly human, that the items are independent, or that the result means the filter is any good.

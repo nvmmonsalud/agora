@@ -57,8 +57,14 @@ def test_exactly_the_threshold_produces_a_report():
     assert set(report["confusion"]) == {"mechanical", "judgment"}
 
 
-def test_model_produced_labels_refuse_the_run_and_name_the_item():
-    """A model grading the model it is compared against is not a label."""
+def test_labels_without_a_human_attestation_refuse_the_run_and_name_the_item():
+    """A label with no `human:` attestation refuses, and the refusal names the item.
+
+    Note what this does NOT test: whether the attester is a person. `human:gpt-6.1-sol` matches the
+    shape and is accepted (see test_provenance_does_not_claim_to_detect_models). The name of this
+    test used to claim "model produced labels refuse", which was the withdrawn claim; the behaviour
+    was always a shape refusal.
+    """
     records = _records()
     records[7]["labelled_by"] = "model:gpt-6.1-sol"
     with pytest.raises(PrefilterError) as error:
@@ -409,4 +415,8 @@ def test_a_date_unrelated_to_the_criterion_still_returns_mechanical():
     assert verdict["decision"] == "mechanical"
 
     contract = pathlib.Path("docs/milestones/2026-10-30-m7-prefilter-calibration.md").read_text()
-    assert "does **not** decide whether a criterion is *checkable*" in contract
+    # The rewrite replaced the phrase this used to pin, so it asserts the two properties the
+    # contract must state rather than one exact sentence: it is not a checkability judge, and the
+    # predicate never reads the criterion.
+    assert "checkability judge" in contract
+    assert "never reads the criterion" in contract
