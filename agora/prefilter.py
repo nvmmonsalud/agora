@@ -87,6 +87,7 @@ def calibrate(records):
 
     normalized = []
     seen = set()
+    seen_content = {}
     for record in iterator:
         if not isinstance(record, Mapping) or any(
             key not in record for key in _RECORD_KEYS
@@ -109,6 +110,15 @@ def calibrate(records):
             raise PrefilterError(f"duplicate_item: {item_id}")
         if record["label"] not in LABELS:
             raise PrefilterError(f"invalid_label: {item_id}")
+        # A unique id was not enough: one identical item copied under a hundred valid ids
+        # published precision 1.0 and recall 1.0. Evidence is the content, so a renamed copy is
+        # the same item and refuses, naming the id it collides with.
+        content_key = (record["criterion"], " ".join(record["text"].split()))
+        if content_key in seen_content:
+            raise PrefilterError(
+                f"duplicate_content: {item_id} duplicates {seen_content[content_key]}"
+            )
+        seen_content[content_key] = item_id
         seen.add(item_id)
         normalized.append({key: record[key] for key in _RECORD_KEYS})
 

@@ -40,9 +40,16 @@ So:
    `MAX_ABSTENTION_RATE = 0.75`.** Abstention shrinks
    denominators, and a shrunken denominator flatters a filter: 99 abstentions plus one lucky
    mechanical decision gives precision 1/1 and recall 1/1. A filter that decides almost nothing
-   must not be able to publish a flawless score, so a precision or recall denominator below the
-   minimum refuses with `insufficient_decisions` and states how many items it has. This is not a
-   cosmetic guard: it is the difference between a measurement and a coincidence.
+   refuses with `insufficient_decisions` and states how many items it has. This is not a cosmetic
+   guard: it is the difference between a measurement and a coincidence.
+
+   What these rules do **not** do is make a perfect score impossible. At 74.99% abstention a filter
+   that is right about every item it decides still publishes precision 1.0 — and that is the
+   honest result for that sample, provided the abstention rate is printed beside it, which it is.
+   An earlier draft of this contract claimed a filter that abstains could not produce a flattering
+   number. That was false when written, and it is not true now; the rules bound the degenerate
+   case, they do not abolish it. Read precision as "agreement on what the filter chose to decide",
+   never as "quality of the filter".
    A floor alone is insufficient, which the second review proved: ten decisions out of ten thousand
    still published 1.0 and 1.0. The coverage ceiling refuses a report whose filter abstained on more
    than three quarters of the sample, because a filter that routes almost everything to a human has
@@ -52,6 +59,11 @@ So:
    Normalising was not enough: NUL, zero-width spaces, full-width digits and case variants each
    produced a "distinct" identifier, and one repeated item with a hundred invisible suffixes
    cleared the 100-item gate by itself. Non-conforming ids are REFUSED, never silently rewritten.
+   **Identity is the content, not the id.** One identical passage copied under a hundred valid ids
+   published precision 1.0 and recall 1.0; a record whose `(criterion, text)` matches an earlier
+   record refuses as `duplicate_content` and names the item it collides with. Text dedup is by
+   normalised whitespace; the same passage under a *different* criterion is a different item,
+   because labelling one passage against two criteria is legitimate work, not duplication.
 8. **Provenance is a shape, and an attestation.** `labelled_by` must match `human:<name>`. This is
    an **attestation, not authentication and not detection**. An earlier draft refused names
    containing model markers; review showed the denylist accepted "deepseek", "llama", "qwen",
@@ -116,8 +128,12 @@ anything.
 
 ## Acceptance
 
-A report built from 100+ human-labelled items contains a complete confusion matrix, per-class
-precision and recall each with numerator and denominator, the abstention count and rate, the
-labelling provenance, and a dataset digest; it is byte-identical across runs; and every attempt to
-build one from too few items, duplicate items, or model-produced labels refuses with a specific
-reason.
+A report built from 100+ attested-human-labelled items contains a complete confusion
+matrix, per-class precision and recall each with numerator and denominator, the abstention count
+and rate, the labelling provenance, and a dataset digest; it is byte-identical across runs; and
+every attempt to build one from too few items, duplicate ids, duplicate content, or a malformed
+attestation refuses with a specific reason.
+
+Note what is **not** claimed: a malformed attestation is refused, but a well-formed one naming a
+model is accepted, because this module does not attempt to detect model authorship. Earlier drafts
+promised otherwise in this very section; that promise is withdrawn.

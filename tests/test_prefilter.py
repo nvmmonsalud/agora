@@ -38,7 +38,8 @@ def _records(count=MIN_LABELLED, mechanical=70):
     for index in range(count):
         label = "mechanical" if index < mechanical else "judgment"
         # Items carrying a checkable token classify as mechanical; the rest abstain.
-        text = f"deadline: 2026-{1 + index % 12:02d}-15" if index % 2 == 0 else f"narrative {index}"
+        text = (f"deadline: 2026-{1 + index % 12:02d}-15 ref {index}"
+                if index % 2 == 0 else f"narrative {index}")
         out.append(_record(f"item-{index:03d}", label, text=text))
     return out
 
@@ -106,7 +107,7 @@ def test_a_known_sample_produces_the_expected_confusion_matrix():
     # 60 true mechanical, all decided mechanical
     for index in range(60):
         records.append(_record(f"m-{index:03d}", "mechanical",
-                               text=f"deadline: 2026-01-{1 + index % 28:02d}"))
+                               text=f"deadline: 2026-01-{1 + index % 28:02d} ref {index}"))
     # 20 true mechanical, missed (abstained)
     for index in range(20):
         records.append(_record(f"miss-{index:03d}", "mechanical", text=f"vague promise {index}"))
@@ -255,7 +256,8 @@ def test_at_the_item_minimum_coverage_binds_before_the_decision_floor():
 
     records = []
     for index in range(publishable):
-        records.append(_record(f"m-{index:03d}", "mechanical", text="deadline: 2026-10-16"))
+        records.append(_record(f"m-{index:03d}", "mechanical",
+                               text=f"deadline: 2026-10-16 ref {index}"))
     for index in range(MIN_LABELLED - publishable):
         records.append(_record(f"j-{index:03d}", "judgment", text=f"narrative {index}"))
 
@@ -299,7 +301,7 @@ def test_high_abstention_with_enough_decisions_still_refuses():
     from agora.prefilter import MAX_ABSTENTION_RATE
 
     assert 0 < MAX_ABSTENTION_RATE < 1
-    records = [ _record(f"m-{i:03d}", "mechanical", text="deadline: 2026-10-16")
+    records = [ _record(f"m-{i:03d}", "mechanical", text=f"deadline: 2026-10-16 ref {i}")
                 for i in range(10) ]
     records += [ _record(f"j-{i:04d}", "judgment", text=f"narrative {i}")
                  for i in range(90) ]
@@ -307,3 +309,29 @@ def test_high_abstention_with_enough_decisions_still_refuses():
     with pytest.raises(PrefilterError) as error:
         calibrate(records)
     assert "insufficient_coverage" in str(error.value)
+
+
+def test_a_renamed_copy_is_the_same_item_and_refuses():
+    """Unique ids were not enough: one item copied under 100 ids published 1.0 and 1.0.
+
+    Identity is the content. A copy under a fresh id is the same evidence, and counting it twice
+    is the same trick as duplicating an id, only better dressed.
+    """
+    records = []
+    for index in range(MIN_LABELLED):
+        records.append(_record(f"copy-{index:03d}", "mechanical",
+                               text="deadline: 2026-10-16 the same passage every time"))
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "duplicate_content" in str(error.value)
+    assert "copy-000" in str(error.value)
+
+
+def test_the_same_text_under_a_different_criterion_is_a_different_item():
+    """Deduplicating on text alone would collapse legitimate multi-criterion labelling."""
+    records = _records()
+    duplicate = dict(records[0])
+    duplicate["item_id"] = "second-criterion"
+    duplicate["criterion"] = "a genuinely different criterion"
+    report = calibrate(records + [duplicate])
+    assert report["labelled_items"] == MIN_LABELLED + 1
