@@ -123,7 +123,8 @@ def _skeleton(data):
             out += b">>"
             index += 2
             continue
-        if data[index:index + 6] == b"stream":
+        if data[index:index + 6] == b"stream" and (
+                index == 0 or data[index - 1:index] in b" \t\r\n>"):
             after = index + 6
             if data[after:after + 2] == b"\r\n":
                 after += 2
@@ -187,10 +188,6 @@ def _verify_flate(node):
     uses a chain is refused rather than partially read, which is the failure direction this threat
     model is willing to take.
     """
-    from pypdf.generic import EncodedStreamObject
-
-    if not isinstance(node, EncodedStreamObject):
-        return
     raw = getattr(node, "_data", None)
     if not isinstance(raw, (bytes, bytearray)):
         return
@@ -254,6 +251,11 @@ def _inspect_objects(reader):
             if subtype == "/Image":
                 raise PdfImportError("image_content")
             filters = node.get("/Filter")
+            if filters is None:
+                # /F is the abbreviated form of the same key. Reading only /Filter let a stream
+                # keyed /F /FlateDecode through both the allowlist and the integrity check, and
+                # pypdf decoded it: the fourth spelling of the same silent truncation.
+                filters = node.get("/F")
             if filters is not None:
                 names = _names_of(filters)
                 if len(names) > 1:
@@ -263,7 +265,8 @@ def _inspect_objects(reader):
                 for name in names:
                     if name not in _INTERNAL_FILTERS:
                         raise PdfImportError("external_decoder")
-            _verify_flate(node)
+                if names and names[0] in ("/FlateDecode", "/Fl"):
+                    _verify_flate(node)
             for key in node.keys():
                 if key in ("/Parent", "/Length", "/Prev"):
                     continue

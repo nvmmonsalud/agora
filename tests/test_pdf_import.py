@@ -793,3 +793,85 @@ def test_an_unterminated_object_with_a_stray_endobj_is_refused():
 def test_endobj_on_the_same_line_as_the_dictionary_close_is_accepted():
     """`>> endobj` is valid and common; anchoring the terminator at line start refused it."""
     assert extract_pdf_text(_document([_page(1)]).replace(b">>\nendobj", b">> endobj"))["page_count"] == 1
+
+
+def _flate_with_filter_key(key, truncate=True):
+    """A Flate content stream written with an arbitrary filter key (e.g. the /F alias)."""
+    import zlib
+
+    text = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    compressed = zlib.compress(text)
+    if truncate:
+        compressed = compressed[: int(len(compressed) * 0.6)]
+    other = b"BT /F1 12 Tf 72 720 Td (page two text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(compressed)).encode() + b" " + key + b" /FlateDecode >>\nstream\n"
+            + compressed + b"\nendstream"),
+        (6, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>"),
+        (7, b"<< /Length " + str(len(other)).encode() + b" >>\nstream\n" + other + b"\nendstream"),
+    ]
+    return _hand_built(objects)
+
+
+def test_the_abbreviated_filter_key_is_read_like_the_long_one():
+    """`/F` is the same key as `/Filter`; reading only `/Filter` let a truncated stream through."""
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_flate_with_filter_key(b"/F"))
+    assert "stream_corrupt" in str(error.value)
+
+
+def test_an_intact_stream_behind_the_abbreviated_key_is_refused_by_the_parser():
+    """`/F` is not a filter key to pypdf: it parses the compressed bytes as content and fails.
+
+    The guard reads `/F` defensively so a truncated stream refuses with the true reason rather
+    than a parser error, but this module cannot make a `/F` document readable - only lenient
+    readers such as mupdf accept it. Asserting acceptance here was wrong when first written.
+    """
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_flate_with_filter_key(b"/F", truncate=False))
+    assert "invalid_pdf" in str(error.value) or "page_extraction_failed" in str(error.value)
+
+
+def test_a_single_non_flate_filter_is_not_treated_as_flate():
+    """The zlib check ran on every filtered stream, refusing valid ASCIIHex as `stream_corrupt`."""
+    content = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    payload = content.hex().encode("ascii") + b">"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(payload)).encode() + b" /Filter /ASCIIHexDecode >>\nstream\n"
+            + payload + b"\nendstream"),
+    ]
+    assert extract_pdf_text(_hand_built(objects))["page_count"] == 1
+
+
+def _document_with_font_named(font_name):
+    """The font object is LAST, so a false stream keyword swallows it and unbalances the count."""
+    content = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        (6, b"<< /Type /Font /Subtype /Type1 /BaseFont /" + font_name + b" >>"),
+    ]
+    return _hand_built(objects)
+
+
+def test_a_font_name_containing_stream_is_not_a_stream_keyword():
+    """`/BaseFont /BitstreamVeraSans-Roman` made the masker treat the rest of the file as a stream.
+
+    The font is the final object, so without the token-boundary check everything from the name to
+    end-of-file is discarded and the last object is left unterminated: a valid document refused.
+    """
+    assert extract_pdf_text(_document_with_font_named(b"BitstreamVeraSans-Roman"))["page_count"] == 1

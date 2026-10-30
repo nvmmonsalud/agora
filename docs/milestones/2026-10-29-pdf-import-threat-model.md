@@ -41,7 +41,9 @@ answer to that class is not input validation, it is not shipping a C parser.
 
 1. **No external decoder, ever.** Refuse a document whose *decoded* filter names include JBIG2 or
    any codec requiring an external program, resolved through the parsed object graph, not a byte
-   search. Accept image-free and ASCII-only documents as the supported class.
+   search. Accept image-free documents whose streams use a single Flate filter. Other single filters
+   (ASCIIHex, ASCII85, RunLength, LZW) pass the allowlist but carry no completeness check, and any
+   filter chain is refused.
 2. **No writes.** Extraction performs no file creation. Two mechanisms, and the honest split
    between them: the **decoder boundary** (`jbig2dec_binary=None`) is what makes an external write
    impossible, and a test proves the decoder refuses without spawning a stub on PATH; the
@@ -49,9 +51,13 @@ answer to that class is not input validation, it is not shipping a C parser.
    write created and removed inside the run is invisible to it. An earlier version of this
    criterion said the property was "verified by running with a filesystem trap rather than by
    inspection", which over-credited the trap.
-3. **Structural validation independent of the parser.** Object/terminator counts (over the file
-   with stream bodies removed) and EOF/startxref presence are checked from the raw bytes, so a
-   lenient parser cannot report success on an incomplete file. **Not checked:** xref offset
+3. **Structural validation independent of the parser.** Object and terminator tokens are paired in
+   sequence (over the file with comments, strings and stream bodies masked) and EOF/startxref
+   presence is checked from the raw bytes. **This does not mean a lenient parser cannot report
+   success on an incomplete file:** a name containing the substring `stream` masked a missing
+   `endobj` until the token boundary was added, and an object whose terminator was removed could
+   still pass when the counts happened to balance. The check rejects the two shapes that were
+   constructed; it is not a proof of completeness. **Not checked:** xref offset
    accuracy. "Declared pages == pages extracted" compares the parser's /Count against the pages
    the parser yielded — that catches truncation, which is the failure that occurred, but it is
    parser-derived rather than byte-derived, and the earlier wording overstated it.
@@ -65,14 +71,17 @@ answer to that class is not input validation, it is not shipping a C parser.
    the parser raises on it by itself - so the fixture for this criterion is truncation, and an
    earlier version of this paragraph attributed that distinction to the wrong pass. The **sixth**
    pass then showed the fix only covered a lone Flate filter: `[/ASCIIHexDecode /FlateDecode]` and
-   its relatives skipped the check entirely. Flate is now checked **anywhere in the chain**, with
+   its relatives skipped the check entirely.
    **The seventh pass then found the third relocation of the same defect:** only the first Flate in
    a chain was verified, so `[/FlateDecode /FlateDecode]` with the inner layer truncated read as an
    empty page again. At that point the shape of the fix was the problem, not its coverage. The
    filter decoders were deleted and the boundary narrowed: **one Flate layer is accepted, and every
    filter chain is refused** as `unsupported_filter_chain`. A valid document using a chain is
    refused rather than partially read. That is a deliberate trade in the safe direction, not a
-   coverage claim.
+   coverage claim. **Limitation (eighth pass):** the refusal applies to streams the object walk
+   reaches. Streams inside an object stream or an xref stream are decoded by pypdf during reader
+   construction, before the walk, and their filter chains are neither allowlisted nor
+   integrity-checked. The decoder boundary still prevents an external program from running.
 5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
    and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
 6. **Claims must match the mechanism.** (Implemented as the output digest, with the boundary
