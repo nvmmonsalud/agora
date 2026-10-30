@@ -26,7 +26,6 @@ _INTERNAL_FILTERS = frozenset({
     "/LZWDecode", "/LZW", "/RunLengthDecode", "/RL",
 })
 _MAX_OBJECTS = 100_000
-_MAX_INFLATED = 64 * 1024 * 1024
 
 
 def _check_memory(*_args):
@@ -79,145 +78,14 @@ def _page_text_lines(text):
     return lines
 
 
-_LINE_ENDINGS = re.compile(rb"\r\n?")
-_OBJ_HEAD = re.compile(rb"[ \t]*\d+[ \t]+\d+[ \t]+obj\b")
-_END_OBJ = re.compile(rb"[ \t]*endobj\b")
-
-
-def _skeleton(data):
-    """Mask comments, strings and stream bodies, leaving only file-level structure.
-
-    Counting bytes was wrong in every direction review tried: an `endobj` inside a string or a
-    `%` comment could balance a terminator that was missing, an object header inside a string was
-    counted, and a multi-line string could hide the objects after it. One pass that understands
-    the three contexts is the only way to count what the file actually declares.
-    """
-    out = bytearray()
-    index = 0
-    size = len(data)
-    while index < size:
-        byte = data[index:index + 1]
-        if byte == b"%":
-            end = data.find(b"\n", index)
-            index = size if end < 0 else end
-            continue
-        if byte == b"(":
-            depth = 1
-            index += 1
-            while index < size and depth:
-                char = data[index:index + 1]
-                if char == b"\\":
-                    index += 2
-                    continue
-                if char == b"(":
-                    depth += 1
-                elif char == b")":
-                    depth -= 1
-                index += 1
-            continue
-        if byte == b"<" and data[index:index + 2] == b"<<":
-            out += b"<<"
-            index += 2
-            continue
-        if byte == b">" and data[index:index + 2] == b">":
-            out += b">>"
-            index += 2
-            continue
-        if data[index:index + 6] == b"stream" and (
-                index == 0 or data[index - 1:index] in b" \t\r\n>"):
-            after = index + 6
-            if data[after:after + 2] == b"\r\n":
-                after += 2
-            elif data[after:after + 1] in (b"\n", b"\r"):
-                after += 1
-            end = data.find(b"endstream", after)
-            index = size if end < 0 else end + len(b"endstream")
-            continue
-        out += byte
-        index += 1
-    return bytes(out)
-
-
-_STRUCTURE_TOKEN = re.compile(
-    rb"(?m)^[ \t]*(?P<open>\d+[ \t]+\d+[ \t]+obj)\b|(?P<close>endobj)\b"
-)
-
-
-def _check_structure(data):
-    """Validate the file from its bytes, so a lenient parser cannot call a broken file whole.
-
-    Tokens are paired in order, not counted. Equal counts accept a file whose first object was
-    never terminated as long as some stray `endobj` appears later, and the parser reads it
-    happily; only sequencing rejects that. `obj` is anchored to a line start because it is the
-    only form a real header takes, while `endobj` is matched anywhere, since `>> endobj` on one
-    line is common and refusing it was a false refusal.
-    """
-    if not data.rstrip().endswith(b"%%EOF"):
-        raise PdfImportError("structure_invalid")
-    if b"startxref" not in data:
-        raise PdfImportError("structure_invalid")
-    normalised = _LINE_ENDINGS.sub(b"\n", data)
-    skeleton = _skeleton(normalised)
-    open_object = False
-    objects = 0
-    for token in _STRUCTURE_TOKEN.finditer(skeleton):
-        if token.group("open") is not None:
-            if open_object:
-                raise PdfImportError("structure_invalid")
-            open_object = True
-            objects += 1
-        else:
-            if not open_object:
-                raise PdfImportError("structure_invalid")
-            open_object = False
-    if open_object or objects == 0:
-        raise PdfImportError("structure_invalid")
-
-
-def _verify_flate(node):
-    """A corrupt deflate stream must refuse, not decode to whatever the parser can salvage.
-
-    pypdf recovers partial data from a damaged stream without raising: a truncated stream yielded
-    an empty page and a successful import. Strict zlib is the check the parser does not perform.
-
-    Only a single Flate filter is accepted here, and that is deliberate. Three passes in a row
-    found the same silent truncation one layer further in: Flate alone, then Flate behind another
-    filter, then Flate behind Flate. Each fix added a decoder so that one more arrangement could be
-    verified, which is an enumeration of shapes rather than a boundary. The module now accepts one
-    Flate layer and refuses every other chain as `unsupported_filter_chain`; a valid document that
-    uses a chain is refused rather than partially read, which is the failure direction this threat
-    model is willing to take.
-    """
-    raw = getattr(node, "_data", None)
-    if not isinstance(raw, (bytes, bytearray)):
-        return
-    if not raw:
-        return
-    import zlib
-
-    decompressor = zlib.decompressobj()
-    try:
-        decompressor.decompress(bytes(raw), _MAX_INFLATED)
-    except zlib.error:
-        raise PdfImportError("stream_corrupt") from None
-    if not decompressor.eof:
-        raise PdfImportError("stream_corrupt")
-
-
-def _names_of(value):
-    if isinstance(value, list):
-        return [str(item) for item in value]
-    return [str(value)]
-
-
 def _inspect_objects(reader):
-    """Resolve filter names through the object graph; refuse images and non-local decoders.
+    """Refuse image-bearing documents and walk the graph for cycles.
 
-    Iterative, with a visited set. A recursion depth limit was wrong twice: it counted the length
-    of a linear /Next bookmark chain and the depth of a structure tree as if they were nesting,
-    so an ordinary long report was refused as malformed. Cycles are broken by object number, and
-    the only ceiling is on total objects visited, which is a resource bound rather than a
-    structural judgement.
+    The walk used to also police filter names and verify deflate integrity. Both are gone: eight
+    review passes found the same silent truncation through a new spelling each time - a lone
+    Flate, Flate behind another filter, Flate behind Flate, the abbreviated /F key - because a
+    byte-level parser written here cannot enumerate a syntax that rich. The completeness property
+    is now checked where it is actually observable, per page, in `_extract`.
     """
     from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
@@ -237,8 +105,7 @@ def _inspect_objects(reader):
             node = node.get_object()
         if isinstance(node, (DictionaryObject, ArrayObject)):
             # Identity, not object number: `node[key]` resolves through __getitem__, so a
-            # reference arrives here already dereferenced and never reaches `seen`. Without this,
-            # a dict-only cycle (/K <-> /P) walks until the budget refuses a valid document.
+            # reference arrives here already dereferenced and never reaches `seen`.
             marker = id(node)
             if marker in seen_containers:
                 continue
@@ -250,23 +117,6 @@ def _inspect_objects(reader):
                 subtype = subtype.get_object()
             if subtype == "/Image":
                 raise PdfImportError("image_content")
-            filters = node.get("/Filter")
-            if filters is None:
-                # /F is the abbreviated form of the same key. Reading only /Filter let a stream
-                # keyed /F /FlateDecode through both the allowlist and the integrity check, and
-                # pypdf decoded it: the fourth spelling of the same silent truncation.
-                filters = node.get("/F")
-            if filters is not None:
-                names = _names_of(filters)
-                if len(names) > 1:
-                    # A chain is refused outright: verifying each layer in turn is how the same
-                    # silent truncation survived two previous fixes.
-                    raise PdfImportError("unsupported_filter_chain")
-                for name in names:
-                    if name not in _INTERNAL_FILTERS:
-                        raise PdfImportError("external_decoder")
-                if names and names[0] in ("/FlateDecode", "/Fl"):
-                    _verify_flate(node)
             for key in node.keys():
                 if key in ("/Parent", "/Length", "/Prev"):
                     continue
@@ -283,7 +133,6 @@ def _extract(data):
         raise PdfImportError("pdf_too_large")
     if not data.startswith(b"%PDF-"):
         raise PdfImportError("invalid_pdf")
-    _check_structure(data)
 
     from pypdf import PdfReader, overwrite_configuration
 
@@ -323,7 +172,13 @@ def _extract(data):
         if len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
             raise PdfImportError("extracted_text_too_large")
         body = _page_text_lines(text)
-        has_visible_text = has_visible_text or any(line.strip() for line in body)
+        if not any(line.strip() for line in body):
+            # A page that reads as empty is how silent partial extraction always surfaces: the
+            # parser salvages whatever it can from a damaged stream and returns nothing, without
+            # raising. Refusing here catches that regardless of filter name, chain, or alias.
+            # The trade is explicit: a genuinely blank page refuses its document.
+            raise PdfImportError("blank_page")
+        has_visible_text = True
         page_lines.append(len(lines))
         page_text = [f"[page {number}]", *body]
         text_bytes += sum(len(line.encode("utf-8")) + 1 for line in page_text)

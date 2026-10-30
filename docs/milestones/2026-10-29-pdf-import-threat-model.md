@@ -39,11 +39,13 @@ answer to that class is not input validation, it is not shipping a C parser.
 
 ## Acceptance criteria for the scoped fix
 
-1. **No external decoder, ever.** Refuse a document whose *decoded* filter names include JBIG2 or
-   any codec requiring an external program, resolved through the parsed object graph, not a byte
-   search. Accept image-free documents whose streams use a single Flate filter. Other single filters
-   (ASCIIHex, ASCII85, RunLength, LZW) pass the allowlist but carry no completeness check, and any
-   filter chain is refused.
+1. **No external decoder, ever.** The enforcement is the **disabled capability**, not a name list:
+   `jbig2dec_binary=None` makes the parser raise instead of spawning, and a fresh-process test with
+   a recording stub on PATH proves the decoder refuses. Filter-name policing was implemented and
+   withdrawn: four passes reached a decoder-shaped bypass through a new spelling each time
+   (`/Filter`, a chain, a double chain, the abbreviated `/F` key), and object-stream filters are
+   decoded by pypdf before any walk can see them. A name list enumerates a syntax that is richer
+   than the list. Image-bearing documents are still refused outright.
 2. **No writes.** Extraction performs no file creation. Two mechanisms, and the honest split
    between them: the **decoder boundary** (`jbig2dec_binary=None`) is what makes an external write
    impossible, and a test proves the decoder refuses without spawning a stub on PATH; the
@@ -51,37 +53,30 @@ answer to that class is not input validation, it is not shipping a C parser.
    write created and removed inside the run is invisible to it. An earlier version of this
    criterion said the property was "verified by running with a filesystem trap rather than by
    inspection", which over-credited the trap.
-3. **Structural validation independent of the parser.** Object and terminator tokens are paired in
-   sequence (over the file with comments, strings and stream bodies masked) and EOF/startxref
-   presence is checked from the raw bytes. **This does not mean a lenient parser cannot report
-   success on an incomplete file:** a name containing the substring `stream` masked a missing
-   `endobj` until the token boundary was added, and an object whose terminator was removed could
-   still pass when the counts happened to balance. The check rejects the two shapes that were
-   constructed; it is not a proof of completeness. **Not checked:** xref offset
-   accuracy. "Declared pages == pages extracted" compares the parser's /Count against the pages
-   the parser yielded — that catches truncation, which is the failure that occurred, but it is
-   parser-derived rather than byte-derived, and the earlier wording overstated it.
-4. **A page cannot be silently half-read.** Every declared page must yield a defined text object;
-   any exception, `None`, or skipped page refuses the whole document. Count alone is not content:
-   the parser's deflate recovery returns partial bytes for a truncated stream **without raising**,
-   so the worker strict-decompresses the deflate layer before extraction and refuses
-   `stream_corrupt`. History, stated correctly: the **fifth** pass found that a truncated stream
-   extracted as an empty page while the document was reported successful (the fourth pass had found
-   no mechanism defect, only false refusals and overclaims). A bit-flip is *not* the silent case -
-   the parser raises on it by itself - so the fixture for this criterion is truncation, and an
-   earlier version of this paragraph attributed that distinction to the wrong pass. The **sixth**
-   pass then showed the fix only covered a lone Flate filter: `[/ASCIIHexDecode /FlateDecode]` and
-   its relatives skipped the check entirely.
-   **The seventh pass then found the third relocation of the same defect:** only the first Flate in
-   a chain was verified, so `[/FlateDecode /FlateDecode]` with the inner layer truncated read as an
-   empty page again. At that point the shape of the fix was the problem, not its coverage. The
-   filter decoders were deleted and the boundary narrowed: **one Flate layer is accepted, and every
-   filter chain is refused** as `unsupported_filter_chain`. A valid document using a chain is
-   refused rather than partially read. That is a deliberate trade in the safe direction, not a
-   coverage claim. **Limitation (eighth pass):** the refusal applies to streams the object walk
-   reaches. Streams inside an object stream or an xref stream are decoded by pypdf during reader
-   construction, before the walk, and their filter chains are neither allowlisted nor
-   integrity-checked. The decoder boundary still prevents an external program from running.
+3. **Completeness is checked where it is observable: per page.** The byte-level structure checker
+   was **withdrawn**. It paired object/terminator tokens over a masked copy of the file, and eight
+   passes produced both failure directions from it: a `stream` substring inside a font name masked a
+   missing terminator (bypass), a font named `BitstreamVeraSans-Roman` refused a valid document
+   (false refusal), and the balanced-counts file was accepted until tokens were paired in sequence.
+   A syntax I parse myself, to police a parser that implements the same syntax more completely,
+   cannot win. **Not checked at all now:** trailing bytes after `%%EOF`, object/terminator balance,
+   xref offset accuracy. A file broken in those ways is refused only if the parser refuses it or a
+   page comes back empty.
+
+4. **A page cannot be silently half-read - in its empty form.** Every declared page must yield
+   non-empty text after stripping; a blank page refuses the whole document (`blank_page`). This
+   replaces every filter-level check, because per-page emptiness is how the failure has always
+   surfaced: a truncated Flate stream decoded to nothing and the document was reported successful.
+   The property is now independent of spelling - a chain, an alias, an object stream, a predictor -
+   since none of them change what the page reads as. **The trade is explicit:** a genuinely blank
+   page refuses its document. **The limitation is explicit too:** this detects a page that reads as
+   *empty*, not one that yields *some* text from a partially decoded stream. A stream truncated late
+   enough to leave 12 of 30 lines returns text, and no check here would notice. Neither did any of
+   the byte-level versions; this criterion claims only the empty form.
+   History: passes 5, 6, 7 and 8 each found the same silent truncation one spelling further in, and
+   each previous fix added a decoder or a name to a list. Those decoders are deleted (the worker
+   went from 427 to 233 lines) and the check moved to the one place the symptom is unambiguous.
+
 5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
    and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
 6. **Claims must match the mechanism.** (Implemented as the output digest, with the boundary
@@ -93,8 +88,9 @@ answer to that class is not input validation, it is not shipping a C parser.
    digest of the extracted text computed inside the worker and cross-checked, or state plainly
    that a compromised worker is outside this threat model. Do not claim protection that does not
    exist.
-7. **A third adversarial pass** that repeats the escaped-name, truncation, bomb and forged-reply
-   attacks, and passes.
+7. **An adversarial pass that returns PASS.** Nine passes have run against this module. Eight
+   returned FAIL; the ninth has not run against the redesigned boundary at all. No pass has ever
+   returned PASS, and this document does not claim one has.
 
 ## What "done" looks like
 
