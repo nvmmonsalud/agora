@@ -66,10 +66,13 @@ answer to that class is not input validation, it is not shipping a C parser.
    earlier version of this paragraph attributed that distinction to the wrong pass. The **sixth**
    pass then showed the fix only covered a lone Flate filter: `[/ASCIIHexDecode /FlateDecode]` and
    its relatives skipped the check entirely. Flate is now checked **anywhere in the chain**, with
-   the preceding ASCIIHex/ASCII85/RunLength layers decoded here first. **Limitation:** a chain
-   whose prefix cannot be decoded here (LZW before Flate) is refused as `stream_unverified` rather
-   than assumed intact, and a document whose only filter is LZW, RunLength, ASCII85 or ASCIIHex has
-   no completeness check at all.
+   **The seventh pass then found the third relocation of the same defect:** only the first Flate in
+   a chain was verified, so `[/FlateDecode /FlateDecode]` with the inner layer truncated read as an
+   empty page again. At that point the shape of the fix was the problem, not its coverage. The
+   filter decoders were deleted and the boundary narrowed: **one Flate layer is accepted, and every
+   filter chain is refused** as `unsupported_filter_chain`. A valid document using a chain is
+   refused rather than partially read. That is a deliberate trade in the safe direction, not a
+   coverage claim.
 5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
    and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
 6. **Claims must match the mechanism.** (Implemented as the output digest, with the boundary

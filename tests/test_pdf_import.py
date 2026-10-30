@@ -741,18 +741,41 @@ def _chained_flate_document(truncate=True, prefix=b"/ASCIIHexDecode", payload=No
     return _hand_built(objects)
 
 
-def test_flate_behind_another_filter_is_also_integrity_checked():
-    """`[/ASCIIHexDecode /FlateDecode]` skipped the single-filter check and extracted silently."""
-    with pytest.raises(PdfImportError) as error:
-        extract_pdf_text(_chained_flate_document())
-    assert "stream_corrupt" in str(error.value)
+def test_a_filter_chain_is_refused_rather_than_half_verified():
+    """The requirement changed on purpose: chains are refused, not decoded layer by layer.
+
+    Three passes found the same silent truncation one layer deeper - Flate alone, Flate behind
+    another filter, Flate behind Flate - because each fix taught the module to verify one more
+    arrangement. A chain is now refused outright, so no arrangement is left half-checked.
+    """
+    for prefix in (b"/ASCIIHexDecode", b"/LZWDecode"):
+        with pytest.raises(PdfImportError) as error:
+            extract_pdf_text(_chained_flate_document(truncate=False, prefix=prefix))
+        assert "unsupported_filter_chain" in str(error.value)
 
 
-def test_a_chain_whose_prefix_cannot_be_verified_is_refused():
-    """LZW before Flate cannot be decoded here, so the deflate layer cannot be tested."""
+def test_double_flate_chain_is_refused():
+    """`[/FlateDecode /FlateDecode]` was accepted with the inner layer truncated and read as empty."""
     with pytest.raises(PdfImportError) as error:
-        extract_pdf_text(_chained_flate_document(truncate=False, prefix=b"/LZWDecode"))
-    assert "stream_unverified" in str(error.value)
+        extract_pdf_text(_chained_flate_document(truncate=False, prefix=b"/FlateDecode"))
+    assert "unsupported_filter_chain" in str(error.value)
+
+
+def test_an_empty_flate_stream_is_accepted():
+    """`/Length 0` with Flate is empty, not corrupt; the strict check must not refuse it."""
+    content = b"BT /F1 12 Tf 72 720 Td (page two text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length 0 /Filter /FlateDecode >>\nstream\n\nendstream"),
+        (6, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>"),
+        (7, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    assert extract_pdf_text(_hand_built(objects))["page_count"] == 2
 
 
 def test_an_unterminated_object_with_a_stray_endobj_is_refused():

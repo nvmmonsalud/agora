@@ -26,6 +26,7 @@ _INTERNAL_FILTERS = frozenset({
     "/LZWDecode", "/LZW", "/RunLengthDecode", "/RL",
 })
 _MAX_OBJECTS = 100_000
+_MAX_INFLATED = 64 * 1024 * 1024
 
 
 def _check_memory(*_args):
@@ -172,92 +173,34 @@ def _check_structure(data):
         raise PdfImportError("structure_invalid")
 
 
-def _ascii_hex(data):
-    cleaned = re.sub(rb"[^0-9A-Fa-f]", b"", data.split(b">")[0])
-    if len(cleaned) % 2:
-        cleaned += b"0"
-    return bytes.fromhex(cleaned.decode("ascii"))
-
-
-def _ascii85(data):
-    import base64
-
-    body = data.strip()
-    if body.startswith(b"<~"):
-        body = body[2:]
-    body = body.split(b"~>")[0]
-    return base64.a85decode(body, adobe=False)
-
-
-def _run_length(data):
-    out = bytearray()
-    index = 0
-    while index < len(data):
-        length = data[index]
-        index += 1
-        if length == 128:
-            break
-        if length < 128:
-            out += data[index:index + length + 1]
-            index += length + 1
-        else:
-            out += data[index:index + 1] * (257 - length)
-            index += 1
-    return bytes(out)
-
-
-_PREFIX_DECODERS = {
-    "/ASCIIHexDecode": _ascii_hex, "/AHx": _ascii_hex,
-    "/ASCII85Decode": _ascii85, "/A85": _ascii85,
-    "/RunLengthDecode": _run_length, "/RL": _run_length,
-}
-
-_CANONICAL = {
-    "/Fl": "/FlateDecode", "/AHx": "/ASCIIHexDecode", "/A85": "/ASCII85Decode",
-    "/RL": "/RunLengthDecode", "/LZW": "/LZWDecode",
-}
-
-
 def _verify_flate(node):
     """A corrupt deflate stream must refuse, not decode to whatever the parser can salvage.
 
     pypdf recovers partial data from a damaged stream without raising: a truncated stream yielded
     an empty page and a successful import. Strict zlib is the check the parser does not perform.
 
-    Flate anywhere in the filter chain is checked, not just Flate alone. An earlier version
-    required the filter list to be exactly one Flate name, so `[/ASCIIHexDecode /FlateDecode]`
-    sailed past it and the same silent truncation returned - the bug simply moved to a different
-    spelling. The filters before Flate are decoded here so the deflate layer can be tested; a
-    chain whose prefix cannot be decoded (LZW) is refused rather than assumed intact.
+    Only a single Flate filter is accepted here, and that is deliberate. Three passes in a row
+    found the same silent truncation one layer further in: Flate alone, then Flate behind another
+    filter, then Flate behind Flate. Each fix added a decoder so that one more arrangement could be
+    verified, which is an enumeration of shapes rather than a boundary. The module now accepts one
+    Flate layer and refuses every other chain as `unsupported_filter_chain`; a valid document that
+    uses a chain is refused rather than partially read, which is the failure direction this threat
+    model is willing to take.
     """
     from pypdf.generic import EncodedStreamObject
 
     if not isinstance(node, EncodedStreamObject):
         return
-    filters = node.get("/Filter")
-    if filters is None:
-        return
-    chain = [_CANONICAL.get(name, name) for name in _names_of(filters)]
-    if "/FlateDecode" not in chain:
-        return
-    position = chain.index("/FlateDecode")
     raw = getattr(node, "_data", None)
     if not isinstance(raw, (bytes, bytearray)):
         return
-    payload = bytes(raw)
-    for name in chain[:position]:
-        decoder = _PREFIX_DECODERS.get(name)
-        if decoder is None:
-            raise PdfImportError("stream_unverified")
-        try:
-            payload = decoder(payload)
-        except Exception:
-            raise PdfImportError("stream_corrupt") from None
+    if not raw:
+        return
     import zlib
 
     decompressor = zlib.decompressobj()
     try:
-        decompressor.decompress(payload)
+        decompressor.decompress(bytes(raw), _MAX_INFLATED)
     except zlib.error:
         raise PdfImportError("stream_corrupt") from None
     if not decompressor.eof:
@@ -312,7 +255,12 @@ def _inspect_objects(reader):
                 raise PdfImportError("image_content")
             filters = node.get("/Filter")
             if filters is not None:
-                for name in _names_of(filters):
+                names = _names_of(filters)
+                if len(names) > 1:
+                    # A chain is refused outright: verifying each layer in turn is how the same
+                    # silent truncation survived two previous fixes.
+                    raise PdfImportError("unsupported_filter_chain")
+                for name in names:
                     if name not in _INTERNAL_FILTERS:
                         raise PdfImportError("external_decoder")
             _verify_flate(node)
