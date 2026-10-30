@@ -1,0 +1,185 @@
+"""M7 pre-filter calibration: the refusals carry the milestone, not the arithmetic.
+
+Acceptance for M7 is a confusion matrix with denominators, measured against human labels on at
+least 100 items. A number computed from eleven items, or from labels the evaluated model wrote
+itself, is not a measurement. Written before the implementation, against
+`docs/milestones/2026-10-30-m7-prefilter-calibration.md`.
+"""
+
+import json
+import pathlib
+import sys
+
+import pytest
+
+from agora.prefilter import (
+    DECISIONS,
+    LABELS,
+    MIN_LABELLED,
+    PrefilterError,
+    calibrate,
+    classify,
+)
+
+
+def _record(item_id, label, *, labelled_by="human:nvm", text=None, criterion="c"):
+    return {
+        "item_id": item_id,
+        "criterion": criterion,
+        "text": text if text is not None else f"item {item_id}",
+        "label": label,
+        "labelled_by": labelled_by,
+    }
+
+
+def _records(count=MIN_LABELLED, mechanical=70):
+    """A deterministic 100-item sample: `mechanical` items labelled mechanical, rest judgment."""
+    out = []
+    for index in range(count):
+        label = "mechanical" if index < mechanical else "judgment"
+        # Items carrying a checkable token classify as mechanical; the rest abstain.
+        text = f"deadline: 2026-{1 + index % 12:02d}-15" if index % 2 == 0 else f"narrative {index}"
+        out.append(_record(f"item-{index:03d}", label, text=text))
+    return out
+
+
+def test_the_threshold_is_a_hundred_and_ninety_nine_refuses():
+    assert MIN_LABELLED == 100
+    with pytest.raises(PrefilterError) as error:
+        calibrate(_records(99))
+    assert "min_labelled" in str(error.value)
+
+
+def test_exactly_the_threshold_produces_a_report():
+    report = calibrate(_records(100))
+    assert report["labelled_items"] == 100
+    assert set(report["confusion"]) == {"mechanical", "judgment"}
+
+
+def test_model_produced_labels_refuse_the_run_and_name_the_item():
+    """A model grading the model it is compared against is not a label."""
+    records = _records()
+    records[7]["labelled_by"] = "model:gpt-6.1-sol"
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "label_not_human" in str(error.value)
+    assert "item-007" in str(error.value)
+
+
+def test_duplicate_item_ids_refuse_the_run():
+    records = _records()
+    records[-1]["item_id"] = records[0]["item_id"]
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "duplicate_item" in str(error.value)
+
+
+def test_an_unknown_label_refuses_the_run():
+    records = _records()
+    records[3]["label"] = "probably"
+    with pytest.raises(PrefilterError):
+        calibrate(records)
+
+
+def test_every_rate_carries_its_denominator():
+    report = calibrate(_records())
+    for metric in ("precision", "recall"):
+        entry = report[metric]["mechanical"]
+        assert set(entry) == {"value", "numerator", "denominator"}
+        assert entry["denominator"] > 0
+        assert entry["value"] == pytest.approx(entry["numerator"] / entry["denominator"])
+    assert report["abstention_rate"]["denominator"] == report["labelled_items"]
+
+
+def test_the_confusion_matrix_counts_every_item_exactly_once():
+    report = calibrate(_records())
+    total = sum(sum(row.values()) for row in report["confusion"].values())
+    assert total == report["labelled_items"]
+    assert report["abstentions"] == sum(
+        row["needs_human"] for row in report["confusion"].values()
+    )
+
+
+def test_a_known_sample_produces_the_expected_confusion_matrix():
+    """Hand-checkable arithmetic beats a plausible-looking percentage."""
+    records = []
+    # 60 true mechanical, all decided mechanical
+    for index in range(60):
+        records.append(_record(f"m-{index:03d}", "mechanical",
+                               text=f"deadline: 2026-01-{1 + index % 28:02d}"))
+    # 20 true mechanical, missed (abstained)
+    for index in range(20):
+        records.append(_record(f"miss-{index:03d}", "mechanical", text=f"vague promise {index}"))
+    # 20 true judgment, correctly abstained
+    for index in range(20):
+        records.append(_record(f"j-{index:03d}", "judgment", text=f"narrative {index}"))
+
+    report = calibrate(records)
+    assert report["confusion"]["mechanical"] == {"mechanical": 60, "needs_human": 20}
+    assert report["confusion"]["judgment"] == {"mechanical": 0, "needs_human": 20}
+    assert report["precision"]["mechanical"] == {"value": 1.0, "numerator": 60, "denominator": 60}
+    assert report["recall"]["mechanical"] == {"value": 0.75, "numerator": 60, "denominator": 80}
+    assert report["abstentions"] == 40
+
+
+def test_the_report_is_deterministic_and_records_a_dataset_digest():
+    first = calibrate(_records())
+    second = calibrate(_records())
+    assert first == second
+    assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
+    assert len(first["dataset_sha256"]) == 64
+
+
+def test_building_a_report_makes_no_provider_call(monkeypatch):
+    """M7 measures; it does not spend. Any provider client use fails this test."""
+    import agora.llm as llm_module
+
+    def explode(*args, **kwargs):
+        raise AssertionError("calibration reached the provider layer")
+
+    for name in dir(llm_module):
+        if name.startswith("_"):
+            continue
+        attribute = getattr(llm_module, name)
+        if callable(attribute) and not isinstance(attribute, type):
+            monkeypatch.setattr(llm_module, name, explode, raising=False)
+
+    report = calibrate(_records())
+    assert report["labelled_items"] == MIN_LABELLED
+
+
+def test_a_mechanical_decision_must_show_its_evidence():
+    decided = classify("deadline: 2026-10-16", criterion="deadline_is_dated")
+    assert decided["decision"] in DECISIONS
+    if decided["decision"] == "mechanical":
+        assert decided.get("evidence"), "a mechanical decision without evidence is an opinion"
+
+    vague = classify("the parties acted in good faith", criterion="good_faith")
+    assert vague["decision"] == "needs_human"
+    assert not vague.get("evidence")
+
+
+def test_the_decision_vocabulary_has_no_third_state():
+    """Ambiguity must route to a human by construction, not to an 'uncertain' limbo."""
+    assert set(DECISIONS) == {"mechanical", "needs_human"}
+    assert set(LABELS) == {"mechanical", "judgment"}
+
+
+def test_labels_and_decisions_are_documented_as_different_things():
+    """A label is what is true; a decision is what the filter will do. Conflating them is the bug."""
+    assert set(LABELS) != set(DECISIONS)
+    assert "judgment" not in DECISIONS
+
+
+def test_the_report_round_trips_through_json(tmp_path):
+    report = calibrate(_records())
+    path = tmp_path / "calibration.json"
+    path.write_text(json.dumps(report, sort_keys=True, indent=2), encoding="utf-8")
+    assert json.loads(path.read_text(encoding="utf-8"))["labelled_items"] == MIN_LABELLED
+
+
+def test_the_module_does_not_import_the_files_m7_must_not_touch():
+    """M7 must not edit the citation resolver or the source boundary."""
+    source = pathlib.Path("agora/prefilter.py").read_text(encoding="utf-8")
+    assert "agora.citations" not in source
+    assert "agora.sources" not in source
