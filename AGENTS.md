@@ -70,8 +70,11 @@ limits; historical reports do not prove fresh CI, live quality or migration.
 
 Never commit secrets, private account evidence, filled execution manifests, raw
 provider journals, `agora.db` or backups. Credentials load only during explicit
-startup from the configured environment (normally `~/.hermes/.env`); do not read
-them for tests. Keep loopback Host/Origin/capability checks, strict schemas,
+startup, in this order: the real process environment, then the repository's own
+`.env`, then `~/.hermes/.env` as a fallback for the operator's machine; do not read
+them for tests. `.env` and `.env.*` stay gitignored — `.env.example` is the only
+committed template and may contain variable names but never values.
+Keep loopback Host/Origin/capability checks, strict schemas,
 Markdown sanitization, link validation, CSP and safe diagnostics intact.
 No live inference, Telegram sends, billing changes, live DB migration, public
 exposure, merge or deployment follows from ordinary implementation authority.

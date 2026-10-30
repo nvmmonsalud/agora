@@ -24,9 +24,16 @@ def test_reasoning_models_get_more_than_double_the_default():
 
 
 def test_the_families_that_reason_are_classified():
-    """gpt-oss streams reasoning before content; classifying it as non-reasoning starved it."""
-    assert "gpt-oss:20b-cloud" in REASONING_MODELS
-    assert "gpt-oss:120b-cloud" in REASONING_MODELS
+    """A reasoning model streams thinking before content; misclassifying it starved the answer.
+
+    Asserted against the roster rather than two vendor ids: every model the council can
+    actually call is a reasoning model as of the 2026-10-30 free-tier roster, and one that
+    silently fell into the 800-token default would return empty content at a real question.
+    """
+    from agora.catalog import COUNCIL
+
+    for member in COUNCIL:
+        assert member["model"] in REASONING_MODELS, member["id"]
 
 
 def test_every_council_member_can_actually_emit_an_answer():

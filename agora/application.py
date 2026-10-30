@@ -36,7 +36,7 @@ def create_app(*, runtime=None, settings=None):
         finally:
             await runtime.shutdown()
 
-    api = FastAPI(title='Agora — Ollama Cloud Council', docs_url=None,
+    api = FastAPI(title='Agora — Council', docs_url=None,
                   redoc_url=None, openapi_url=None, lifespan=lifespan)
     api.state.runtime = runtime
     runtime.app = api

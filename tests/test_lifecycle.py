@@ -7,9 +7,21 @@ import sys
 from fastapi.testclient import TestClient
 
 from agora.application import create_app
-from agora.config import Settings
+from agora.config import PROVIDERS, Provider, Settings
 from agora.service import Runtime
 from tests.conftest import FakeClient
+
+
+def owned_providers(key='fake-key'):
+    """Roster providers carrying a key, so startup builds owned clients.
+
+    The council spans more than one endpoint, so a single ``api_key`` no longer
+    satisfies startup: each roster provider resolves its own credential.
+    """
+    return tuple(
+        Provider(provider.name, provider.base_url, provider.api_key_env, api_key=key)
+        for provider in PROVIDERS
+    )
 
 
 def test_import_entrypoint_has_no_database_credentials_or_provider_effects(tmp_path):
@@ -81,18 +93,20 @@ def test_lifespan_creates_and_closes_owned_provider_only_at_startup(tmp_path, mo
             self.closed = True
 
     monkeypatch.setattr(openai, 'AsyncOpenAI', Client)
-    runtime = Runtime(Settings(db_path=tmp_path / 'owned.db', api_key='fake-key'))
+    runtime = Runtime(Settings(db_path=tmp_path / 'owned.db', providers=owned_providers()))
     api = create_app(runtime=runtime)
     assert not clients and not runtime.store.DB_PATH.exists()
     with TestClient(api, base_url='http://127.0.0.1:8765'):
-        assert len(clients) == 1
+        assert len(clients) == len(PROVIDERS), 'one owned client per roster provider'
         assert runtime.owns_client
-    assert clients[0].closed
+    assert all(client.closed for client in clients)
     assert runtime.client is None and not runtime.owns_client
+    assert runtime.clients == {}
 
 
 def test_deferred_factory_loads_configuration_at_startup_and_honors_port(tmp_path, monkeypatch):
-    settings = Settings(db_path=tmp_path / 'deferred.db', port=18765, api_key='fake-key')
+    settings = Settings(db_path=tmp_path / 'deferred.db', port=18765,
+                        providers=owned_providers())
     calls = []
     monkeypatch.setattr(Settings, 'from_env', classmethod(lambda cls: calls.append(1) or settings))
     import openai

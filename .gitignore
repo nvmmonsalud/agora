@@ -17,6 +17,8 @@ agora.db-wal
 # Secrets
 .env
 .env.*
+# ...except the committed template, which holds names and no values.
+!.env.example
 
 # macOS
 .DS_Store

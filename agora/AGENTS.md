@@ -34,6 +34,10 @@ module map for Codex and Claude; file assignments do not authorize live executio
 - `sources.py`: bounded normalized source identity and untrusted-instruction boundary.
 - `citations.py`: versioned mechanical resolver shared across live/stored/export views.
 - `evaluation.py` / `evaluation_corpus.py`: frozen protocol and fixture validation.
+- `evaluation_catalog.py`: the frozen roster the evaluation protocol hashes into its
+  plans (scholar/sage/arbiter as they were when V1-V5 were frozen). Deliberately
+  separate from `catalog.py`: the product roster may change, this one may not, because
+  a change here silently rewrites every pinned plan digest.
 - `remediation_policies.py` / `evaluation_validation_profile.py`: leaf policy values
   and exact preregistration; no source/citation import cycle or expected-answer leaks.
 - `evaluation_budget.py` / `evaluation_provider.py`: paid drafts, readiness and

@@ -3,63 +3,84 @@
 Run this script explicitly to consume provider quota. Output contains only fixed
 model labels, elapsed times, and success/failure, never credentials or responses.
 Credentials must already be present in the runtime environment.
+
+The roster spans more than one provider, so this probe resolves each member's
+endpoint from ``agora.config.Settings`` and skips (visibly) any provider whose key
+is absent rather than reporting a false failure.
 """
 import asyncio
-import os
 import time
 
+from agora.catalog import COUNCIL
+from agora.config import Settings
 
-MODELS = [
-    ("gemma4:31b", "The Seer"),
-    ("gpt-oss:120b-cloud", "The Sage"),
-    ("gpt-oss:20b-cloud", "The Herald"),
-    ("nemotron-3-nano:30b-cloud", "The Scholar"),
-    ("nemotron-3-super", "The Moderator"),
-    ("nemotron-3-ultra", "The Arbiter"),
-]
+
 PROMPT = "Reply with OK."
 
 
-async def probe(model: str, persona: str) -> dict:
+async def probe(client, model: str) -> dict:
     """Return only safe metadata, including when a provider leaks secrets in errors."""
-    api_key = os.environ.get("OLLAMA_API_KEY")
-    if not api_key:
-        return {"ok": False, "elapsed": 0.0}
-    from openai import AsyncOpenAI
     started = time.monotonic()
     try:
-        async with AsyncOpenAI(
-            api_key=api_key,
-            base_url=os.environ.get("OLLAMA_BASE_URL", "https://ollama.com/v1"),
-            timeout=30, max_retries=0,
-        ) as client:
-            stream = await client.chat.completions.create(
-                model=model, messages=[{"role": "user", "content": PROMPT}],
-                max_tokens=8, temperature=0, stream=True,
-            )
-            try:
-                async for _chunk in stream:
-                    pass
-            finally:
-                await stream.close()
+        stream = await client.chat.completions.create(
+            model=model, messages=[{"role": "user", "content": PROMPT}],
+            max_tokens=64, temperature=0, stream=True,
+        )
+        try:
+            async for _chunk in stream:
+                pass
+        finally:
+            await stream.close()
         return {"ok": True, "elapsed": time.monotonic() - started}
     except Exception:
         return {"ok": False, "elapsed": time.monotonic() - started}
 
 
 async def main() -> int:
-    if not os.environ.get("OLLAMA_API_KEY"):
-        print("Provider key unavailable. Set OLLAMA_API_KEY in the runtime environment.")
+    # Settings() reads the process environment only. from_env() would load the
+    # operator's dotenv, which this probe must never do implicitly: it consumes live
+    # quota and its credential source has to be explicit.
+    settings = Settings()
+    from openai import AsyncOpenAI
+
+    clients = {}
+    skipped = []
+    for name in [m["provider"] for m in COUNCIL]:
+        if name in clients or name in skipped:
+            continue
+        provider = settings.provider_for(name)
+        if provider is None or not provider.api_key:
+            skipped.append(name)
+            continue
+        clients[name] = AsyncOpenAI(
+            api_key=provider.api_key, base_url=provider.base_url,
+            timeout=120, max_retries=0,
+        )
+
+    if not clients:
+        print("Provider key unavailable. Set NOUS_API_KEY and OPENROUTER_API_KEY.")
         return 1
-    print("Running six intentional live connectivity probes.")
+    if skipped:
+        print(f"Skipping {', '.join(skipped)}: no key in the runtime environment.")
+
+    print(f"Running {len(COUNCIL)} intentional live connectivity probes.")
     passed = 0
-    for model, persona in MODELS:
-        result = await probe(model, persona)
-        passed += result["ok"]
-        print(f"{persona}: {'reachable' if result['ok'] else 'unavailable'} ({result['elapsed']:.1f}s)")
-        await asyncio.sleep(1)
-    print(f"{passed}/{len(MODELS)} models reachable.")
-    return 0 if passed == len(MODELS) else 1
+    try:
+        for member in COUNCIL:
+            client = clients.get(member["provider"])
+            if client is None:
+                print(f"{member['name']}: skipped ({member['provider']} key absent)")
+                continue
+            result = await probe(client, member["model"])
+            passed += result["ok"]
+            print(f"{member['name']}: {'reachable' if result['ok'] else 'unavailable'} "
+                  f"({result['elapsed']:.1f}s) [{member['provider']}]")
+            await asyncio.sleep(1)
+    finally:
+        for client in clients.values():
+            await client.close()
+    print(f"{passed}/{len(COUNCIL)} models reachable.")
+    return 0 if passed == len(COUNCIL) else 1
 
 
 if __name__ == "__main__":
