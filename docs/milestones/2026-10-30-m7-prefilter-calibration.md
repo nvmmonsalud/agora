@@ -36,10 +36,24 @@ So:
    downstream caller could mistake for a decision.
 5. **No duplicate items.** Two records for one `item_id` refuse the run; duplicates inflate
    denominators, which is the cheapest way to fake statistical power.
-6. **Deterministic.** The same records produce a byte-identical report, including a
+6. **A metric needs a denominator worth trusting: `MIN_DECISIONS = 10`.** Abstention shrinks
+   denominators, and a shrunken denominator flatters a filter: 99 abstentions plus one lucky
+   mechanical decision gives precision 1/1 and recall 1/1. A filter that decides almost nothing
+   must not be able to publish a flawless score, so a precision or recall denominator below the
+   minimum refuses with `insufficient_decisions` and states how many items it has. This is not a
+   cosmetic guard: it is the difference between a measurement and a coincidence.
+7. **Identifiers are canonical or refused.** `item_id` must already be NFC with no leading,
+   trailing or internal-collapse whitespace. Non-canonical ids are REFUSED, never silently
+   rewritten: raw-string comparison let a trailing space evade duplicate detection and buy a
+   denominator, and rewriting a user's identifier is a different way to lose the truth.
+8. **Provenance is a named human, and an attestation.** `labelled_by` must match
+   `human:<name>`; an empty name, or a name containing a model marker, refuses. This is an
+   **attestation, not authentication** — the module cannot prove a human held the pen, and the
+   contract says so rather than implying a guarantee it cannot make.
+9. **Deterministic.** The same records produce a byte-identical report, including a
    `dataset_sha256` over the normalised records. A calibration report that changes between runs
    cannot be cited.
-7. **Offline.** Building a report reads records and computes. No provider call, no network, no
+10. **Offline.** Building a report reads records and computes. No provider call, no network, no
    credentials. The pre-filter's own decisions are supplied or computed deterministically; M7's
    measurement step does not spend money.
 
@@ -48,6 +62,7 @@ So:
 ```
 agora/prefilter.py
   MIN_LABELLED = 100
+  MIN_DECISIONS = 10
   LABELS      = ("mechanical", "judgment")     # what a human can say about an item
   DECISIONS   = ("mechanical", "needs_human")  # what the pre-filter is allowed to say
   PrefilterError

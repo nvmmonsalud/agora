@@ -7,11 +7,14 @@ Calibration records provenance but cannot authenticate the supplied human labels
 import hashlib
 import json
 import re
+import unicodedata
+import re
 from collections.abc import Mapping
 from datetime import date
 
 
 MIN_LABELLED = 100
+MIN_DECISIONS = 10
 LABELS = ("mechanical", "judgment")
 DECISIONS = ("mechanical", "needs_human")
 
@@ -48,6 +51,27 @@ def classify(text, *, criterion):
     }
 
 
+_HUMAN_ATTESTATION = re.compile(r"human:([A-Za-z0-9][A-Za-z0-9._@+-]{0,63})")
+# Provenance here is an attestation, not authentication: this module cannot prove a human held the
+# pen. What it can refuse is a shape that is not a named person, and an identity that names a
+# model, which is self-grading wearing a person's name.
+_MODEL_MARKERS = ("model", "gpt", "claude", "llm", "gemini", "codex", "sol")
+
+
+def _is_human_attestation(value):
+    if not isinstance(value, str):
+        return False
+    match = _HUMAN_ATTESTATION.fullmatch(value)
+    if not match:
+        return False
+    who = match.group(1).lower()
+    return not any(marker in who for marker in _MODEL_MARKERS)
+
+
+def _normalise_identifier(value):
+    return unicodedata.normalize("NFC", " ".join(value.split()))
+
+
 def _rate(numerator, denominator, *, metric):
     if denominator == 0:
         raise PrefilterError(f"zero_denominator: {metric}")
@@ -80,12 +104,14 @@ def calibrate(records):
             raise PrefilterError("malformed_record: missing required fields")
         item_id = record["item_id"]
         labelled_by = record["labelled_by"]
-        if not isinstance(labelled_by, str) or not labelled_by.startswith("human:"):
+        if not _is_human_attestation(labelled_by):
             raise PrefilterError(f"label_not_human: {item_id}")
         if any(not isinstance(record[key], str) for key in _RECORD_KEYS):
             raise PrefilterError("malformed_record: required fields must be strings")
         if not item_id:
             raise PrefilterError("malformed_record: item_id must be non-empty")
+        if _normalise_identifier(item_id) != item_id:
+            raise PrefilterError(f"unnormalised_item_id: {item_id}")
         if item_id in seen:
             raise PrefilterError(f"duplicate_item: {item_id}")
         if record["label"] not in LABELS:
@@ -103,6 +129,15 @@ def calibrate(records):
         confusion[record["label"]][decision] += 1
 
     true_positives = confusion["mechanical"]["mechanical"]
+    for metric, denominator in (
+        ("precision", sum(row["mechanical"] for row in confusion.values())),
+        ("recall", sum(confusion["mechanical"].values())),
+    ):
+        if denominator < MIN_DECISIONS:
+            raise PrefilterError(
+                f"insufficient_decisions: {metric} has {denominator} items, "
+                f"{MIN_DECISIONS} required"
+            )
     mechanical_decisions = sum(row["mechanical"] for row in confusion.values())
     mechanical_labels = sum(confusion["mechanical"].values())
     abstentions = sum(row["needs_human"] for row in confusion.values())

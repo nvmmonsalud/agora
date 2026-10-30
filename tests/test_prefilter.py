@@ -183,3 +183,72 @@ def test_the_module_does_not_import_the_files_m7_must_not_touch():
     source = pathlib.Path("agora/prefilter.py").read_text(encoding="utf-8")
     assert "agora.citations" not in source
     assert "agora.sources" not in source
+
+
+def test_ids_that_differ_from_their_normalised_form_are_refused():
+    """Whitespace and NFC variants of one id evaded duplicate detection.
+
+    Duplicating an item by trailing space moved precision from 17/48 to 18/49 — the cheapest
+    possible way to add a denominator. Ids must be canonical, not silently rewritten.
+    """
+    records = _records()
+    records[1]["item_id"] = records[1]["item_id"] + "  "
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "unnormalised_item_id" in str(error.value)
+
+
+def test_confusable_duplicates_are_refused_before_the_gate():
+    import unicodedata
+
+    records = _records()
+    # "é" decomposed vs composed: different bytes, same text.
+    records[2]["item_id"] = unicodedata.normalize("NFD", "m7-é")
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "unnormalised_item_id" in str(error.value)
+
+
+def test_provenance_must_name_a_human_not_a_prefix():
+    """`startswith("human:")` accepted "human:" and "human:model:x" — a prefix is not a person."""
+    for bogus in ("human:", "human:model:x", "human:gpt-6.1-sol", "human:claude"):
+        records = _records()
+        records[0]["labelled_by"] = bogus
+        with pytest.raises(PrefilterError) as error:
+            calibrate(records)
+        assert "label_not_human" in str(error.value), bogus
+
+
+def test_a_degenerate_abstention_run_cannot_publish_a_perfect_score():
+    """99% abstention with one lucky decision produced precision = recall = 1/1.
+
+    Abstention shrinks the denominator, so a filter that decides almost nothing could report a
+    flawless score. Below the minimum decision count there is no metric.
+    """
+    records = []
+    for index in range(99):
+        records.append(_record(f"j-{index:03d}", "judgment", text=f"narrative {index}"))
+    records.append(_record("m-000", "mechanical", text="deadline: 2026-10-16"))
+
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "insufficient_decisions" in str(error.value)
+
+
+def test_the_minimum_decision_count_is_documented():
+    from agora.prefilter import MIN_DECISIONS
+
+    assert isinstance(MIN_DECISIONS, int) and 1 < MIN_DECISIONS <= MIN_LABELLED
+
+
+def test_a_report_at_the_minimum_decision_count_is_published():
+    from agora.prefilter import MIN_DECISIONS
+
+    records = []
+    for index in range(MIN_DECISIONS):
+        records.append(_record(f"m-{index:03d}", "mechanical", text="deadline: 2026-10-16"))
+    for index in range(MIN_LABELLED - MIN_DECISIONS):
+        records.append(_record(f"j-{index:03d}", "judgment", text=f"narrative {index}"))
+
+    report = calibrate(records)
+    assert report["precision"]["mechanical"]["denominator"] == MIN_DECISIONS
