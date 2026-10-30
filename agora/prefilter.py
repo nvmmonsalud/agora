@@ -7,7 +7,6 @@ Calibration records provenance but cannot authenticate the supplied human labels
 import hashlib
 import json
 import re
-import unicodedata
 import re
 from collections.abc import Mapping
 from datetime import date
@@ -15,6 +14,8 @@ from datetime import date
 
 MIN_LABELLED = 100
 MIN_DECISIONS = 10
+# A filter that routes most items to humans cannot publish a precision as a property of itself.
+MAX_ABSTENTION_RATE = 0.75
 LABELS = ("mechanical", "judgment")
 DECISIONS = ("mechanical", "needs_human")
 
@@ -51,25 +52,14 @@ def classify(text, *, criterion):
     }
 
 
+_IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9._:-]{0,63}")
 _HUMAN_ATTESTATION = re.compile(r"human:([A-Za-z0-9][A-Za-z0-9._@+-]{0,63})")
-# Provenance here is an attestation, not authentication: this module cannot prove a human held the
-# pen. What it can refuse is a shape that is not a named person, and an identity that names a
-# model, which is self-grading wearing a person's name.
-_MODEL_MARKERS = ("model", "gpt", "claude", "llm", "gemini", "codex", "sol")
-
-
+# Provenance is an ATTESTATION, not authentication and not detection. This module cannot prove a
+# human held the pen, and a denylist of model names cannot either: "deepseek", "llama", "qwen",
+# "o1" and "g.p.t" all pass a prefix-plus-markers check, and the list of names is unbounded. So the
+# rule is a shape - `human:<name>` - and the contract says plainly what that is worth.
 def _is_human_attestation(value):
-    if not isinstance(value, str):
-        return False
-    match = _HUMAN_ATTESTATION.fullmatch(value)
-    if not match:
-        return False
-    who = match.group(1).lower()
-    return not any(marker in who for marker in _MODEL_MARKERS)
-
-
-def _normalise_identifier(value):
-    return unicodedata.normalize("NFC", " ".join(value.split()))
+    return isinstance(value, str) and bool(_HUMAN_ATTESTATION.fullmatch(value))
 
 
 def _rate(numerator, denominator, *, metric):
@@ -110,8 +100,11 @@ def calibrate(records):
             raise PrefilterError("malformed_record: required fields must be strings")
         if not item_id:
             raise PrefilterError("malformed_record: item_id must be non-empty")
-        if _normalise_identifier(item_id) != item_id:
-            raise PrefilterError(f"unnormalised_item_id: {item_id}")
+        # A closed alphabet. Normalising was not enough: NUL, zero-width spaces, full-width digits
+        # and case variants each produced a "distinct" identifier, and one repeated item with a
+        # hundred invisible suffixes cleared the 100-item gate on its own.
+        if not _IDENTIFIER.fullmatch(item_id):
+            raise PrefilterError(f"invalid_item_id: {item_id!r}")
         if item_id in seen:
             raise PrefilterError(f"duplicate_item: {item_id}")
         if record["label"] not in LABELS:
@@ -138,6 +131,12 @@ def calibrate(records):
                 f"insufficient_decisions: {metric} has {denominator} items, "
                 f"{MIN_DECISIONS} required"
             )
+    abstained = sum(row["needs_human"] for row in confusion.values())
+    if abstained / len(normalized) > MAX_ABSTENTION_RATE:
+        raise PrefilterError(
+            f"insufficient_coverage: {abstained} of {len(normalized)} items abstained, "
+            f"more than {MAX_ABSTENTION_RATE:.0%} routed to a human"
+        )
     mechanical_decisions = sum(row["mechanical"] for row in confusion.values())
     mechanical_labels = sum(confusion["mechanical"].values())
     abstentions = sum(row["needs_human"] for row in confusion.values())

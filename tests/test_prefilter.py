@@ -195,7 +195,7 @@ def test_ids_that_differ_from_their_normalised_form_are_refused():
     records[1]["item_id"] = records[1]["item_id"] + "  "
     with pytest.raises(PrefilterError) as error:
         calibrate(records)
-    assert "unnormalised_item_id" in str(error.value)
+    assert "invalid_item_id" in str(error.value)
 
 
 def test_confusable_duplicates_are_refused_before_the_gate():
@@ -206,12 +206,12 @@ def test_confusable_duplicates_are_refused_before_the_gate():
     records[2]["item_id"] = unicodedata.normalize("NFD", "m7-é")
     with pytest.raises(PrefilterError) as error:
         calibrate(records)
-    assert "unnormalised_item_id" in str(error.value)
+    assert "invalid_item_id" in str(error.value)
 
 
 def test_provenance_must_name_a_human_not_a_prefix():
     """`startswith("human:")` accepted "human:" and "human:model:x" — a prefix is not a person."""
-    for bogus in ("human:", "human:model:x", "human:gpt-6.1-sol", "human:claude"):
+    for bogus in ("human:", "human:model:x", "human:two words", "human"):
         records = _records()
         records[0]["labelled_by"] = bogus
         with pytest.raises(PrefilterError) as error:
@@ -241,14 +241,69 @@ def test_the_minimum_decision_count_is_documented():
     assert isinstance(MIN_DECISIONS, int) and 1 < MIN_DECISIONS <= MIN_LABELLED
 
 
-def test_a_report_at_the_minimum_decision_count_is_published():
-    from agora.prefilter import MIN_DECISIONS
+def test_at_the_item_minimum_coverage_binds_before_the_decision_floor():
+    """With 100 items, the 75% coverage ceiling requires 25 decisions, not the 10-item floor.
+
+    The count floor and the coverage ceiling are not two ways of saying the same thing: at the
+    smallest legal sample the ceiling is the binding rule. Stating that here stops a future reader
+    from believing MIN_DECISIONS is the only limit.
+    """
+    from agora.prefilter import MAX_ABSTENTION_RATE, MIN_DECISIONS
+
+    publishable = MIN_LABELLED - int(MIN_LABELLED * MAX_ABSTENTION_RATE)
+    assert publishable > MIN_DECISIONS, "the ceiling should bind first at the item minimum"
 
     records = []
-    for index in range(MIN_DECISIONS):
+    for index in range(publishable):
         records.append(_record(f"m-{index:03d}", "mechanical", text="deadline: 2026-10-16"))
-    for index in range(MIN_LABELLED - MIN_DECISIONS):
+    for index in range(MIN_LABELLED - publishable):
         records.append(_record(f"j-{index:03d}", "judgment", text=f"narrative {index}"))
 
     report = calibrate(records)
-    assert report["precision"]["mechanical"]["denominator"] == MIN_DECISIONS
+    assert report["precision"]["mechanical"]["denominator"] == publishable
+
+    one_fewer = records[1:]
+    one_fewer.append(_record("j-extra", "judgment", text="narrative extra"))
+    with pytest.raises(PrefilterError) as error:
+        calibrate(one_fewer)
+    assert "insufficient_coverage" in str(error.value) or "insufficient_decisions" in str(error.value)
+
+
+def test_provenance_does_not_claim_to_detect_models():
+    """The model-marker denylist is gone, because it accepted deepseek, llama, qwen and o1.
+
+    A guard that names some models and misses others is worse than a documented limitation: it
+    invites trust it cannot hold. `labelled_by` is an attestation; detection is not attempted.
+    """
+    records = _records()
+    records[0]["labelled_by"] = "human:gpt-6.1-sol"
+    report = calibrate(records)          # accepted, and the report says who attested
+    assert "human:gpt-6.1-sol" in report["labelled_by"]
+
+
+def test_invisible_and_case_variant_identifiers_are_refused():
+    """NUL, zero-width space and full-width digits each passed as a "distinct" item.
+
+    One repeated item with a hundred invisible suffixes cleared the gate on its own.
+    """
+    for bad in ("m\x00-1", "m\u200b-1", "ｍ-1", "M-1", " m-1", "m 1"):
+        records = _records()
+        records[1]["item_id"] = bad
+        with pytest.raises(PrefilterError) as error:
+            calibrate(records)
+        assert "invalid_item_id" in str(error.value), repr(bad)
+
+
+def test_high_abstention_with_enough_decisions_still_refuses():
+    """An absolute count was not enough: 10 decisions out of 10,000 published 1.0 and 1.0."""
+    from agora.prefilter import MAX_ABSTENTION_RATE
+
+    assert 0 < MAX_ABSTENTION_RATE < 1
+    records = [ _record(f"m-{i:03d}", "mechanical", text="deadline: 2026-10-16")
+                for i in range(10) ]
+    records += [ _record(f"j-{i:04d}", "judgment", text=f"narrative {i}")
+                 for i in range(90) ]
+    # 10 decided / 100 items = 90% abstention, over the 75% ceiling
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "insufficient_coverage" in str(error.value)

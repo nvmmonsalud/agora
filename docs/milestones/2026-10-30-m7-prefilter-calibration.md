@@ -36,20 +36,29 @@ So:
    downstream caller could mistake for a decision.
 5. **No duplicate items.** Two records for one `item_id` refuse the run; duplicates inflate
    denominators, which is the cheapest way to fake statistical power.
-6. **A metric needs a denominator worth trusting: `MIN_DECISIONS = 10`.** Abstention shrinks
+6. **A metric needs a denominator worth trusting: `MIN_DECISIONS = 10` and
+   `MAX_ABSTENTION_RATE = 0.75`.** Abstention shrinks
    denominators, and a shrunken denominator flatters a filter: 99 abstentions plus one lucky
    mechanical decision gives precision 1/1 and recall 1/1. A filter that decides almost nothing
    must not be able to publish a flawless score, so a precision or recall denominator below the
    minimum refuses with `insufficient_decisions` and states how many items it has. This is not a
    cosmetic guard: it is the difference between a measurement and a coincidence.
-7. **Identifiers are canonical or refused.** `item_id` must already be NFC with no leading,
-   trailing or internal-collapse whitespace. Non-canonical ids are REFUSED, never silently
-   rewritten: raw-string comparison let a trailing space evade duplicate detection and buy a
-   denominator, and rewriting a user's identifier is a different way to lose the truth.
-8. **Provenance is a named human, and an attestation.** `labelled_by` must match
-   `human:<name>`; an empty name, or a name containing a model marker, refuses. This is an
-   **attestation, not authentication** — the module cannot prove a human held the pen, and the
-   contract says so rather than implying a guarantee it cannot make.
+   A floor alone is insufficient, which the second review proved: ten decisions out of ten thousand
+   still published 1.0 and 1.0. The coverage ceiling refuses a report whose filter abstained on more
+   than three quarters of the sample, because a filter that routes almost everything to a human has
+   no precision to publish as a property of itself. At the 100-item minimum the ceiling binds
+   first, requiring 25 decisions rather than 10.
+7. **Identifiers use a closed alphabet.** `item_id` must match `[a-z0-9][a-z0-9._:-]{0,63}`.
+   Normalising was not enough: NUL, zero-width spaces, full-width digits and case variants each
+   produced a "distinct" identifier, and one repeated item with a hundred invisible suffixes
+   cleared the 100-item gate by itself. Non-conforming ids are REFUSED, never silently rewritten.
+8. **Provenance is a shape, and an attestation.** `labelled_by` must match `human:<name>`. This is
+   an **attestation, not authentication and not detection**. An earlier draft refused names
+   containing model markers; review showed the denylist accepted "deepseek", "llama", "qwen",
+   "mistral", "o1" and "g.p.t", because no list of model names can be complete. The check is now
+   shape only, a record attested as `human:deepseek` is **accepted and named in the report**, and
+   that acceptance is pinned by a test. An incomplete guard that invites trust is worse than a
+   documented limitation.
 9. **Deterministic.** The same records produce a byte-identical report, including a
    `dataset_sha256` over the normalised records. A calibration report that changes between runs
    cannot be cited.
