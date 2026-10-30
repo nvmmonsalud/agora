@@ -11,8 +11,21 @@ import signal
 import sys
 import warnings
 
+# The refusal type must be the same object the parent catches. `agora.pdf` does not import the
+# parser (pypdf is imported inside _extract), so this cannot load pypdf before the limits are set.
+from agora.pdf import PdfImportError
+
 _MEMORY_BYTES = 256 * 1024 * 1024
 _CPU_SECONDS = 3
+
+# An ALLOWLIST, not a denylist. A denylist of dangerous codecs is the same mistake as a denylist
+# of model names: JBIG2Decode can be written /#4A#42#49#47#32Decode, and the next external codec
+# has a name nobody listed. Anything not decoded in-process by the parser refuses.
+_INTERNAL_FILTERS = frozenset({
+    "/FlateDecode", "/Fl", "/ASCIIHexDecode", "/AHx", "/ASCII85Decode", "/A85",
+    "/LZWDecode", "/LZW", "/RunLengthDecode", "/RL",
+})
+_MAX_OBJECT_DEPTH = 40
 
 
 def _check_memory(*_args):
@@ -65,16 +78,71 @@ def _page_text_lines(text):
     return lines
 
 
+_OBJ_LINE = re.compile(rb"(?m)^\s*\d+\s+\d+\s+obj\b")
+
+
+def _check_structure(data):
+    """Validate the file from its bytes, so a lenient parser cannot call a broken file whole."""
+    if not data.rstrip().endswith(b"%%EOF"):
+        raise PdfImportError("structure_invalid")
+    if b"startxref" not in data:
+        raise PdfImportError("structure_invalid")
+    objects = len(_OBJ_LINE.findall(data))
+    terminators = data.count(b"endobj")
+    if objects == 0 or objects != terminators:
+        raise PdfImportError("structure_invalid")
+
+
+def _names_of(value):
+    if isinstance(value, list):
+        return [str(item) for item in value]
+    return [str(value)]
+
+
+def _inspect_objects(reader):
+    """Resolve filter names through the object graph; refuse images and non-local decoders."""
+    from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
+
+    seen = set()
+
+    def walk(node, depth=0):
+        if depth > _MAX_OBJECT_DEPTH:
+            raise PdfImportError("structure_invalid")
+        if isinstance(node, IndirectObject):
+            if node.idnum in seen:
+                return
+            seen.add(node.idnum)
+            node = node.get_object()
+        if isinstance(node, DictionaryObject):
+            if node.get("/Subtype") == "/Image":
+                raise PdfImportError("image_content")
+            filters = node.get("/Filter")
+            if filters is not None:
+                for name in _names_of(filters):
+                    if name not in _INTERNAL_FILTERS:
+                        raise PdfImportError("external_decoder")
+            for key in node.keys():
+                if key in ("/Parent", "/Length", "/Prev"):
+                    continue
+                walk(node[key], depth + 1)
+        elif isinstance(node, ArrayObject):
+            for item in node:
+                walk(item, depth + 1)
+
+    # The trailer too: a filter name there is still a filter name the document is asking for.
+    walk(reader.trailer)
+    walk(reader.root_object)
+
+
 def _extract(data):
-    from agora.pdf import MAX_PDF_BYTES, MAX_PDF_PAGES, PdfImportError
+    from agora.pdf import MAX_PDF_BYTES, MAX_PDF_PAGES
     from agora.sources import MAX_SOURCE_BYTES
 
     if len(data) > MAX_PDF_BYTES:
         raise PdfImportError("pdf_too_large")
     if not data.startswith(b"%PDF-"):
         raise PdfImportError("invalid_pdf")
-    if b"jbig2decode" in data.lower():
-        raise PdfImportError("jbig2")
+    _check_structure(data)
 
     from pypdf import PdfReader
 
@@ -84,6 +152,7 @@ def _extract(data):
             raise PdfImportError("encrypted")
 
     reader = UnencryptedPdfReader(io.BytesIO(data), strict=True)
+    _inspect_objects(reader)
     # len(reader.pages) flattens the tree. Inspect /Count before any traversal.
     declared_count = reader.root_object["/Pages"]["/Count"]
     if not isinstance(declared_count, int) or declared_count < 0:
@@ -98,9 +167,12 @@ def _extract(data):
     for number, page in enumerate(reader.pages, start=1):
         if number > MAX_PDF_PAGES:
             raise PdfImportError("too_many_pages")
-        text = page.extract_text()
+        try:
+            text = page.extract_text()
+        except Exception:
+            raise PdfImportError("page_extraction_failed") from None
         if text is None:
-            raise PdfImportError("invalid_pdf")
+            raise PdfImportError("page_extraction_failed")
         # Bound the raw text too, before making normalized copies of it.
         if len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
             raise PdfImportError("extracted_text_too_large")
@@ -114,8 +186,13 @@ def _extract(data):
         lines.extend(page_text)
     if not has_visible_text:
         raise PdfImportError("no_visible_text")
+    if len(page_lines) != declared_count:
+        # Declared 3, yielded 2. The old code returned success here and called it a 2-page file.
+        raise PdfImportError("page_count_mismatch")
+    text = "\n".join(lines) + "\n"
     return {
-        "text": "\n".join(lines) + "\n",
+        "text": text,
+        "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
         "page_count": len(page_lines),
         "sha256": hashlib.sha256(data).hexdigest(),
         "page_lines": page_lines,
@@ -127,7 +204,7 @@ def main():
         _set_limits()
         logging.disable(logging.CRITICAL)
         warnings.simplefilter("ignore")
-        from agora.pdf import MAX_PDF_BYTES, PdfImportError
+        from agora.pdf import MAX_PDF_BYTES
 
         data = sys.stdin.buffer.read(MAX_PDF_BYTES + 1)
         try:

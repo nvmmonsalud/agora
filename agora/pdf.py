@@ -14,7 +14,10 @@ MAX_PDF_PAGES = 100
 _PDF_TIMEOUT_SECONDS = 5
 _REFUSAL_REASONS = frozenset({
     "invalid_pdf", "pdf_too_large", "too_many_pages", "no_visible_text",
-    "encrypted", "jbig2", "extracted_text_too_large",
+    "encrypted", "extracted_text_too_large",
+    # Threat model criteria 1, 3 and 4. Each names a mechanism, not a symptom.
+    "external_decoder", "image_content", "structure_invalid",
+    "page_count_mismatch", "page_extraction_failed",
 })
 
 # No parser diagnostic may propagate into application logging.
@@ -59,7 +62,7 @@ def extract_pdf_text(data: bytes) -> dict:
         if set(result) == {"error"}:
             reason = result["error"]
             raise PdfImportError(reason if reason in _REFUSAL_REASONS else "invalid_pdf")
-        if set(result) != {"text", "page_count", "sha256", "page_lines"}:
+        if set(result) != {"text", "page_count", "sha256", "page_lines", "text_sha256"}:
             raise PdfImportError("invalid_pdf")
         text = result["text"]
         count = result["page_count"]
@@ -74,6 +77,10 @@ def extract_pdf_text(data: bytes) -> dict:
             or not isinstance(markers, list)
             or len(markers) != count
             or result["sha256"] != hashlib.sha256(data).hexdigest()
+            # The input digest proves the worker saw the bytes. This one proves the text it
+            # returned hashes to what it claims, so a reply cannot carry text the worker
+            # never produced without the parent noticing.
+            or result["text_sha256"] != hashlib.sha256(text.encode("utf-8")).hexdigest()
         ):
             raise PdfImportError("invalid_pdf")
         lines = text.split("\n")

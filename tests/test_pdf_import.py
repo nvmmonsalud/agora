@@ -9,6 +9,8 @@ Written before the implementation, against the frozen contract in
 `docs/milestones/2026-10-29-pdf-import.md`.
 """
 
+import hashlib
+import os
 from pathlib import Path
 
 import pytest
@@ -223,12 +225,16 @@ def test_truncated_later_content_does_not_return_partial_success():
 
 def test_a_jbig2_document_is_refused_before_parsing():
     """That codec can call an external decoder and write temporary files. Neither may happen."""
-    data = _minimal_pdf(["scan"]).replace(
-        b"trailer", b"/Filter /JBIG2Decode trailer", 1
-    )
+    # The previous fixture injected "/Filter /JBIG2Decode" as loose bytes before the trailer,
+    # which only a byte search could see — it was never a filter on any object. This is what a
+    # JBIG2 document actually looks like: an image XObject declaring the codec.
+    data = _document([_page(1)], image_filter=b"/JBIG2Decode")
     with pytest.raises(PdfImportError) as error:
         extract_pdf_text(data)
-    assert "jbig2" in str(error.value).lower()
+    # The reason code changed when the byte search became an object-graph allowlist; the intent
+    # did not. A JBIG2 request must be refused as a decoder/image refusal, not as generic
+    # malformedness.
+    assert str(error.value) in {"external_decoder", "image_content"}
 
 
 def test_parser_diagnostics_are_silenced(caplog):
@@ -305,3 +311,144 @@ def test_a_decompression_bomb_is_contained(tmp_path):
     after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     growth_mb = (after - before) / (1024 * 1024 if after > 10_000_000 else 1024)
     assert growth_mb < 64, f"the caller absorbed {growth_mb:.1f} MB of decompression"
+
+
+# --- Threat-model criteria 1-6: the hardening pass ---------------------------------------
+# Each test below is written so that DELETING the guard it targets makes it fail. A test that
+# still passes with the guard removed is a test of nothing, which is what the M7 review proved
+# two of my earlier tests were.
+
+def _hand_built(objects, *, trailer_extra=b"", omit_pages=0):
+    """Assemble a PDF from (number, body) pairs, with a correct xref."""
+    bodies = list(objects)
+    if omit_pages:
+        bodies = bodies[: len(bodies) - omit_pages]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for number, body in sorted(bodies):
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n".encode("latin-1") + body + b"\nendobj\n"
+    xref_at = len(out)
+    size = max(offsets) + 1
+    out += f"xref\n0 {size}\n".encode("latin-1")
+    out += b"0000000000 65535 f \n"
+    for number in range(1, size):
+        out += f"{offsets.get(number, 0):010d} 00000 n \n".encode("latin-1")
+    out += b"trailer\n<< /Size " + str(size).encode() + b" /Root 1 0 R" + trailer_extra + b" >>\n"
+    out += b"startxref\n" + str(xref_at).encode() + b"\n%%EOF\n"
+    return bytes(out)
+
+
+def _page(n, parent=2, extra=b""):
+    content = f"BT /F1 12 Tf 72 720 Td (page {n} text) Tj ET".encode("latin-1")
+    return content
+
+
+def _document(page_bodies, *, declared=None, image_filter=None, escape_filter=False,
+              drop_page_object=False, skip_eof=False, xobject_subtype=b"/Image"):
+    """A small valid document, optionally carrying the payloads this hardening must refuse."""
+    n = len(page_bodies)
+    declared = n if declared is None else declared
+    ids = [(4 + 2 * i, 5 + 2 * i) for i in range(n)]
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, (f"<< /Type /Pages /Kids [{' '.join(f'{p} 0 R' for p, _ in ids)}] "
+             f"/Count {declared} >>").encode("latin-1")),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ]
+    xobject = b""
+    if image_filter is not None:
+        objects.append((100, (
+            b"<< /Type /XObject /Subtype " + xobject_subtype +
+            b" /Width 1 /Height 1 /ColorSpace /DeviceGray "
+            b"/BitsPerComponent 8 /Filter " + image_filter + b" /Length 4 >>\nstream\n\x00\x00\x00\x00\nendstream"
+        )))
+        xobject = b" /XObject << /Im0 100 0 R >>"
+    for index, (page_id, content_id) in enumerate(ids):
+        objects.append((page_id, (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >>{xobject.decode('latin-1')} >> "
+            f"/Contents {content_id} 0 R >>").encode("latin-1")))
+        body = page_bodies[index]
+        objects.append((content_id, b"<< /Length " + str(len(body)).encode() + b" >>\nstream\n"
+                                 + body + b"\nendstream"))
+    data = _hand_built(objects, omit_pages=1 if drop_page_object else 0)
+    if skip_eof:
+        data = data.replace(b"%%EOF\n", b"")
+    return data
+
+
+def test_an_escaped_jbig2_filter_name_is_refused_via_the_object_graph():
+    """The P1: a raw byte search cannot see `/#4A#42#49#47#32Decode`, which IS JBIG2Decode.
+
+    Deleting the object-graph filter check must make this fail.
+    """
+    # A Form, not an Image, so this test fails only if the FILTER allowlist is removed — an
+    # image-only check would not save it.
+    data = _document([_page(1)], image_filter=b"/#4A#42#49#47#32Decode",
+                     xobject_subtype=b"/Form")
+    assert b"jbig2decode" not in data.lower()      # the old byte guard is blind to this
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "external_decoder" in str(error.value)
+
+
+def test_an_image_bearing_document_is_refused():
+    """The supported class is image-free; refusing images deletes more code than it adds."""
+    # FlateDecode is on the allowlist, so only the image rule can refuse this. With DCTDecode the
+    # filter allowlist would refuse it too, and deleting the image rule would not fail the test.
+    data = _document([_page(1)], image_filter=b"/FlateDecode")
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "image_content" in str(error.value)
+
+
+def test_a_document_declaring_more_pages_than_it_holds_is_refused():
+    """Declared 3, contains 2. Success here is the silent partial extraction the review found."""
+    data = _document([_page(1), _page(2)], declared=3)
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(data)
+
+
+def test_a_document_missing_its_eof_marker_is_refused():
+    data = _document([_page(1)], skip_eof=True)
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(data)
+
+
+def test_the_worker_reports_a_digest_of_the_text_it_produced():
+    """Criterion 6: the parent checked the INPUT digest, which proves nothing about the text."""
+    result = extract_pdf_text(_document([_page(1), _page(2)]))
+    assert result["text_sha256"] == hashlib.sha256(result["text"].encode("utf-8")).hexdigest()
+
+
+def test_extraction_creates_no_files(tmp_path):
+    """Criterion 2: a filesystem trap, not an inspection of the source."""
+    trap = tmp_path / "trap"
+    trap.mkdir()
+    before = sorted(p.name for p in trap.rglob("*"))
+    env_before = {k: os.environ.get(k) for k in ("TMPDIR", "HOME")}
+    os.environ["TMPDIR"] = str(trap)
+    os.environ["HOME"] = str(trap)
+    try:
+        extract_pdf_text(_document([_page(1)]))
+    finally:
+        for key, value in env_before.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    assert sorted(p.name for p in trap.rglob("*")) == before
+
+
+def test_bytes_appended_after_the_eof_marker_are_refused():
+    """The one structural case the lenient parser ACCEPTS: a document followed by junk.
+
+    Verified by disabling `_check_structure`: the parser returns a clean 1-page extraction for
+    this input. So this test, and only this test, makes the byte-level check load-bearing —
+    removing the check must make it fail.
+    """
+    data = _document([_page(1)]) + b"\nGARBAGE GARBAGE\n"
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "structure_invalid" in str(error.value)
