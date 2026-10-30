@@ -396,3 +396,17 @@ def test_ambiguity_is_not_detected_and_the_contract_says_so():
     contract = pathlib.Path("docs/milestones/2026-10-30-m7-prefilter-calibration.md").read_text()
     assert "does not detect ambiguity" in contract
     assert "enforced by the output type: there is no `uncertain`" not in contract
+
+
+def test_a_date_unrelated_to_the_criterion_still_returns_mechanical():
+    """The predicate never reads the criterion. This is the documented narrowness, pinned."""
+    from agora.prefilter import classify
+
+    verdict = classify(
+        "payment terms are net thirty days as of 2026-05-01 and the schedules are annexed",
+        criterion="entity_names_are_consistent_across_exhibits",
+    )
+    assert verdict["decision"] == "mechanical"
+
+    contract = pathlib.Path("docs/milestones/2026-10-30-m7-prefilter-calibration.md").read_text()
+    assert "does **not** decide whether a criterion is *checkable*" in contract
