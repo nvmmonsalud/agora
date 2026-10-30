@@ -344,25 +344,31 @@ def test_the_same_text_under_a_different_criterion_is_a_different_item():
 
 
 def test_case_variants_of_one_passage_are_one_item():
-    """Case was not normalised, so a hundred case variants published precision and recall of 1.0."""
-    records = []
-    for index in range(MIN_LABELLED):
-        text = "Deadline: 2026-10-16 the same passage" if index % 2 else \
-               "deadline: 2026-10-16 THE SAME PASSAGE"
-        records.append(_record(f"case-{index:03d}", "mechanical", text=text))
+    """Case was not normalised, so a hundred case variants published precision and recall of 1.0.
+
+    One item is copied under a new id with different case. Deleting the casefold must make this
+    test fail; an earlier version of it alternated two branches whose members were byte-identical,
+    so it passed on exact duplicates and never touched the normalisation it claimed to test.
+    """
+    records = _records()
+    copy = dict(records[0])
+    copy["item_id"] = "case-copy"
+    copy["text"] = records[0]["text"].upper()
+    assert copy["text"] != records[0]["text"]
     with pytest.raises(PrefilterError) as error:
-        calibrate(records)
+        calibrate(records + [copy])
     assert "duplicate_content" in str(error.value)
 
 
 def test_criterion_whitespace_variants_do_not_create_new_items():
-    records = []
-    for index in range(MIN_LABELLED):
-        record = _record(f"crit-{index:03d}", "mechanical", text="deadline: 2026-10-16 one passage")
-        record["criterion"] = "c " * (1 + index % 2)      # "c " vs "c  "
-        records.append(record)
+    """Same defect as the case test: one variant against the original, not two identical branches."""
+    records = _records()
+    copy = dict(records[0])
+    copy["item_id"] = "crit-copy"
+    copy["criterion"] = records[0]["criterion"] + "   "
+    assert copy["criterion"] != records[0]["criterion"]
     with pytest.raises(PrefilterError) as error:
-        calibrate(records)
+        calibrate(records + [copy])
     assert "duplicate_content" in str(error.value)
 
 
@@ -420,3 +426,12 @@ def test_a_date_unrelated_to_the_criterion_still_returns_mechanical():
     # predicate never reads the criterion.
     assert "checkability judge" in contract
     assert "never reads the criterion" in contract
+
+
+def test_an_empty_item_id_refuses_as_a_malformed_record():
+    """The empty id fails the record shape before it reaches the identifier alphabet."""
+    records = _records()
+    records[0]["item_id"] = ""
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "malformed_record" in str(error.value)

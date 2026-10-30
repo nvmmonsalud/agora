@@ -38,34 +38,48 @@ matched** — the pattern is the extended calendar form only, validated by `date
 
 The deliverable is a **confusion matrix**, not a claim.
 
-## What the code enforces
+## What the code refuses
 
-Every row is a refusal the module actually performs, with the test that pins it.
+Every row raises `PrefilterError`, and the named test provokes that exact refusal. Verified by
+reading each test body, and by mutation testing: deleting the guarded line makes the named test fail.
 
-| Check | Refusal | Test |
+| Refusal | Error code | Test that provokes it |
 |---|---|---|
 | fewer than 100 labelled items | `min_labelled` | `test_the_threshold_is_a_hundred_and_ninety_nine_refuses`, `test_exactly_the_threshold_produces_a_report` |
-| `labelled_by` not matching `human:<name>` | `label_not_human` | `test_provenance_must_name_a_human_not_a_prefix` |
+| `labelled_by` not matching `human:<name>` | `label_not_human` | `test_labels_without_a_human_attestation_refuse_the_run_and_name_the_item`, `test_provenance_must_name_a_human_not_a_prefix` |
+| empty `item_id` | `malformed_record` | `test_an_empty_item_id_refuses_as_a_malformed_record` |
 | `item_id` outside `[a-z0-9][a-z0-9._:-]{0,63}` | `invalid_item_id` | `test_invisible_and_case_variant_identifiers_are_refused`, `test_ids_that_differ_from_their_normalised_form_are_refused` |
 | repeated `item_id` | `duplicate_item` | `test_duplicate_item_ids_refuse_the_run` |
-| repeated `(criterion, text)`, casefolded | `duplicate_content` | `test_a_renamed_copy_is_the_same_item_and_refuses`, `test_case_variants_of_one_passage_are_one_item`, `test_criterion_whitespace_variants_do_not_create_new_items` |
+| repeated `(criterion, text)` after casefold and whitespace collapse | `duplicate_content` | `test_a_renamed_copy_is_the_same_item_and_refuses`, `test_case_variants_of_one_passage_are_one_item`, `test_criterion_whitespace_variants_do_not_create_new_items` |
 | a label outside `LABELS` | `invalid_label` | `test_an_unknown_label_refuses_the_run` |
 | a precision or recall denominator below 10 | `insufficient_decisions` | `test_a_degenerate_abstention_run_cannot_publish_a_perfect_score` |
 | more than 75% of items abstained | `insufficient_coverage` | `test_high_abstention_with_enough_decisions_still_refuses`, `test_at_the_item_minimum_coverage_binds_before_the_decision_floor` |
-| a zero denominator | `zero_denominator` | `test_every_rate_carries_its_denominator` |
-| a `mechanical` decision with no evidence payload | `PrefilterError` | `test_a_mechanical_decision_must_show_its_evidence` |
-| any third decision state | vocabulary | `test_the_decision_vocabulary_has_no_third_state` |
-| any provider call, network or credential read | none present | `test_building_a_report_makes_no_provider_call` |
-| any import of `sources.py` or `citations.py` | none present | `test_the_module_does_not_import_the_files_m7_must_not_touch` |
-| run-to-run variation | byte-identical report | `test_the_report_is_deterministic_and_records_a_dataset_digest` |
 
-Every rate is `{"value", "numerator", "denominator"}`. A reader can see 3/3 for what it is.
+`zero_denominator` exists in `_rate` as a guard and is **unreachable through `calibrate`**: the count
+floor refuses a zero denominator before any rate is computed, and the abstention rate's denominator
+is the item count, which is at least 100. No test provokes it and none is claimed to. It is retained
+so that a future change to the gates cannot silently produce `nan` or `ZeroDivisionError`.
 
-Two rules bind differently, and neither abolishes a perfect score: at the 100-item minimum the
-coverage ceiling requires 25 decisions, so the ceiling binds before the 10-item floor. A filter
-deciding a quarter of items and right about all of them publishes precision 1.0 — the honest result
-for that sample, provided the abstention rate is printed beside it, which it is. Read precision as
-*agreement on what the filter chose to decide*, never as the quality of the filter.
+## What the code holds, checked by test
+
+These are properties, not refusals. The test asserts the property; nothing raises.
+
+| Property | Test |
+|---|---|
+| every rate is `{value, numerator, denominator}` and `value == numerator/denominator` | `test_every_rate_carries_its_denominator` |
+| the confusion matrix has every label × decision cell and counts each item once | `test_the_confusion_matrix_counts_every_item_exactly_once` |
+| a known sample yields a specific confusion matrix | `test_a_known_sample_produces_the_expected_confusion_matrix` |
+| the report is byte-identical across runs and carries `dataset_sha256` | `test_the_report_is_deterministic_and_records_a_dataset_digest` |
+| building a report makes no provider call | `test_building_a_report_makes_no_provider_call` |
+| `mechanical` carries an evidence payload; `needs_human` carries none | `test_a_mechanical_decision_must_show_its_evidence` |
+| the decision vocabulary has no third state | `test_the_decision_vocabulary_has_no_third_state` |
+| the module imports neither `sources.py` nor `citations.py` | `test_the_module_does_not_import_the_files_m7_must_not_touch` |
+| the report round-trips through JSON | `test_the_report_round_trips_through_json` |
+
+Note what "no provider call" and "no forbidden import" mean: the first asserts a report can be built
+with no client in scope, the second asserts the import graph. Neither is a sandbox. A property that
+holds because the code cannot reach the network today is not the same as a guarantee that it never
+will, and that distinction is why these sit in this table rather than the one above.
 
 ## What is an obligation, not an enforced check
 
