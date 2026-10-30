@@ -62,8 +62,18 @@ So:
    **Identity is the content, not the id.** One identical passage copied under a hundred valid ids
    published precision 1.0 and recall 1.0; a record whose `(criterion, text)` matches an earlier
    record refuses as `duplicate_content` and names the item it collides with. Text dedup is by
-   normalised whitespace; the same passage under a *different* criterion is a different item,
-   because labelling one passage against two criteria is legitimate work, not duplication.
+   casefolded whitespace for both the text and the criterion. The same passage under a
+   *different* criterion is a different item, because labelling one passage against two criteria
+   is legitimate work, not duplication.
+
+   **This is exact-match dedup and it is not semantic.** Near-duplicate passages are not
+   detected. A paraphrase, a one-word edit, or two
+   passages that say the same thing in different words are counted as separate items, because
+   detecting that reliably is a judgement call this function does not make. Review demonstrated the
+   limit: a hundred passages at 99.98% similarity publish a perfect score. That is a real hole, it
+   is stated here rather than papered over, and closing it belongs to the labelling rules and the
+   pack validator — a human deciding whether two items are the same item — not to a string
+   comparison pretending to be judgement.
 8. **Provenance is a shape, and an attestation.** `labelled_by` must match `human:<name>`. This is
    an **attestation, not authentication and not detection**. An earlier draft refused names
    containing model markers; review showed the denylist accepted "deepseek", "llama", "qwen",

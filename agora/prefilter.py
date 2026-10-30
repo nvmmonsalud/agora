@@ -113,7 +113,13 @@ def calibrate(records):
         # A unique id was not enough: one identical item copied under a hundred valid ids
         # published precision 1.0 and recall 1.0. Evidence is the content, so a renamed copy is
         # the same item and refuses, naming the id it collides with.
-        content_key = (record["criterion"], " ".join(record["text"].split()))
+        # Casefold as well as whitespace: "Deadline: 2026-10-16" and "deadline: 2026-10-16" were
+        # two items, so a hundred case variants of one passage published 1.0 and 1.0. The criterion
+        # is normalised too, for the same reason.
+        content_key = (
+            " ".join(record["criterion"].split()).casefold(),
+            " ".join(record["text"].split()).casefold(),
+        )
         if content_key in seen_content:
             raise PrefilterError(
                 f"duplicate_content: {item_id} duplicates {seen_content[content_key]}"

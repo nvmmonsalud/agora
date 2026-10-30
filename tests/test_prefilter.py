@@ -335,3 +335,44 @@ def test_the_same_text_under_a_different_criterion_is_a_different_item():
     duplicate["criterion"] = "a genuinely different criterion"
     report = calibrate(records + [duplicate])
     assert report["labelled_items"] == MIN_LABELLED + 1
+
+
+def test_case_variants_of_one_passage_are_one_item():
+    """Case was not normalised, so a hundred case variants published precision and recall of 1.0."""
+    records = []
+    for index in range(MIN_LABELLED):
+        text = "Deadline: 2026-10-16 the same passage" if index % 2 else \
+               "deadline: 2026-10-16 THE SAME PASSAGE"
+        records.append(_record(f"case-{index:03d}", "mechanical", text=text))
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "duplicate_content" in str(error.value)
+
+
+def test_criterion_whitespace_variants_do_not_create_new_items():
+    records = []
+    for index in range(MIN_LABELLED):
+        record = _record(f"crit-{index:03d}", "mechanical", text="deadline: 2026-10-16 one passage")
+        record["criterion"] = "c " * (1 + index % 2)      # "c " vs "c  "
+        records.append(record)
+    with pytest.raises(PrefilterError) as error:
+        calibrate(records)
+    assert "duplicate_content" in str(error.value)
+
+
+def test_near_duplicates_are_not_detected_and_the_contract_says_so():
+    """A paraphrase or a one-word edit is still a second item. This is a stated limitation.
+
+    The test exists so the limitation is visible in code rather than discovered later. Dedup is
+    exact after casefold and whitespace normalisation; semantic duplication belongs to the
+    labeller and the validator, not to this function.
+    """
+    records = []
+    for index in range(MIN_LABELLED):
+        records.append(_record(f"near-{index:03d}", "mechanical",
+                               text=f"deadline: 2026-10-16 passage variant {index}"))
+    report = calibrate(records)      # accepted, because these ARE distinct passages
+    assert report["labelled_items"] == MIN_LABELLED
+
+    contract = pathlib.Path("docs/milestones/2026-10-30-m7-prefilter-calibration.md").read_text()
+    assert "near-duplicate" in contract.lower() or "near duplicate" in contract.lower()
