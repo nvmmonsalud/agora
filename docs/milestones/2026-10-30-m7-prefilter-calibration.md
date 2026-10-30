@@ -1,7 +1,28 @@
 # M7 — Calibrated instrumentation (pre-filter calibration)
 
-Status: **frozen contract**, written before implementation. `tests/test_prefilter.py` defines the
-seam and must pass unchanged.
+Status: **frozen contract, amended under review**. `tests/test_prefilter.py` defines the seam.
+
+The original sentence here said the tests "must pass unchanged". They did not, and saying so now
+would be a false statement of fact, so this header records what changed and why. Verified from the
+diff against the contract commit:
+
+- **No assertion was removed or weakened.** Zero `assert` lines deleted, zero test functions
+  deleted, all 15 original tests still present and still passing with their original expectations.
+- **15 tests added**, each closing an exploit found in review (coverage ceiling, casefolded and
+  content-bound identity, identifier alphabet, renamed copies, near-duplicate limitation, ambiguity
+  limitation).
+- **Two fixture lines changed** — the only deletions in the file. Sample texts were made distinct
+  per item, because content-bound identity is now a refusal and a fixture full of repeated
+  `deadline: 2026-01-15` strings would trip it. The behaviour asserted is unchanged; the input had
+  to stop being 40 copies of one passage.
+- **One acceptance baseline replaced**: "per-class precision and recall" became "precision and
+  recall for the mechanical class", because the report never had a judgment-class metric and the
+  wording was the error. **One guarantee withdrawn**: "routes ambiguous cases to a human by
+  construction", which the predicate does not deliver.
+
+Both of those are recorded below in the rules they touch, not only here. If a later change needs to
+weaken an original assertion to go green, it must appear in this list with the reason, and it must
+be visible in review - that is the whole point of writing the list down.
 
 ## What M7 is, in one sentence
 
