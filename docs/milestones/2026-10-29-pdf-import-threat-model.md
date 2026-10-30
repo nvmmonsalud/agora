@@ -1,0 +1,73 @@
+# PDF import: threat model and acceptance criteria
+
+Status: **scoping document for deferred work.** PR #34 is held as a draft with two unfixed P1s.
+
+## Why this is deferred rather than patched
+
+Two adversarial passes were run. The first found resource amplification (a 10,345-byte file
+reaching 349 MB RSS) and silent partial-document success; both were fixed. The second found two
+more P1s that are structural rather than incidental:
+
+1. **Escaped names defeat the codec guard.** The JBIG2 refusal searched raw bytes for
+   `JBIG2Decode`. PDF names are hex-escapeable, so `/#4A#42#49#47#32Decode` is the same name and
+   reopens the external-decoder path. A guard a document can re-spell is not a guard.
+2. **Parser recovery still permits silent partial extraction.** `strict=True` narrows the shapes
+   that survive; it does not close the class. A document can yield some pages and no error, which
+   is the "half a record reported as whole" failure the contract exists to prevent.
+
+## Threat model
+
+Assumptions, stated so they can be argued with:
+
+| Question | Answer |
+|---|---|
+| Who supplies the PDF? | The operator, or a counterparty whose documents the operator is reviewing |
+| Is the operator hostile? | No |
+| Is the document hostile? | **Possibly yes** — that is the Agora use case: evidence review of third-party documents |
+| Trust boundary | The PDF crosses into the process that holds the operator's sessions and sources |
+| What is at risk | Availability of the operator's machine; confidentiality of local files; integrity of the evidence a run cites |
+
+The confidentiality and integrity risks are why "it runs in a worker with a memory limit" is not
+sufficient: the failures of interest are **a decoder writing to disk** and **a document claiming
+text it does not contain**, neither of which a memory ceiling addresses.
+
+Explicitly out of scope: a hostile PDF exploiting a memory-safety bug in a C extension. The
+answer to that class is not input validation, it is not shipping a C parser.
+
+## Acceptance criteria for the scoped fix
+
+1. **No external decoder, ever.** Refuse a document whose *decoded* filter names include JBIG2 or
+   any codec requiring an external program, resolved through the parsed object graph, not a byte
+   search. Accept image-free and ASCII-only documents as the supported class.
+2. **No writes.** Extraction performs no file creation, at all, verified by running with a
+   filesystem trap rather than by inspection.
+3. **Structural validation independent of the parser.** Object/terminator counts, xref and trailer
+   sanity, and "declared pages == pages extracted" are checked from the raw bytes, so a lenient
+   parser cannot report success on an incomplete file.
+4. **Partial extraction is impossible to report as success.** Every declared page must yield a
+   defined text object; any exception, `None`, or skipped page refuses the whole document.
+5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
+   and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
+6. **Claims must match the mechanism.** The current parent-side check recomputes the *input*
+   digest; it proves the worker saw the bytes, not that the text came from them. Either add a
+   digest of the extracted text computed inside the worker and cross-checked, or state plainly
+   that a compromised worker is outside this threat model. Do not claim protection that does not
+   exist.
+7. **A third adversarial pass** that repeats the escaped-name, truncation, bomb and forged-reply
+   attacks, and passes.
+
+## What "done" looks like
+
+A document that cannot be fully and safely read is refused with a specific reason; the failure
+mode "some text, reported as success" does not exist; and the whole module is smaller, because
+refusing image-bearing PDFs removes more code than it adds.
+
+## Considered and rejected
+
+- **Fixing the two P1s inside the M6 milestone.** The milestone's artifact is a portable evidence
+  bundle; that shipped and is verified. Parser hardening has no natural stopping point, and
+  finishing it under milestone pressure is how the third and fourth findings arrive in production.
+- **Deleting PR #34.** The findings are real, the fixed parts are sound, and the module is wanted;
+  it needs a proper scope, not a funeral.
+- **Sandboxing with an OS-level jail.** Worth revisiting, but it does not fix criteria 3, 4 or 6,
+  which are correctness problems, not isolation problems.
