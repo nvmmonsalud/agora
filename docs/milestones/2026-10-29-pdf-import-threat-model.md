@@ -1,6 +1,9 @@
 # PDF import: threat model and acceptance criteria
 
-Status: **scoping document for deferred work.** PR #34 is held as a draft with two unfixed P1s.
+Status: **scoping document with the work now implemented.** PR #34 remains a draft, but its P1s
+are closed and a fourth review found no security-mechanism defect — two false-refusal P2s and three
+unsupported claims, all corrected in `77a9985` and the commit that follows it. This line previously
+said "two unfixed P1s", which was true when written and false within the hour.
 
 ## Why this is deferred rather than patched
 
@@ -39,8 +42,13 @@ answer to that class is not input validation, it is not shipping a C parser.
 1. **No external decoder, ever.** Refuse a document whose *decoded* filter names include JBIG2 or
    any codec requiring an external program, resolved through the parsed object graph, not a byte
    search. Accept image-free and ASCII-only documents as the supported class.
-2. **No writes.** Extraction performs no file creation, at all, verified by running with a
-   filesystem trap rather than by inspection.
+2. **No writes.** Extraction performs no file creation. Two mechanisms, and the honest split
+   between them: the **decoder boundary** (`jbig2dec_binary=None`) is what makes an external write
+   impossible, and a test proves the decoder refuses without spawning a stub on PATH; the
+   **filesystem trap** is a weaker observation — it compares the directory before and after, so a
+   write created and removed inside the run is invisible to it. An earlier version of this
+   criterion said the property was "verified by running with a filesystem trap rather than by
+   inspection", which over-credited the trap.
 3. **Structural validation independent of the parser.** Object/terminator counts (over the file
    with stream bodies removed) and EOF/startxref presence are checked from the raw bytes, so a
    lenient parser cannot report success on an incomplete file. **Not checked:** xref offset

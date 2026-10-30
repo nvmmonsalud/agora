@@ -530,3 +530,81 @@ def test_object_headers_inside_a_stream_do_not_confuse_the_counters():
     body = b"9 0 obj\nBT /F1 12 Tf 72 720 Td (decoy header above) Tj ET"
     data = _document([body])
     assert extract_pdf_text(data)["page_count"] == 1
+
+
+def test_a_long_bookmark_chain_is_not_refused():
+    """A depth cap counted linear /Next hops as nesting: 38+ bookmarks refused a valid report."""
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length 44 >>\nstream\nBT /F1 12 Tf 72 720 Td (page one text) Tj ET\nendstream"),
+        (10, b"<< /Type /Outlines /First 11 0 R /Count 60 /Last 70 0 R >>"),
+    ]
+    for number in range(11, 71):
+        tail = b" /Next %d 0 R" % (number + 1) if number < 70 else b""
+        objects.append((number, b"<< /Title (chapter) /Parent 10 0 R" + tail + b" >>"))
+    data = _hand_built(objects)
+    assert extract_pdf_text(data)["page_count"] == 1
+
+
+def test_cr_only_line_endings_are_accepted():
+    """`(?m)^` does not see CR-only files, so a valid document counted zero objects."""
+    data = _document([_page(1)]).replace(b"\n", b"\r")
+    assert extract_pdf_text(data)["page_count"] == 1
+
+
+def test_a_comment_cannot_balance_a_missing_terminator():
+    """`data.count(b"endobj")` matched inside a %-comment, letting one terminator go missing."""
+    data = _document([_page(1)]).replace(b"endobj", b"", 1)
+    data = data.replace(b"%%EOF", b"%endobj\\n%%EOF")
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "structure_invalid" in str(error.value)
+
+
+def test_the_decoder_refuses_inside_the_worker_configuration(tmp_path):
+    """The boundary was asserted as installed but nothing proved the decoder actually refuses.
+
+    Runs in a fresh process with a stub `jbig2dec` that records its invocation, so a spawn would
+    be visible. The decode must raise, and the stub must never run.
+    """
+    import base64
+
+    marker = tmp_path / "invoked"
+    stub = tmp_path / "jbig2dec"
+    stub.write_text(f"#!/bin/sh\n: > {marker}\nexit 1\n")
+    stub.chmod(0o755)
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import base64, sys\n"
+        f"sys.path.insert(0, {str(Path.cwd())!r})\n"
+        "from agora.pdf_worker import _extract\n"
+        "_extract(base64.b64decode(sys.argv[1]))\n"
+        "from pypdf.filters import JBIG2Decode\n"
+        "try:\n"
+        "    JBIG2Decode.decode(b'\\x00\\x01', {})\n"
+        "    print('DECODED')\n"
+        "except Exception as error:\n"
+        "    print('REFUSED', type(error).__name__)\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, str(script), base64.b64encode(_document([_page(1)])).decode()],
+        capture_output=True, text=True, timeout=120,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert completed.returncode == 0, completed.stderr[-600:]
+    assert completed.stdout.startswith("REFUSED"), completed.stdout
+    assert not marker.exists(), "the external decoder was invoked"
+
+
+def test_the_object_visit_budget_refuses_a_document_that_exceeds_it(monkeypatch):
+    """The only remaining ceiling is a resource bound; it must actually fire."""
+    import agora.pdf_worker as worker
+
+    monkeypatch.setattr(worker, "_MAX_OBJECTS", 1)
+    with pytest.raises(PdfImportError) as error:
+        worker._extract(_document([_page(1)]))
+    assert "structure_invalid" in str(error.value)

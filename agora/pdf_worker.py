@@ -25,7 +25,7 @@ _INTERNAL_FILTERS = frozenset({
     "/FlateDecode", "/Fl", "/ASCIIHexDecode", "/AHx", "/ASCII85Decode", "/A85",
     "/LZWDecode", "/LZW", "/RunLengthDecode", "/RL",
 })
-_MAX_OBJECT_DEPTH = 40
+_MAX_OBJECTS = 100_000
 
 
 def _check_memory(*_args):
@@ -79,6 +79,8 @@ def _page_text_lines(text):
 
 
 _OBJ_LINE = re.compile(rb"(?m)^\s*\d+\s+\d+\s+obj\b")
+_END_OBJ_LINE = re.compile(rb"(?m)^\s*endobj\b")
+_LINE_ENDINGS = re.compile(rb"\r\n?")
 
 
 def _check_structure(data):
@@ -89,9 +91,13 @@ def _check_structure(data):
         raise PdfImportError("structure_invalid")
     # Strip stream bodies first. Content that merely looks like "9 0 obj" is not an object, and a
     # stream containing "endobj" could otherwise balance a count it does not belong to.
-    bodyless = re.sub(rb"stream\r?\n.*?endstream", b"", data, flags=re.S)
-    objects = len(_OBJ_LINE.findall(bodyless))
-    terminators = bodyless.count(b"endobj")
+    # Normalise line endings BEFORE anything line-oriented: a file using CR alone would otherwise
+    # count zero objects, and its stream bodies would not be stripped either.
+    normalised_data = _LINE_ENDINGS.sub(b"\n", data)
+    bodyless = re.sub(rb"stream\r?\n.*?endstream", b"", normalised_data, flags=re.S)
+    normalised = bodyless
+    objects = len(_OBJ_LINE.findall(normalised))
+    terminators = len(_END_OBJ_LINE.findall(normalised))
     if objects == 0 or objects != terminators:
         raise PdfImportError("structure_invalid")
 
@@ -103,17 +109,27 @@ def _names_of(value):
 
 
 def _inspect_objects(reader):
-    """Resolve filter names through the object graph; refuse images and non-local decoders."""
+    """Resolve filter names through the object graph; refuse images and non-local decoders.
+
+    Iterative, with a visited set. A recursion depth limit was wrong twice: it counted the length
+    of a linear /Next bookmark chain and the depth of a structure tree as if they were nesting,
+    so an ordinary long report was refused as malformed. Cycles are broken by object number, and
+    the only ceiling is on total objects visited, which is a resource bound rather than a
+    structural judgement.
+    """
     from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
 
     seen = set()
-
-    def walk(node, depth=0):
-        if depth > _MAX_OBJECT_DEPTH:
+    stack = [reader.trailer, reader.root_object]
+    visited = 0
+    while stack:
+        node = stack.pop()
+        visited += 1
+        if visited > _MAX_OBJECTS:
             raise PdfImportError("structure_invalid")
         if isinstance(node, IndirectObject):
             if node.idnum in seen:
-                return
+                continue
             seen.add(node.idnum)
             node = node.get_object()
         if isinstance(node, DictionaryObject):
@@ -130,14 +146,9 @@ def _inspect_objects(reader):
             for key in node.keys():
                 if key in ("/Parent", "/Length", "/Prev"):
                     continue
-                walk(node[key], depth + 1)
+                stack.append(node[key])
         elif isinstance(node, ArrayObject):
-            for item in node:
-                walk(item, depth + 1)
-
-    # The trailer too: a filter name there is still a filter name the document is asking for.
-    walk(reader.trailer)
-    walk(reader.root_object)
+            stack.extend(node)
 
 
 def _extract(data):
