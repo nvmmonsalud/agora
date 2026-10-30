@@ -58,9 +58,6 @@ def _set_limits():
     _check_memory()
 
 
-_INLINE_IMAGE = re.compile(rb"(?:^|[\s>)])BI(?=[\s/<])")
-
-
 def _is_visible(text):
     """A page counts as having text only if some character is printable and not a space.
 
@@ -182,16 +179,6 @@ def _extract(data):
         # Bound the raw text too, before making normalized copies of it.
         if len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
             raise PdfImportError("extracted_text_too_large")
-        contents = page.get_contents()
-        if contents is not None:
-            try:
-                decoded = contents.get_data()
-            except Exception:
-                raise PdfImportError("page_extraction_failed") from None
-            if _INLINE_IMAGE.search(decoded):
-                # An inline image is content-stream syntax (BI ... ID ... EI). The object walk
-                # never sees it, so the "images are refused" criterion was false for it.
-                raise PdfImportError("image_content")
         body = _page_text_lines(text)
         if not _is_visible(text):
             # A page that reads as empty is how silent partial extraction always surfaces: the

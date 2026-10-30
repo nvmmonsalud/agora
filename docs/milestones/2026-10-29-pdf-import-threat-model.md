@@ -45,7 +45,11 @@ answer to that class is not input validation, it is not shipping a C parser.
    withdrawn: four passes reached a decoder-shaped bypass through a new spelling each time
    (`/Filter`, a chain, a double chain, the abbreviated `/F` key), and object-stream filters are
    decoded by pypdf before any walk can see them. A name list enumerates a syntax that is richer
-   than the list. Image-bearing documents are still refused outright.
+   than the list. Image **XObject dictionaries** are refused on `/Subtype /Image` or on
+   `/Width`+`/Height` without a subtype. **Inline images are not detected:** a scan for the `BI`
+   operator refused ordinary text containing those letters and still missed an inline image inside
+   a Form XObject, so it was removed rather than refined. Inline images are a rendering concern,
+   not a codec-execution path, and the decoder binary is disabled regardless.
 2. **No writes.** Extraction performs no file creation. Two mechanisms, and the honest split
    between them: the **decoder boundary** (`jbig2dec_binary=None`) is what makes an external write
    impossible, and a test proves the decoder refuses without spawning a stub on PATH; the
@@ -64,18 +68,25 @@ answer to that class is not input validation, it is not shipping a C parser.
    page comes back empty.
 
 4. **A page cannot be silently half-read - in its empty form.** Every declared page must yield
-   non-empty text after stripping; a blank page refuses the whole document (`blank_page`). This
+   at least one character that is printable and not a space; a page that yields nothing of that
+   kind refuses the whole document (`blank_page`). This
    replaces every filter-level check, because per-page emptiness is how the failure has always
    surfaced: a truncated Flate stream decoded to nothing and the document was reported successful.
    The property is now independent of spelling - a chain, an alias, an object stream, a predictor -
    since none of them change what the page reads as. **The trade is explicit:** a genuinely blank
    page refuses its document. **The limitation is explicit too:** this detects a page that reads as
-   *empty*, not one that yields *some* text from a partially decoded stream. A stream truncated late
-   enough to leave 12 of 30 lines returns text, and no check here would notice. Neither did any of
-   the byte-level versions; this criterion claims only the empty form.
+   *empty*, not one that yields *some* text from a partially decoded stream. Measured in the
+   tenth pass: cuts leaving **1 of 30 lines** are accepted (4/126 Flate, 232/681 raw,
+   16/254 ASCIIHex+Flate, 4/134 double-Flate, 7/153 predictor), and a truncated Form XObject with
+   one surviving line is accepted with the rest dropped. The emptiness test also counts a
+   printable-but-blank glyph, such as a Hangul filler or an empty Braille cell, as text: it can
+   tell invisible-but-unprintable from visible, not invisible-though-printable. Enumerating those
+   code points is the same exercise that failed four times on filter names, so it is stated here
+   instead.
    History: passes 5, 6, 7 and 8 each found the same silent truncation one spelling further in, and
    each previous fix added a decoder or a name to a list. Those decoders are deleted (the worker
-   went from 427 to 233 lines) and the check moved to the one place the symptom is unambiguous.
+   went from 378 lines at `7164e15` to 233 at `5cd4adc`) and the check moved to the one place the
+   symptom is unambiguous.
 
 5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
    and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
@@ -88,9 +99,10 @@ answer to that class is not input validation, it is not shipping a C parser.
    digest of the extracted text computed inside the worker and cross-checked, or state plainly
    that a compromised worker is outside this threat model. Do not claim protection that does not
    exist.
-7. **An adversarial pass that returns PASS.** Nine passes have run against this module. Eight
-   returned FAIL; the ninth has not run against the redesigned boundary at all. No pass has ever
-   returned PASS, and this document does not claim one has.
+7. **An adversarial pass that returns PASS.** Ten passes have run against this module and **all ten
+   returned FAIL**. The ninth and tenth ran against the redesigned boundary. No pass has returned
+   PASS, and this document does not claim one has; a passing pass is still outstanding work, not a
+   formality.
 
 ## What "done" looks like
 

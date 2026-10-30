@@ -852,9 +852,13 @@ end"""
     assert "blank_page" in str(error.value)
 
 
-def test_an_inline_image_is_refused():
-    """`BI ... ID ... EI` is content-stream syntax, invisible to the object graph walk."""
-    content = b"q BI /W 4 /H 4 /BPC 8 /CS /G ID \x00\x01\x02\x03 EI Q BT /F1 12 Tf 72 720 Td (text) Tj ET"
+def test_text_containing_the_letters_bi_is_not_an_inline_image():
+    """The inline-image scan matched `BI` inside a text operand and refused "Quarterly BI report".
+
+    That scan is removed rather than refined: it read only page contents, so an inline image in a
+    Form XObject got through anyway, and every refinement was another way to misfire on text.
+    """
+    content = b"BT /F1 12 Tf 72 720 Td (Quarterly BI report) Tj ET"
     objects = [
         (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
         (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
@@ -863,9 +867,28 @@ def test_an_inline_image_is_refused():
             b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
         (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
     ]
-    with pytest.raises(PdfImportError) as error:
-        extract_pdf_text(_hand_built(objects))
-    assert "image_content" in str(error.value)
+    assert extract_pdf_text(_hand_built(objects))["page_count"] == 1
+
+
+def test_an_inline_image_is_accepted_and_that_is_a_stated_limitation():
+    """Pins the narrowed claim: inline images are not detected. They are not a codec risk.
+
+    The threat this module exists for is an external program being launched, which the disabled
+    decoder binary prevents regardless of how a stream is written. Detecting inline image syntax
+    turned out to be an enumeration of spellings that both misfired on ordinary text and missed
+    Form XObjects, so the criterion no longer claims image detection beyond XObject dictionaries.
+    """
+    content = (b"q BI /W 4 /H 4 /BPC 8 /CS /G ID \x00\x01\x02\x03 EI Q "
+               b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET")
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    assert extract_pdf_text(_hand_built(objects))["page_count"] == 1
 
 
 def test_an_image_dictionary_without_a_subtype_is_refused():
