@@ -48,7 +48,11 @@ answer to that class is not input validation, it is not shipping a C parser.
    defined text object; any exception, `None`, or skipped page refuses the whole document.
 5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
    and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
-6. **Claims must match the mechanism.** The current parent-side check recomputes the *input*
+6. **Claims must match the mechanism.** (Implemented as the output digest, with the boundary
+   stated: the digest proves the worker's reply is internally consistent and that the parent
+   recomputes the same bytes it will publish. It does **not** prove the text came from the
+   document. A compromised worker is outside this threat model, and a reply that fabricates text
+   with a matching digest is not detected by this check.) The current parent-side check recomputes the *input*
    digest; it proves the worker saw the bytes, not that the text came from them. Either add a
    digest of the extracted text computed inside the worker and cross-checked, or state plainly
    that a compromised worker is outside this threat model. Do not claim protection that does not

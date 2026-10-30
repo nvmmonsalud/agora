@@ -77,9 +77,10 @@ def extract_pdf_text(data: bytes) -> dict:
             or not isinstance(markers, list)
             or len(markers) != count
             or result["sha256"] != hashlib.sha256(data).hexdigest()
-            # The input digest proves the worker saw the bytes. This one proves the text it
-            # returned hashes to what it claims, so a reply cannot carry text the worker
-            # never produced without the parent noticing.
+            # The input digest proves the worker saw the bytes. This one proves the reply is
+            # internally consistent: the parent recomputes the digest over the same text it will
+            # publish. It does NOT prove the text came from the document - a compromised worker
+            # is outside this threat model - so it is stated as consistency, not provenance.
             or result["text_sha256"] != hashlib.sha256(text.encode("utf-8")).hexdigest()
         ):
             raise PdfImportError("invalid_pdf")
