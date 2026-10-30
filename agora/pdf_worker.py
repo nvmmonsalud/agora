@@ -18,13 +18,6 @@ from agora.pdf import PdfImportError
 _MEMORY_BYTES = 256 * 1024 * 1024
 _CPU_SECONDS = 3
 
-# An ALLOWLIST, not a denylist. A denylist of dangerous codecs is the same mistake as a denylist
-# of model names: JBIG2Decode can be written /#4A#42#49#47#32Decode, and the next external codec
-# has a name nobody listed. Anything not decoded in-process by the parser refuses.
-_INTERNAL_FILTERS = frozenset({
-    "/FlateDecode", "/Fl", "/ASCIIHexDecode", "/AHx", "/ASCII85Decode", "/A85",
-    "/LZWDecode", "/LZW", "/RunLengthDecode", "/RL",
-})
 _MAX_OBJECTS = 100_000
 
 
@@ -63,6 +56,19 @@ def _set_limits():
     signal.signal(signal.SIGALRM, _check_memory)
     signal.setitimer(signal.ITIMER_REAL, 0.01, 0.01)
     _check_memory()
+
+
+_INLINE_IMAGE = re.compile(rb"(?:^|[\s>)])BI(?=[\s/<])")
+
+
+def _is_visible(text):
+    """A page counts as having text only if some character is printable and not a space.
+
+    `str.strip()` was not enough: a glyph mapped to U+200B, U+FEFF, U+00AD or U+2060 survived
+    it, so a page of invisible format characters was accepted as readable content. `isprintable`
+    is false for the format categories, which is the property wanted here.
+    """
+    return any(character.isprintable() and not character.isspace() for character in text)
 
 
 def _page_text_lines(text):
@@ -116,6 +122,11 @@ def _inspect_objects(reader):
             if hasattr(subtype, "get_object"):
                 subtype = subtype.get_object()
             if subtype == "/Image":
+                raise PdfImportError("image_content")
+            if subtype is None and "/Width" in node and "/Height" in node:
+                # Image dictionaries are identified by /Subtype, but a document that omits it and
+                # keeps the pixel dimensions is still an image; refusing on shape rather than on
+                # the label is the same reason the filter list was an allowlist.
                 raise PdfImportError("image_content")
             for key in node.keys():
                 if key in ("/Parent", "/Length", "/Prev"):
@@ -171,8 +182,18 @@ def _extract(data):
         # Bound the raw text too, before making normalized copies of it.
         if len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
             raise PdfImportError("extracted_text_too_large")
+        contents = page.get_contents()
+        if contents is not None:
+            try:
+                decoded = contents.get_data()
+            except Exception:
+                raise PdfImportError("page_extraction_failed") from None
+            if _INLINE_IMAGE.search(decoded):
+                # An inline image is content-stream syntax (BI ... ID ... EI). The object walk
+                # never sees it, so the "images are refused" criterion was false for it.
+                raise PdfImportError("image_content")
         body = _page_text_lines(text)
-        if not any(line.strip() for line in body):
+        if not _is_visible(text):
             # A page that reads as empty is how silent partial extraction always surfaces: the
             # parser salvages whatever it can from a damaged stream and returns nothing, without
             # raising. Refusing here catches that regardless of filter name, chain, or alias.

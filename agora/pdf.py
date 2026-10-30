@@ -16,7 +16,7 @@ _REFUSAL_REASONS = frozenset({
     "invalid_pdf", "pdf_too_large", "too_many_pages", "no_visible_text",
     "encrypted", "extracted_text_too_large",
     # Threat model criteria 1, 3 and 4. Each names a mechanism, not a symptom.
-    "external_decoder", "image_content", "structure_invalid",
+    "image_content", "structure_invalid",
     "page_count_mismatch", "page_extraction_failed", "blank_page",
 })
 

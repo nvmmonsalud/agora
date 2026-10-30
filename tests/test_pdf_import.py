@@ -812,3 +812,75 @@ def test_a_document_with_a_blank_page_is_refused():
     with pytest.raises(PdfImportError) as error:
         extract_pdf_text(_hand_built(objects))
     assert "blank_page" in str(error.value)
+
+
+def test_a_page_of_invisible_format_characters_is_not_text():
+    """A glyph mapped to U+200B through /ToUnicode survived `strip()` and read as content.
+
+    Two earlier fixtures proved nothing: raw UTF-8 bytes are decoded as PDFDocEncoding, and a
+    UTF-16 BOM inside a simple string is not decoded by the parser either. Both produced visible
+    junk text. This one maps code 0x00 to U+200B in a ToUnicode CMap, so the page genuinely
+    extracts to a single zero-width space.
+    """
+    cmap = b"""/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CMapName /ZW def
+/CMapType 2 def
+1 begincodespacerange
+<00> <ff>
+endcodespacerange
+1 beginbfchar
+<00> <200B>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end"""
+    content = b"BT /F1 12 Tf 72 720 Td (\x00) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        (6, b"<< /Length " + str(len(cmap)).encode() + b" >>\nstream\n" + cmap + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_hand_built(objects))
+    assert "blank_page" in str(error.value)
+
+
+def test_an_inline_image_is_refused():
+    """`BI ... ID ... EI` is content-stream syntax, invisible to the object graph walk."""
+    content = b"q BI /W 4 /H 4 /BPC 8 /CS /G ID \x00\x01\x02\x03 EI Q BT /F1 12 Tf 72 720 Td (text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_hand_built(objects))
+    assert "image_content" in str(error.value)
+
+
+def test_an_image_dictionary_without_a_subtype_is_refused():
+    """Refusing on pixel dimensions rather than only on the /Subtype label."""
+    content = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> /XObject << /Im0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        (6, b"<< /Width 4 /Height 4 /BitsPerComponent 8 /ColorSpace /DeviceGray "
+            b"/Length 4 >>\nstream\n\x00\x01\x02\x03\nendstream"),
+    ]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_hand_built(objects))
+    assert "image_content" in str(error.value)

@@ -137,6 +137,19 @@ decoder can be *launched*, because the binary is disabled in the parser's config
 not mean every filter is visible to the walk — xref-stream and object-stream filters are not, and
 the walk no longer claims to be the whole story.
 
-**Still true and still not closed:** the byte check does not validate xref offsets; a document
-whose offsets are mildly wrong is refused only if the parser refuses it. The supported class is
-image-free, non-encrypted documents with in-process filters; anything outside it refuses.
+**No longer true, because the byte check is gone.** The paragraph above describes a checker that
+was removed after the eighth pass; there is no token pairing, no stream stripping and no xref-offset
+opinion left in the module. A document whose offsets are mildly wrong is now refused only if the
+parser refuses it or a page reads as empty. The supported class is image-free, non-encrypted
+documents the parser can decode; a filter chain is no longer refused, it is simply decoded by the
+parser like any other, and the completeness signal is the per-page emptiness check.
+
+## Measured size of the redesign, because the first numbers were wrong
+
+The commit that introduced the redesign said "427 to 233 lines" and "173 deleted". Measured with
+`git show <rev>:agora/pdf_worker.py | wc -l`: `14c8915` 427, `7164e15` 378, `5cd4adc` 233. The
+redesign's own numstat is 14 added and 159 deleted, net 145 lines - not 173, and the 427 line
+count belonged to two commits earlier. `_INTERNAL_FILTERS` was also reported deleted in that commit
+and was still present at lines 24-27; it is deleted now. A claim about the size of a change is as
+checkable as a claim about behaviour, and this one was wrong in the same way the behavioural claims
+kept being wrong.
