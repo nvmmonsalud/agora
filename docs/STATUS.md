@@ -376,6 +376,54 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    the benefit threshold, acceptable price and an actual request to operate Agora
    remain with the owner. M4 stays held and the M5 deferral stands.
 
+33. The production council moved off Ollama Cloud to free-tier models on OpenRouter and
+   Nous Portal, ahead of Ollama's 2026-11-09 free-to-pay-as-you-go change that covers all
+   six previous models. `agora/catalog.py` now declares `provider` and `vision` per
+   member; `agora/config.py` carries one endpoint per provider with its key resolved from
+   the environment; `agora/service.py` builds one client per roster provider, routes each
+   call by model, and records the provider actually called. `verify_models.py` resolves
+   the roster instead of hardcoding Ollama ids and reads only the process environment.
+   Measured on the free tiers with mechanically scored probes (arithmetic chain, citation
+   marker, strict JSON, planted bug): every chosen model passed all four; `solar-mini4`
+   failed three and `step-3.7-flash` returned empty content, so both were excluded.
+   Reasoning headroom was the binding constraint — at `max_tokens=32` a reasoning model
+   returns `finish=length` with empty content, and `step-3.7-flash` needed 9,285 tokens
+   to answer after emitting nothing at 6,000 and 12,000. `MEMBER_MAX_TOKENS_REASONING`
+   rose to 8,000, and four round-2 call sites that hardcoded 300/600 now derive their
+   budget from the model.
+   **The frozen evaluation layer was decoupled in the same change.** `agora/evaluation.py`
+   hashes its members into every plan digest, so reading the live roster broke ~404
+   legitimate assertions across the V2/V3/V4/V5 suites when the roster moved. It now
+   resolves them from the new frozen `agora/evaluation_catalog.py`, whose three records
+   are proven identical to the pre-change roster by value, key order, canonical JSON and
+   content hash. Changing `catalog.py` moves the product; changing
+   `evaluation_catalog.py` rewrites historical studies.
+   Local verification on this tree: 2,001 core tests with no skips and no failures
+   (`scripts.check_test_results`), `scripts.check_agents`, `scripts.check_evaluation` and
+   `git diff --check` all pass. Benchmark evidence and raw records are in
+   `~/Projects/lab/agora-free-models-2026-10-30/`. **Open:** no hosted CI run yet, no live
+   council run on the new models, and the operator must add a static `NOUS_API_KEY`
+   before startup will build the Nous client — `OPENROUTER_API_KEY` is already present.
+   Startup deliberately refuses rather than starting a council missing three members.
+   This authorizes no inference, deployment, billing change or M4 movement; the hold stands.
+
+34. Credential loading became deployment-local in the same change, so Agora can run
+   somewhere other than this machine. `Settings.from_env` now loads the repository's own
+   `.env` first and keeps `~/.hermes/.env` as a fallback; `load_dotenv` defaults to
+   `override=False`, so a real environment variable outranks both files and the nearest
+   dotenv wins among the two. The motivation is blast radius rather than tidiness: the
+   shared store holds 39 keys, the roster needs two, and the previous order pulled
+   `GITHUB_TOKEN`, `ELEVENLABS_API_KEY`, `HONCHO_API_KEY`, `BROWSERBASE_API_KEY` and the
+   rest into a loopback app's address space for no reason. A committed `.env.example`
+   holds variable names with no values; `.gitignore` needed an explicit `!.env.example`
+   negation because the existing `.env.*` rule swallowed it.
+   Three regressions pin the contract in `tests/test_env_precedence.py`: the repo file
+   loads before the fallback with `override` left at its default, the template carries no
+   values, and `git check-ignore` still refuses `.env` and `.env.local` while accepting
+   `.env.example`. `AGENTS.md` and `README.md` were corrected in the same change, because
+   the previous text named `~/.hermes/.env` as the normal source and would have misled
+   the next reader.
+
 ## Release and operational limits
 
 The earlier project plan deferred formal CI/PR checks and merges to November2026.

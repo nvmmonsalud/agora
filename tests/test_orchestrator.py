@@ -109,7 +109,9 @@ async def test_arbiter_is_not_votable_when_it_never_spoke(fake_client, parse_sse
     class Boom(Exception):
         status_code = 429
 
-    fake_client.chat.completions.fail_models = {"nemotron-3-ultra": Boom("down")}
+    fake_client.chat.completions.fail_models = {
+        COUNCIL_BY_ID["arbiter"]["model"]: Boom("down")
+    }
     fake_client.chat.completions.vote_ranking = ["arbiter"]
 
     chunks, sid = await _run(skip_vote=False, session_id="sess-vote-hole")

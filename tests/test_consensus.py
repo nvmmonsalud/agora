@@ -9,6 +9,12 @@ everyone nominates themselves cannot tell you whether it agreed.
 import json
 
 
+# The ids the Herald may route to, mirroring the member list written into
+# CLASSIFIER_PROMPT. `herald` is deliberately absent: it classifies, judges and never
+# contributes an answer, which is what makes it usable as the convergence judge.
+ROUTE_MEMBER_IDS = {"scholar", "seer", "sage", "moderator", "arbiter"}
+
+
 async def _run(session_id, question="q", force_all=False, skip_round2=False,
                skip_vote=False, **kwargs):
     from tests.conftest import runtime as app
@@ -189,11 +195,14 @@ def test_judge_budget_survives_a_reasoning_model():
     produced nothing and the convergence panel never appeared. 3000 works.
     """
     from tests.conftest import runtime as app
+    from agora.catalog import COUNCIL_BY_ID
 
     assert JUDGE_MAX_TOKENS >= 2000, "too small: the reasoning starves the answer"
     # The judge must be the one council model that never answers, or it would be
-    # scoring its own contribution.
-    assert JUDGE_MODEL == "gpt-oss:20b-cloud"
+    # scoring its own contribution. Asserted against the roster rather than a vendor
+    # id: model identity is policy and changes, the herald-is-the-judge rule does not.
+    assert JUDGE_MODEL == COUNCIL_BY_ID["herald"]["model"]
+    assert "herald" not in ROUTE_MEMBER_IDS
 
 
 async def test_judge_recovers_an_answer_from_reasoning_only_output(

@@ -21,7 +21,14 @@ from agora.sources import (
     SOURCE_POLICY,
     SOURCE_INSTRUCTION,
 )
-from agora.catalog import COUNCIL, COUNCIL_BY_ID, REASONING_MODELS
+from agora.catalog import (
+    COUNCIL,
+    COUNCIL_BY_ID,
+    REASONING_MODELS,
+    VISION_MODELS,
+    catalog_providers,
+    provider_for_model,
+)
 from agora.provenance import run_snapshot
 from agora.diagnostics import diagnostic
 from agora.llm import CallGateway, CallResult
@@ -32,13 +39,25 @@ from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
 # 500/1200 split, `nemotron-3-ultra` burned 1,182 tokens reasoning and returned no visible
 # answer at all, and `gpt-oss:120b` was cut off after 82 characters. The budget has to cover
 # the thinking plus a real answer, per model family.
-MEMBER_MAX_TOKENS_REASONING = 4000
+#
+# Re-measured 2026-10-30 against the free roster: a four-step arithmetic chain cost
+# reflection/beam 2,722 completion tokens and nemotron-3-ultra 6,000+ before it answered, and
+# stepfun/step-3.7-flash needed 9,285 (and returned nothing at all when capped at 6,000 or
+# 12,000). 4,000 was below every measurement, so a real council question would have produced
+# `no_visible_answer`. Step 3.7 Flash is excluded from the roster for exactly that reason;
+# 8,000 covers the models that are in it with headroom for a longer answer.
+MEMBER_MAX_TOKENS_REASONING = 8000
 MEMBER_MAX_TOKENS_DEFAULT = 800
 
 
 def member_max_tokens(model: str) -> int:
     """Per-call completion budget, allowing for reasoning that precedes visible output."""
     return MEMBER_MAX_TOKENS_REASONING if model in REASONING_MODELS else MEMBER_MAX_TOKENS_DEFAULT
+
+
+def model_accepts_images(model: str) -> bool:
+    """Declared image support, so the vision attachment is not pinned to one model id."""
+    return model in VISION_MODELS
 from agora.runner import ProviderLimiter, QueueFull, SessionScheduler, heartbeat_events
 from agora.voting import ANSWER_EXCERPT_CHARS, normalize_ballot
 
@@ -76,9 +95,20 @@ SYNTHESIS: <2-3 sentences>
 FOLLOWUP: <one sharp question>
 """
 
-JUDGE_MODEL = "gpt-oss:20b-cloud"
+# The judge is the Herald's model: a cheap, fast, non-voting reader that scores agreement.
+# Derived from the roster so it cannot drift into naming a model the council no longer runs.
+JUDGE_MODEL = COUNCIL_BY_ID["herald"]["model"]
 
-JUDGE_MAX_TOKENS = 3000
+# Classifying and judging are short outputs behind a full reasoning pass. Measured on the
+# roster's herald model 2026-10-30: a three-key JSON classification used 1,147 completion
+# tokens, so the previous 600 was already under the requirement before the answer began.
+CLASSIFIER_MAX_TOKENS = 2000
+
+JUDGE_MAX_TOKENS = 4000
+
+# Peer voting emits one short answer, but the reasoning that precedes it is charged to the
+# same budget; 600 tokens returned empty content on every reasoning model measured.
+VOTE_MAX_TOKENS = 2000
 
 CONVERGENCE_JUDGE_PROMPT = """You are an impartial judge measuring how much a council AGREED.
 
@@ -148,6 +178,9 @@ class Runtime:
         self.store = store
         self.configure(settings)
         self.client = client
+        # One OpenAI-compatible client per roster provider. Built at startup, empty when a
+        # fake client is injected, in which case every member resolves to that fake.
+        self.clients = {}
         self.owns_client = False
         self.INCLUDE_USAGE = True
         self.RETRY_BASE_DELAY = 2.0
@@ -170,14 +203,39 @@ class Runtime:
         self.store.db_init()
         self.store.recover_interrupted_sessions()
         if self.client is None:
-            from openai import AsyncOpenAI
+            self._start_provider_clients()
 
-            if not self.settings.api_key:
-                raise RuntimeError("OLLAMA_API_KEY missing")
-            self.client = AsyncOpenAI(
-                api_key=self.settings.api_key, base_url=self.BASE_URL, max_retries=0
+    def _start_provider_clients(self):
+        """Build one client per provider the roster needs; refuse a missing key by name."""
+        from openai import AsyncOpenAI
+
+        clients = {}
+        for name in catalog_providers():
+            provider = self.settings.provider_for(name)
+            if provider is None:
+                raise RuntimeError(f"provider {name} is not configured")
+            if not provider.api_key:
+                raise RuntimeError(f"{provider.api_key_env} missing")
+            clients[name] = AsyncOpenAI(
+                api_key=provider.api_key, base_url=provider.base_url, max_retries=0
             )
-            self.owns_client = True
+        self.clients = clients
+        # The first roster provider is the default for any non-roster model id.
+        self.client = next(iter(clients.values()))
+        self.owns_client = True
+
+    def client_for(self, model):
+        """Resolve the client that owns ``model``; injected fakes serve every member."""
+        if not self.clients:
+            return self.client
+        provider = provider_for_model(model)
+        if provider in self.clients:
+            return self.clients[provider]
+        return self.client
+
+    def provider_label(self, model):
+        """Provider recorded against a call, derived from the model that was actually sent."""
+        return provider_for_model(model) or urlsplit(self.BASE_URL).hostname or "openai-compatible"
 
     async def shutdown(self):
         tasks = [
@@ -191,10 +249,12 @@ class Runtime:
             await asyncio.gather(*tasks, return_exceptions=True)
         for sid, entry in list(self.ASYNC_TASKS.items()):
             self._background_finished(sid, entry["task"])
-        if self.owns_client and self.client is not None:
+        if self.owns_client:
             try:
-                await self.client.close()
+                for client in self.clients.values():
+                    await client.close()
             finally:
+                self.clients = {}
                 self.client = None
                 self.owns_client = False
 
@@ -265,7 +325,7 @@ class Runtime:
                 phase=phase,
                 member_id=member_id,
                 model=model,
-                provider=urlsplit(self.BASE_URL).hostname or "openai-compatible",
+                provider=self.provider_label(model),
                 entry=entry,
             )
             if run is not None:
@@ -279,7 +339,7 @@ class Runtime:
             return limit > 0 and run.total_tokens >= limit
 
         return CallGateway(
-            lambda: self.client,
+            lambda: self.client_for(model),
             record,
             permit_factory=self.PROVIDER_PERMIT_FACTORY,
             attempts=self.RETRY_ATTEMPTS,
@@ -367,9 +427,9 @@ class Runtime:
         _usage = 0
         try:
             result = await self._gateway(
-                run, "classifier", "herald", "gpt-oss:20b-cloud"
+                run, "classifier", "herald", JUDGE_MODEL
             ).complete(
-                model="gpt-oss:20b-cloud",
+                model=JUDGE_MODEL,
                 messages=[
                     {
                         "role": "system",
@@ -377,7 +437,7 @@ class Runtime:
                     },
                     {"role": "user", "content": prompt},
                 ],
-                max_tokens=600,
+                max_tokens=CLASSIFIER_MAX_TOKENS,
                 temperature=0.1,
             )
             resp = result.response
@@ -516,7 +576,7 @@ class Runtime:
         """Yield exactly one typed terminal member outcome, never done after error."""
         if max_tokens is None:
             max_tokens = member_max_tokens(member["model"])
-        if image_data_url and member["model"] == "gemma4:31b":
+        if image_data_url and model_accepts_images(member["model"]):
             messages = [dict(message) for message in messages]
             for i in range(len(messages) - 1, -1, -1):
                 if messages[i]["role"] == "user":
@@ -1160,7 +1220,7 @@ class Runtime:
                 ]
                 full_text = ""
                 async for event in self.saved_member(
-                    run, arbiter, arbiter_messages, 1, max_tokens=600
+                    run, arbiter, arbiter_messages, 1, max_tokens=member_max_tokens(arbiter["model"])
                 ):
                     event["round"] = 1
                     if event["type"] == "delta":
@@ -1208,7 +1268,7 @@ class Runtime:
                     ).complete(
                         model=voter["model"],
                         messages=messages,
-                        max_tokens=600,
+                        max_tokens=VOTE_MAX_TOKENS,
                         temperature=0.2,
                     )
                     resp = result.response
@@ -1305,7 +1365,7 @@ class Runtime:
                 ]
                 mod_text = ""
                 async for event in self.saved_member(
-                    run, moderator, mod_messages, 2, max_tokens=300
+                    run, moderator, mod_messages, 2, max_tokens=member_max_tokens(moderator["model"])
                 ):
                     event["round"] = 2
                     if event["type"] == "delta":
@@ -1345,7 +1405,7 @@ class Runtime:
             ]
             full_text = ""
             async for event in self.saved_member(
-                run, member, member_messages, 2, max_tokens=300
+                run, member, member_messages, 2, max_tokens=member_max_tokens(member["model"])
             ):
                 event["round"] = 2
                 if event["type"] == "delta":
@@ -1384,7 +1444,7 @@ class Runtime:
                 ]
                 full_text = ""
                 async for event in self.saved_member(
-                    run, arbiter, arbiter_messages, 2, max_tokens=600
+                    run, arbiter, arbiter_messages, 2, max_tokens=member_max_tokens(arbiter["model"])
                 ):
                     event["round"] = 2
                     if event["type"] == "delta":

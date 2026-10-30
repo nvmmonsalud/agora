@@ -65,10 +65,13 @@ async def test_every_model_call_is_recorded(fake_client):
     quota = app.store.db_quota_today()
     assert quota["total_calls"] == 8, f"expected 8 recorded calls, got {quota}"
     models = {r["model"] for r in quota["by_model"]}
-    assert "gpt-oss:120b-cloud" in models          # sage
-    assert "nemotron-3-super" in models            # moderator
-    assert "nemotron-3-ultra" in models            # arbiter
-    assert "gpt-oss:20b-cloud" in models           # classify + judge
+    # Derived from the roster, not pinned to a vendor id: which model serves sage or
+    # arbiter is policy, but every routed member plus classify/judge must be recorded.
+    from agora.catalog import COUNCIL_BY_ID
+
+    for member_id in ("sage", "moderator", "arbiter"):
+        assert COUNCIL_BY_ID[member_id]["model"] in models, member_id
+    assert COUNCIL_BY_ID["herald"]["model"] in models   # classify + judge
 
 
 async def test_usage_totals_match_the_session_total(fake_client):

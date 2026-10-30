@@ -13,7 +13,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from agora.catalog import COUNCIL_BY_ID
+from agora.evaluation_catalog import EVALUATION_MEMBERS_BY_ID
 from agora.citations import CITATION_POLICY, citation_report
 from agora.provenance import content_hash
 from agora.sources import SOURCE_INSTRUCTION, SOURCE_POLICY, attach_context, prepare_sources, source_context
@@ -110,7 +110,7 @@ def make_plan(
         "corpus": copy.deepcopy(corpus),
         "corpus_sha256": content_hash(corpus),
         "sources": {c["id"]: prepare_sources(c["sources"]) for c in corpus["cases"]},
-        "members": [copy.deepcopy(COUNCIL_BY_ID[mid]) for mid in MEMBERS],
+        "members": [copy.deepcopy(EVALUATION_MEMBERS_BY_ID[mid]) for mid in MEMBERS],
         "prompts": dict(PROMPTS),
         "source_policy": source_policy,
         "citation_policy": citation_policy,

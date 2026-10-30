@@ -2,9 +2,10 @@
 templates.py — Pre-built council templates for the Agora marketplace (Phase 6).
 
 Each template defines a small curated council drawn from the 6 default members
-(herald, scholar, seer, sage, moderator, arbiter). Templates reuse the same
-Ollama Cloud model tags as COUNCIL in app.py — they only override member
-NAMES, EMOJIS, ROLES, and SYSTEM PROMPTS for the domain they specialize in.
+(herald, scholar, seer, sage, moderator, arbiter). Templates reuse the same member
+ids as COUNCIL in agora/catalog.py — they only override member NAMES, EMOJIS, ROLES,
+and SYSTEM PROMPTS for the domain they specialize in. Provider and model are
+inherited from the base member, so a template never pins its own vendor.
 
 The orchestrator in app.py uses these by passing the override dict into
 stream_council via a new internal helper.

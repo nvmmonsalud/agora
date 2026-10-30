@@ -17,17 +17,23 @@ single-page UI.
 
 ## The council
 
-| | Member | Model | Role |
-|---|---|---|---|
-| ⚡ | **The Herald** | `gpt-oss:20b-cloud` | Classifies the question and routes it. **Never answers** — so it also judges convergence. |
-| 🔍 | **The Scholar** | `nemotron-3-nano:30b-cloud` | Long-context research and synthesis |
-| 👁️ | **The Seer** | `gemma4:31b` | Vision, code, creative and visual thinking |
-| 🧠 | **The Sage** | `gpt-oss:120b-cloud` | Deep reasoning, math, careful analysis |
-| 🎭 | **The Moderator** | `nemotron-3-super` | Finds the fault line, asks the follow-up |
-| 👑 | **The Arbiter** | `nemotron-3-ultra` | Final synthesis, citing who said what |
+| | Member | Provider | Model | Role |
+|---|---|---|---|---|
+| ⚡ | **The Herald** | OpenRouter | `nvidia/nemotron-3.5-lightning:free` | Classifies the question and routes it. **Never answers** — so it also judges convergence. |
+| 🔍 | **The Scholar** | OpenRouter | `nvidia/nemotron-3-ultra-550b-a55b:free` | Long-context research and synthesis |
+| 👁️ | **The Seer** | Nous Portal | `ornith/ornith-1.5-122b:free` | Vision, code, creative and visual thinking |
+| 🧠 | **The Sage** | Nous Portal | `reflection/beam-1.0-501b-a23b:free` | Deep reasoning, math, careful analysis |
+| 🎭 | **The Moderator** | Nous Portal | `poolside/laguna-s-2.1:free` | Finds the fault line, asks the follow-up |
+| 👑 | **The Arbiter** | OpenRouter | `nvidia/nemotron-3.5-super-vl:free` | Final synthesis, citing who said what |
 
 Six members, but five voices — the Herald only routes. The Arbiter is always
 routed regardless of classification.
+
+Every model above is on a provider's **free tier** (advertised price zero). The roster
+deliberately spans two providers: both returned `429`s under ordinary load when
+measured, so one provider's bad minute should not take the council down. Provider and
+model are declared per member in `agora/catalog.py`; the endpoints and keys live in
+`agora/config.py`.
 
 **Curated councils.** Five ready-made councils swap the personas for a domain:
 `code-review`, `essay-grade`, `trip-plan`, `decision-help`, `research`. They reuse
@@ -53,8 +59,28 @@ cd ~/Projects/lab/agora
 # → http://127.0.0.1:8765
 ```
 
-The API key is read from `~/.hermes/.env` (`OLLAMA_API_KEY`), base URL
-`https://ollama.com/v1`.
+Agora reads its keys from a `.env` in the repository root. Create it from the
+committed template:
+
+```bash
+cp .env.example .env && chmod 600 .env
+```
+
+Every line in the template is commented out on purpose — uncomment only the keys you
+are providing. An uncommented `NAME=` with an empty value still counts as "set", and
+would shadow a populated value from the fallback store with an empty string.
+
+Startup loads, highest precedence first: the real process environment, then this
+repo's `.env`, then `~/.hermes/.env` as a machine-level fallback. Two keys are
+required — `NOUS_API_KEY` for `https://inference-api.nousresearch.com/v1` and
+`OPENROUTER_API_KEY` for `https://openrouter.ai/api/v1`. Startup refuses, naming the
+missing variable, if a provider the roster needs has no key — a council missing a
+third of its members is a misconfiguration, not a degraded mode. The Nous Portal key
+must be a **static API key** from `portal.nousresearch.com → API Keys`; Portal accepts
+bearer auth only and mints no long-lived app credential through OAuth.
+
+`.env` is gitignored and must stay that way. `.env.example` is the only dotenv file in
+version control, and it holds variable names with no values.
 
 **The venv has no pip** — it was created with `uv`. Install anything with
 `uv pip install --python .venv/bin/python <package>`.
@@ -494,11 +520,19 @@ the remote GitHub workflow has executed.
   hardening roadmap, but it is **stale in both directions** — check before redoing
   its work. `IMPROVEMENTS.md` is the research doc behind the UI/SSE choices; its
   §1 (SSE keepalives) and §5 (WAL mode) are already implemented.
-- Model tag quirk: `nemotron-3-super` and `nemotron-3-ultra` have **no `-cloud`
-  suffix**. Every other tag does. That is intentional.
+- Model tag quirk: the free roster requires the `:free` suffix on every OpenRouter id.
+  On Nous Portal the same model ids exist **without** the suffix and are billed, so
+  `nvidia/nemotron-3-ultra-550b-a55b` and `...:free` are different products with
+  different prices. Copy the id from `agora/catalog.py` rather than typing it.
 - Reasoning-heavy models can spend an entire token budget on chain-of-thought and
   return no visible content — give them room in `max_tokens`, and prefer a
-  non-reasoning model where a small, parseable answer is wanted.
+  non-reasoning model where a small, parseable answer is wanted. Every model in the
+  current roster reasons, so `MEMBER_MAX_TOKENS_REASONING` is the floor for a real
+  answer, not a ceiling to trim.
+- **The offline evaluation protocol does not read the live roster.** `agora/evaluation.py`
+  hashes its members into every plan digest, so it resolves them from
+  `agora/evaluation_catalog.py`, which is frozen. Changing `agora/catalog.py` moves the
+  product; changing `evaluation_catalog.py` silently rewrites every pinned study.
 
 ## Known limitations
 
@@ -506,9 +540,15 @@ the remote GitHub workflow has executed.
 - **Free tier allows one concurrent request**, so the council is inherently
   serial. This is the main reason a full deliberation takes minutes.
 - **The convergence scale is uncalibrated** (see above).
-- **Image input only reaches the Seer** (`gemma4:31b`); the other members see text.
-- **Every council member is a cloud model.** There is no offline mode, and the
-  free tier's single concurrent request is what forces the council to be serial.
+- **Image input only reaches the Seer** (`ornith/ornith-1.5-122b:free`); the other
+  members see text. Image support is declared per member (`vision` in
+  `agora/catalog.py`), so a member that cannot see images is skipped rather than sent
+  one it will reject.
+- **Every council member is a cloud model on a free tier.** There is no offline mode.
+  Free tiers rate-limit per upstream pool, so a member can fail with `429` while its
+  neighbours succeed; the council reports that per member rather than silently
+  dropping it. A member that returns no visible text counts as failed, not as an empty
+  answer.
 
 ## Retention and decision records (M2)
 
