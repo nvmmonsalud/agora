@@ -242,6 +242,26 @@ def test_a_degenerate_abstention_run_cannot_publish_a_perfect_score():
     assert "insufficient_decisions" in str(error.value)
 
 
+def test_precision_denominator_below_floor_refuses_independently():
+    records = [_record(f"m-{i:03d}", "mechanical", text=f"date 2026-10-16 ref {i}")
+               for i in range(9)]
+    records += [_record(f"j-{i:03d}", "mechanical", text=f"narrative {i}")
+                for i in range(91)]
+    with pytest.raises(PrefilterError, match="insufficient_decisions: precision has 9 items"):
+        calibrate(records)
+
+
+def test_recall_denominator_below_floor_refuses_independently():
+    records = [_record(f"m-{i:03d}", "mechanical", text=f"date 2026-10-16 ref {i}")
+               for i in range(9)]
+    records += [_record(f"d-{i:03d}", "judgment", text=f"date 2026-10-16 ref {i + 9}")
+                for i in range(16)]
+    records += [_record(f"j-{i:03d}", "judgment", text=f"narrative {i}")
+                for i in range(75)]
+    with pytest.raises(PrefilterError, match="insufficient_decisions: recall has 9 items"):
+        calibrate(records)
+
+
 def test_the_minimum_decision_count_is_documented():
     from agora.prefilter import MIN_DECISIONS
 

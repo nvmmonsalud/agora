@@ -12,9 +12,9 @@ Verified from `git diff 7aecebf..HEAD -- tests/test_prefilter.py`:
   `test_labels_without_a_human_attestation_refuse_the_run_and_name_the_item`. The old name asserted
   the withdrawn "model detection" claim while the body always tested a malformed attestation. A
   name that outlives its claim is how a false guarantee gets re-read as true.
-- **16 tests added.** Eleven close an exploit found in review. **Two pin limitations that no code
-  change can close** (near-duplicates, ambiguity), because an untested limitation quietly
-  disappears. Three cover documented constants, the coverage boundary and the evidence rule.
+- **17 tests added at the original PR head.** Eleven close an exploit found in review. **Two pin
+  limitations that no code change can close** (near-duplicates, ambiguity), because an untested
+  limitation quietly disappears. The others cover constants, coverage and evidence.
 - **Two fixture lines changed**, the only deletions in the file. One fixture generated **six**
   distinct date strings (dates appear only on even indices, and `index % 12` over even indices
   yields six months), the other **28** across 60 items. Content-bound identity is now a refusal and
@@ -52,7 +52,7 @@ reading each test body, and by mutation testing: deleting the guarded line makes
 | repeated `item_id` | `duplicate_item` | `test_duplicate_item_ids_refuse_the_run` |
 | repeated `(criterion, text)` after casefold and whitespace collapse | `duplicate_content` | `test_a_renamed_copy_is_the_same_item_and_refuses`, `test_case_variants_of_one_passage_are_one_item`, `test_criterion_whitespace_variants_do_not_create_new_items` |
 | a label outside `LABELS` | `invalid_label` | `test_an_unknown_label_refuses_the_run` |
-| a precision or recall denominator below 10 | `insufficient_decisions` | `test_a_degenerate_abstention_run_cannot_publish_a_perfect_score` |
+| a precision or recall denominator below 10 | `insufficient_decisions` | `test_precision_denominator_below_floor_refuses_independently`, `test_recall_denominator_below_floor_refuses_independently` |
 | more than 75% of items abstained | `insufficient_coverage` | `test_high_abstention_with_enough_decisions_still_refuses`, `test_at_the_item_minimum_coverage_binds_before_the_decision_floor` |
 
 `zero_denominator` exists in `_rate` as a guard and is **unreachable through `calibrate`**: the count
