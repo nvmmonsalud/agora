@@ -5,37 +5,83 @@ property: the repository's own `.env` wins, the operator's shared Hermes store i
 fallback, and a real environment variable outranks both. If that order inverts, an app
 that needs two keys starts importing every unrelated credential on the machine.
 """
+import os
 import pathlib
 import re
 import subprocess
 
 import pytest
 
-from agora.config import Settings
+from agora.config import DOTENV_ALLOWLIST, Settings
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
-def test_repo_env_loads_before_the_hermes_fallback(monkeypatch):
-    """Order plus the default override=False is what makes the nearest file win."""
+def test_repo_env_loads_before_the_hermes_fallback(tmp_path, monkeypatch):
+    """Nearest source wins, the real environment outranks both, and nothing else enters.
+
+    Only the allowlisted names may cross the dotenv boundary: the shared Hermes store holds
+    dozens of unrelated credentials, so a file being read is not permission to import every
+    key it happens to contain.
+    """
     import dotenv
 
-    calls = []
+    hermes = tmp_path / ".hermes" / ".env"
+    hermes.parent.mkdir()
+    hermes_entries = [
+        ("NOUS_API_KEY", "hermes-nous"),
+        ("OPENROUTER_API_KEY", "hermes-openrouter"),
+        ("AGORA_PORT", "2222"),
+        ("AGORA_MAX_ACTIVE", "4"),
+        ("TELEGRAM_BOT_TOKEN", "hermes-token"),
+        ("GITHUB_TOKEN", "hermes-secret"),
+    ]
+    hermes.write_text("".join(f"{name}={value}\n" for name, value in hermes_entries))
+    repo_entries = [
+        ("NOUS_API_KEY", "repo-nous"),
+        ("AGORA_PORT", "1111"),
+        ("AGORA_MAX_ACTIVE", "3"),
+        ("TELEGRAM_BOT_TOKEN", ""),
+        ("GITHUB_TOKEN", "repo-secret"),
+    ]
+    real_values = dotenv.dotenv_values
+    read = []
 
-    def record(dotenv_path=None, **kwargs):
-        calls.append((str(dotenv_path), kwargs.get("override")))
-        return True
+    def values(dotenv_path=None):
+        path = pathlib.Path(dotenv_path)
+        read.append(str(path))
+        if path == ROOT / ".env":
+            return dict(repo_entries)
+        return real_values(path)
 
-    monkeypatch.setattr(dotenv, "load_dotenv", record)
-    Settings.from_env()
+    monkeypatch.setattr(dotenv, "dotenv_values", values)
+    monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: tmp_path))
+    for name in DOTENV_ALLOWLIST + ("GITHUB_TOKEN",):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AGORA_MAX_ACTIVE", "9")   # a real environment variable outranks files
 
-    assert len(calls) == 2, f"expected exactly two dotenv sources, got {calls}"
-    assert calls[0][0] == str(ROOT / ".env"), "the repo's own .env must load first"
-    assert calls[1][0] == str(pathlib.Path.home() / ".hermes" / ".env")
-    # override must stay at its default (False) or the Hermes fallback would clobber
-    # the repo file instead of filling in what it omits.
-    assert [override for _, override in calls] == [None, None], calls
+    settings = Settings.from_env()
+    repo_values = dict(repo_entries)
+    hermes_values = dict(hermes_entries)
+
+    assert read == [str(ROOT / ".env"), str(hermes)], "repo file must be read first"
+    # repo > hermes: the nearer file fills a name the farther one also carries…
+    assert os.environ.get("NOUS_API_KEY") == "repo-nous"
+    assert os.environ.get("AGORA_PORT") == "1111"
+    # …hermes only supplies what the repo file omits…
+    assert os.environ.get("OPENROUTER_API_KEY") == "hermes-openrouter"
+    # …an explicit empty value still counts as set…
+    assert os.environ.get("TELEGRAM_BOT_TOKEN") == ""
+    # …and the real environment outranks both files.
+    assert os.environ.get("AGORA_MAX_ACTIVE") == "9"
+
+    assert settings.port == 1111
+    assert settings.max_active == 9
+    assert settings.provider_for("nous").api_key == repo_values["NOUS_API_KEY"]
+    assert settings.provider_for("openrouter").api_key == hermes_values["OPENROUTER_API_KEY"]
+
+    assert os.environ.get("GITHUB_TOKEN") is None, "an unrelated secret was imported"
 
 
 def test_env_example_carries_names_and_no_values():

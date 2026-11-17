@@ -22,6 +22,25 @@ PROVIDERS = (
     Provider("openrouter", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
 )
 
+# The only names the dotenv files may put into the process environment. The operator's
+# shared Hermes store holds dozens of unrelated credentials; a key read added to
+# ``from_env`` or ``notify.py`` without a line here is a visible omission, not a silent
+# widening of what startup imports.
+DOTENV_ALLOWLIST = (
+    "OLLAMA_API_KEY",
+    "OLLAMA_BASE_URL",
+    "AGORA_DB_PATH",
+    "AGORA_PORT",
+    "AGORA_CALL_TIMEOUT",
+    "AGORA_SESSION_TIMEOUT",
+    "AGORA_HEARTBEAT_INTERVAL",
+    "AGORA_MAX_ACTIVE",
+    "AGORA_MAX_QUEUED",
+    "AGORA_TELEGRAM_ENABLED",
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_HOME_CHANNEL",
+) + tuple(provider.api_key_env for provider in PROVIDERS)
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -68,19 +87,24 @@ class Settings:
 
     @classmethod
     def from_env(cls):
-        """Load the optional dotenv files and environment at launch/startup only.
+        """Load the allowlisted dotenv names and the environment at launch/startup only.
 
-        Nearest file wins. The repo's own ``.env`` is loaded first and the operator's
-        shared Hermes credential store is a fallback, so an app that needs two provider
-        keys does not drag every unrelated credential on the machine into its address
-        space. ``load_dotenv`` defaults to ``override=False``, so a real environment
-        variable outranks both files — which is what makes CI and one-off ``export``s
-        keep working, and why this probe-free ordering needs no extra code.
+        Only :data:`DOTENV_ALLOWLIST` enters the process environment: the operator's shared
+        Hermes store holds dozens of unrelated credentials, and an app that needs two provider
+        keys must not drag the rest into its address space. The repository's own ``.env`` is
+        read first and the shared store is a fallback, and neither overwrites a name the real
+        environment already set — so an ``export`` outranks both files, a nearer file still
+        wins over the farther one, and an explicitly empty value counts as set.
         """
-        from dotenv import load_dotenv
+        from dotenv import dotenv_values
 
-        load_dotenv(Path(__file__).resolve().parents[1] / '.env')
-        load_dotenv(Path.home() / '.hermes' / '.env')
+        for source in (
+            Path(__file__).resolve().parents[1] / '.env',
+            Path.home() / '.hermes' / '.env',
+        ):
+            for name, value in dotenv_values(source).items():
+                if name in DOTENV_ALLOWLIST and value is not None and name not in os.environ:
+                    os.environ[name] = value
         default = cls()
         return cls(db_path=Path(os.getenv('AGORA_DB_PATH') or default.db_path),
                    api_key=os.getenv('OLLAMA_API_KEY'),
