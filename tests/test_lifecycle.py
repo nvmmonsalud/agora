@@ -36,6 +36,7 @@ def forbidden(*args, **kwargs):
     raise AssertionError("external initializer ran on import")
 sqlite3.connect = forbidden
 dotenv.load_dotenv = forbidden
+dotenv.dotenv_values = forbidden
 openai.AsyncOpenAI = forbidden
 import app
 assert app.app is not None

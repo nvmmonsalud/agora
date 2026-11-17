@@ -1016,14 +1016,18 @@ class Store:
         """FTS5 search over questions and answers. User text is data, never query syntax.
 
         Every token is quoted before it reaches MATCH, so `AND`, `*`, `NEAR(` or a stray `"`
-        in a search box cannot write a query or raise. An unparseable query is empty, not an
-        error: search is a read path and must not take the caller down.
+        in a search box cannot write a query. Control characters are refused rather than
+        handed on: FTS5 rejects a NUL as an unterminated string, which is a refusal of the
+        input, not a fault of the index. A token FTS5 itself rejects (an error prefixed
+        `fts5:`) has no matches: search is a read path and must not take the caller down.
         """
         if not isinstance(q, str):
             raise ValueError("search query must be text")
         query = q.strip()
         if not query:
             raise ValueError("search query must not be empty")
+        if any(ord(char) < 0x20 for char in query):
+            raise ValueError("search query contains control characters")
         if len(query) > SEARCH_QUERY_MAX_CHARS:
             raise ValueError("search query outside allowed bounds")
         if not 1 <= limit <= SEARCH_LIMIT_MAX or not 0 <= offset <= SEARCH_OFFSET_MAX:
@@ -1048,11 +1052,10 @@ class Store:
                 (match, limit, offset),
             ).fetchall()
         except sqlite3.OperationalError as error:
-            # Only the query-shape case is "no results": a missing table, a locked database or
-            # a corrupt file are faults, and a search that reported them as an empty result
-            # would hide real breakage behind a confident zero.
-            message = str(error).lower()
-            if "fts5" in message or "syntax" in message or "match" in message:
+            # Only a token FTS5 rejects is "no results". A missing table, a locked database
+            # or an unavailable MATCH context are faults, and a search that reported them
+            # as an empty result would hide real breakage behind a confident zero.
+            if str(error).lower().startswith("fts5:"):
                 return []
             raise
         finally:

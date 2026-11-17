@@ -3,6 +3,7 @@
 import asyncio
 import html
 import json
+import re
 import uuid
 from urllib.parse import quote, urlencode
 
@@ -21,6 +22,13 @@ from agora.security import (
 from agora.storage import BallotError
 from agora.ui import HTML, STATS_HTML, render_sessions
 from templates import TEMPLATES, resolve_members
+
+_MD_ESCAPE = re.compile(r"([\\`*_\[\]<>#|])")
+
+
+def _md_text(value):
+    """Inline Markdown: one line, no structural characters, no HTML entities."""
+    return _MD_ESCAPE.sub(r"\\\1", re.sub(r"\s+", " ", str(value)).strip())
 
 
 def register_routes(app, runtime):
@@ -215,11 +223,15 @@ def register_routes(app, runtime):
         """Full-text search over questions and answers. Read-only; no provider, no writes.
 
         The query is data: db_search_text quotes it before it reaches FTS5, so operators
-        typed into the box cannot rewrite the query.
+        typed into the box cannot rewrite the query. A control character is refused as a
+        bad request rather than becoming a 500 out of FTS5.
         """
         if not q.strip():
             return JSONResponse({"error": "q is required"}, status_code=400)
-        results = runtime.store.db_search_text(q, limit=limit, offset=offset)
+        try:
+            results = runtime.store.db_search_text(q, limit=limit, offset=offset)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=400)
         return {
             "query": q,
             "limit": limit,
@@ -260,9 +272,9 @@ def register_routes(app, runtime):
         data = runtime.store.db_get_session(session_id)
         if not data:
             return JSONResponse({"error": "not found"}, status_code=404)
-        md = [f"# Agora Session: {html.escape(data['question'])}\n"]
+        md = [f"# Agora Session: {_md_text(data['question'])}\n"]
         md.append(f"**State:** {data['status']}  ")
-        md.append(f"**Intent:** {html.escape(data['intent'] or '—')}  ")
+        md.append(f"**Intent:** {_md_text(data['intent'] or '—')}  ")
         md.append(f"**Route:** {', '.join(data['route'])}  ")
         md.append(f"**Created:** {data['created_at']}  ")
         md.append(f"**Tokens: {runtime._format_tokens(data['total_tokens'])}**  ")
@@ -295,7 +307,7 @@ def register_routes(app, runtime):
         )
         md.append("Untrusted source material; not independently verified.\n")
         for source in data["sources"]:
-            md.append("### " + html.escape(source["name"]) + "\n")
+            md.append("### " + _md_text(source["name"]) + "\n")
             md.append(source["id"] + " · SHA256: " + source["sha256"] + "\n")
             md.append("    " + source["text"].replace("\n", "\n    ") + "\n")
         rounds = {}
@@ -304,7 +316,9 @@ def register_routes(app, runtime):
         for round_num in sorted(rounds.keys()):
             md.append(f"\n## Round {round_num}\n")
             for r in rounds[round_num]:
-                md.append(f"\n### {r['member_name']} ({r['member_id']})\n")
+                md.append(
+                    f"\n### {_md_text(r['member_name'])} ({_md_text(r['member_id'])})\n"
+                )
                 md.append(
                     f"_State: {r['status']} · {r['answer_kind']} · Time: {runtime._format_duration(r['elapsed'])} · Tokens: {runtime._format_tokens(r['tokens'])}"
                     + (
@@ -329,7 +343,7 @@ def register_routes(app, runtime):
             md.append(f"- Agreement after round 2: **{data['agreement_after']}/100**")
             md.append(f"- Movement: **{('+' if delta > 0 else '')}{delta}**")
             if data.get("fault_line"):
-                md.append(f"- Main fault line: {data['fault_line']}")
+                md.append(f"- Main fault line: {_md_text(data['fault_line'])}")
             md.append("")
         summary = runtime.store.db_vote_summary(session_id)
         md.append("\n## Peer Endorsements\n")
@@ -358,7 +372,7 @@ def register_routes(app, runtime):
         if summary["human_vote"]:
             vote = summary["human_vote"]
             md.append(
-                f"\n### Your vote\n\n- **{vote['voted_for_id']}**: {html.escape(vote['reason'])}"
+                f"\n### Your vote\n\n- **{vote['voted_for_id']}**: {_md_text(vote['reason'])}"
             )
         if summary["legacy_votes"]:
             md.append("""

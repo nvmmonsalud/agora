@@ -7,13 +7,28 @@ import pytest
 import verify_models
 
 
-def test_import_has_no_configuration_or_network_effects(monkeypatch, capsys):
+def _forbid_dotenv(monkeypatch):
+    """Trip on either dotenv entry point; from_env reads with dotenv_values."""
     import dotenv
 
     def fail(*args, **kwargs):
-        pytest.fail("import must not load shared credentials")
+        raise AssertionError("dotenv must not be loaded")
 
     monkeypatch.setattr(dotenv, "load_dotenv", fail)
+    monkeypatch.setattr(dotenv, "dotenv_values", fail)
+
+
+def test_the_dotenv_guard_is_live(monkeypatch):
+    """The sentinels above can only protect the probe if a real read trips them."""
+    from agora.config import Settings
+
+    _forbid_dotenv(monkeypatch)
+    with pytest.raises(AssertionError):
+        Settings.from_env()
+
+
+def test_import_has_no_configuration_or_network_effects(monkeypatch, capsys):
+    _forbid_dotenv(monkeypatch)
     monkeypatch.delenv("NOUS_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     importlib.reload(verify_models)
@@ -32,15 +47,10 @@ async def test_missing_key_clean_exit(monkeypatch, capsys):
 async def test_main_never_loads_the_operator_dotenv(monkeypatch, capsys):
     """The probe consumes live quota, so its credential source must be explicit.
 
-    Settings.from_env() would silently load ~/.hermes/.env, which is both a privacy
+    Settings.from_env() would silently load the dotenv files, which is both a privacy
     boundary and a way for the probe to run against keys the caller never chose.
     """
-    import dotenv
-
-    def fail(*args, **kwargs):
-        pytest.fail("the live probe must not load the operator dotenv")
-
-    monkeypatch.setattr(dotenv, "load_dotenv", fail)
+    _forbid_dotenv(monkeypatch)
     monkeypatch.delenv("NOUS_API_KEY", raising=False)
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     assert await verify_models.main() == 1

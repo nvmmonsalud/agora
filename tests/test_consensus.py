@@ -177,6 +177,80 @@ async def test_malformed_judge_output_degrades_gracefully(fake_client, parse_sse
     assert app.store.db_get_session(sid)["responses"]
 
 
+async def _assert_score_rejected(fake_client, parse_sse, session_id, payload):
+    """A judge reply that is not two finite numbers must degrade to 'unmeasured'.
+
+    ``json.loads`` accepts NaN/Infinity and ``isinstance(True, int)`` is True, so the old
+    check ran ``int(max(0, min(100, v)))`` on the garbage: NaN and Infinity became 100,
+    -Infinity became 0, and True became 1 — invented agreement persisted as a measurement.
+    """
+    from tests.conftest import runtime as app
+
+    fake_client.chat.completions.consensus_json = payload
+    chunks, sid = await _run(session_id)
+    events = parse_sse(chunks)
+
+    assert not [e for e in events if e["type"] == "consensus"], payload
+    assert [e for e in events if e["type"] == "metric_unavailable"], payload
+    assert [e for e in events if e["type"] == "done"], "judge failure is not fatal"
+    session = app.store.db_get_session(sid)
+    assert (session["agreement_before"], session["agreement_after"]) == (None, None)
+    assert session["fault_line"] is None
+    assert session["metric_status"] == "unavailable"
+
+
+async def test_nan_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-nan-judge",
+        '{"agreement_before": NaN, "agreement_after": NaN, "fault_line": "x"}',
+    )
+
+
+async def test_infinite_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-inf-judge",
+        '{"agreement_before": Infinity, "agreement_after": -Infinity, "fault_line": "x"}',
+    )
+
+
+async def test_boolean_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-bool-judge",
+        '{"agreement_before": true, "agreement_after": false, "fault_line": "x"}',
+    )
+
+
+async def test_null_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-null-judge",
+        '{"agreement_before": null, "agreement_after": 55, "fault_line": "x"}',
+    )
+
+
+async def test_string_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-string-judge",
+        '{"agreement_before": "40", "agreement_after": "60", "fault_line": "x"}',
+    )
+
+
+async def test_out_of_range_finite_judge_scores_still_clamp(fake_client, parse_sse):
+    """The type gate is not a bounds gate: a real number outside 0-100 still clamps."""
+    from tests.conftest import runtime as app
+
+    fake_client.chat.completions.consensus_json = json.dumps({
+        "agreement_before": -5, "agreement_after": 150, "fault_line": "clamped",
+    })
+    chunks, sid = await _run("c-clamp-judge")
+
+    events = [e for e in parse_sse(chunks) if e["type"] == "consensus"]
+    assert len(events) == 1
+    assert events[0]["agreement_before"] == 0
+    assert events[0]["agreement_after"] == 100
+    session = app.store.db_get_session(sid)
+    assert (session["agreement_before"], session["agreement_after"]) == (0, 100)
+
+
 def test_extract_json_object_handles_prose_and_fences():
     from tests.conftest import runtime as app
 

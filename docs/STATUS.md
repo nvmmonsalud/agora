@@ -424,6 +424,37 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    the previous text named `~/.hermes/.env` as the normal source and would have misled
    the next reader.
 
+35. Independent Standards and Spec review of the change in item 34 found that the
+   mechanism did not match the claim: `load_dotenv` injected every key in the shared
+   store, not only the roster's. Entry 34 is left as written; this entry records the
+   correction. `Settings.from_env` now reads both files with `dotenv_values` and copies
+   only `DOTENV_ALLOWLIST` (the provider keys derived from `PROVIDERS`, the `OLLAMA_*`,
+   `AGORA_*` and Telegram names actually read), never overwriting an already-set name, so
+   precedence is unchanged: real environment, then the repository's `.env`, then
+   `~/.hermes/.env`. A bare `NAME` line still imports as the empty string, as it did
+   before. `verify_models.py` is untouched and still reads the process environment only.
+   The same review closed three findings. First, a NUL in a full-text query raised
+   `OperationalError: unterminated string`, which the narrowed `fts5:` handler correctly
+   re-raised as a 500; `db_search_text` now refuses C0 control characters with a
+   `ValueError` and `/api/search` maps that to 400, without widening the `fts5:` branch,
+   which the tests now label defensive-only. The LIKE-based `/api/sessions` path was
+   checked and already tolerates the same input, so it is unchanged. Second, the
+   privacy guards in `tests/test_probe_privacy.py` patched a function startup no longer
+   called, so they could not fail; they now patch `dotenv.dotenv_values` too, and a
+   separate test proves the sentinel trips when `Settings.from_env()` runs. Third, the
+   stale `override=False` prose in `.env.example`, `tests/test_harness.py` and this
+   file's mechanism descriptions is restated as the allowlist rule, with the history
+   kept. New regressions also pin null and string judge scores as unmeasured while
+   out-of-range finite scores still clamp, bare env names as empty strings, and an AST
+   check that every environment name read by `agora/config.py` and `notify.py` (plus the
+   provider keys) is allowlisted and that `.env.example` names are a subset.
+   Observed locally on `fix/review-findings`: 2,053 core cases passed with no skips and
+   no failures, `scripts.check_agents`, `scripts.check_evaluation` and
+   `scripts/check_security.py` pass, and `git diff --check` is clean. The tests that call
+   `Settings.from_env` use temporary files. This changes no provider, key, database,
+   evaluation artifact or live boundary: no live inference ran, no Telegram message was
+   sent, and M4 remains held.
+
 ## Release and operational limits
 
 The earlier project plan deferred formal CI/PR checks and merges to November2026.

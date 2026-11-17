@@ -233,6 +233,54 @@ def test_sources_survive_history_export_record_and_trash_restore(fake_client):
         assert client.get(f"/api/sessions/{sid}").json()["sources"] == before
 
 
+async def test_export_writes_markdown_text_not_html_entities(fake_client):
+    question = "Q&A <script>x</script> *stars* | pipe\n# injected"
+    _ = [
+        event
+        async for event in runtime.stream_council(
+            question,
+            False,
+            True,
+            True,
+            session_id="export-markdown",
+            sources=[{"name": "<script>label</script>", "text": "PLAIN_SOURCE"}],
+        )
+    ]
+    with authorized_client(runtime.app) as client:
+        session = client.get("/api/sessions/export-markdown").json()
+        assert session["ballot_version"] == 1
+        assert (
+            client.post(
+                "/api/sessions/export-markdown/vote",
+                json={
+                    "voted_for_id": session["eligible_candidate_ids"][0],
+                    "reason": "Clearest & fastest\nnot a heading",
+                },
+            ).status_code
+            == 200
+        )
+        markdown = client.get("/api/sessions/export-markdown/export.md").text
+
+    assert "&amp;" not in markdown and "&lt;" not in markdown
+    assert "Q&A" in markdown
+    heading = markdown.splitlines()[0]
+    assert r"\<script\>x\</script\>" in heading and "<script>" not in heading
+    source_heading = next(
+        line for line in markdown.splitlines() if line.startswith("### ") and "label" in line
+    )
+    assert source_heading == r"### \<script\>label\</script\>"
+    assert "\n# injected" not in markdown
+    assert not [line for line in markdown.splitlines() if line.startswith("# injected")]
+    assert r"\# injected" in heading
+    vote_line = next(line for line in markdown.splitlines() if "Clearest" in line)
+    assert vote_line == f"- **{session['eligible_candidate_ids'][0]}**: Clearest & fastest not a heading"
+    assert vote_line.count("&") == 1
+    assert markdown.startswith("# Agora Session: Q&A ")
+    assert markdown.count("# Agora Session:") == 1
+    assert "### The Sage (sage)" in markdown
+    assert "ok done" in markdown
+
+
 @pytest.mark.parametrize(
     "route", ["/api/council", "/api/council/from-template", "/api/council/async"]
 )
