@@ -7,7 +7,7 @@ import os
 
 
 def test_no_real_api_key_reachable_from_tests():
-    """load_dotenv(override=False) must not clobber the dummy key."""
+    """Startup copies allowlisted dotenv names without overwriting the environment."""
     from tests.conftest import runtime as app
 
     assert os.environ["OLLAMA_API_KEY"] == "test-key-not-real"
