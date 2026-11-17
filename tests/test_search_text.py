@@ -278,8 +278,9 @@ def _fail_search(monkeypatch, store, error):
 def test_an_unavailable_match_context_is_a_fault_not_an_empty_result(tmp_path, monkeypatch):
     """`unable to use function MATCH in the requested context` is breakage, not zero hits.
 
-    The previous handler matched the word "match" anywhere in the message, so this real
-    fault was reported as a confident empty result.
+    Defensive only: the public path quotes every token, so a caller cannot produce this.
+    The previous handler matched the word "match" anywhere in the message, so if it ever
+    did surface it was reported as a confident empty result.
     """
     store = _store(tmp_path)
     _fail_search(monkeypatch, store, sqlite3.OperationalError(
@@ -289,11 +290,39 @@ def test_an_unavailable_match_context_is_a_fault_not_an_empty_result(tmp_path, m
 
 
 def test_an_fts5_query_shape_error_is_an_empty_result(tmp_path, monkeypatch):
-    """A query token FTS5 itself rejects has no matches, and search is a read path."""
+    """Defensive only: quoting makes a real `fts5:` error unreachable from the public path.
+
+    If one does surface, it is a query FTS5 itself rejected, which has no matches, and
+    search is a read path.
+    """
     store = _store(tmp_path)
     _fail_search(monkeypatch, store, sqlite3.OperationalError(
         'fts5: syntax error near "unterminated"'))
     assert store.db_search_text("unterminated") == []
+
+
+def test_control_characters_are_refused_before_fts5_sees_them(tmp_path):
+    """A NUL used to escape as `OperationalError: unterminated string` and a 500.
+
+    It is a refusal of the input, not a fault of the index, so it must raise a ValueError
+    the route can map to 400 — and it must not be absorbed by the `fts5:` empty-result path.
+    """
+    store = _store(tmp_path)
+    _seed(store, "sess-ctl", "Question", "the answer")
+    for query in ("a\x00b", "\x01", "a\x1fb", "tab\tseparated"):
+        with pytest.raises(ValueError, match="control characters"):
+            store.db_search_text(query)
+
+
+def test_control_character_query_is_a_400_not_a_500():
+    """The store's refusal reaches the client as a bad request with a clear message."""
+    from tests.conftest import authorized_client, runtime
+
+    with authorized_client(runtime.app) as client:
+        response = client.get("/api/search", params={"q": "a\x00b"})
+
+    assert response.status_code == 400, response.text
+    assert "control characters" in response.json()["error"]
 
 
 def test_an_updated_answer_replaces_its_document(tmp_path):

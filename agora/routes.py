@@ -215,11 +215,15 @@ def register_routes(app, runtime):
         """Full-text search over questions and answers. Read-only; no provider, no writes.
 
         The query is data: db_search_text quotes it before it reaches FTS5, so operators
-        typed into the box cannot rewrite the query.
+        typed into the box cannot rewrite the query. A control character is refused as a
+        bad request rather than becoming a 500 out of FTS5.
         """
         if not q.strip():
             return JSONResponse({"error": "q is required"}, status_code=400)
-        results = runtime.store.db_search_text(q, limit=limit, offset=offset)
+        try:
+            results = runtime.store.db_search_text(q, limit=limit, offset=offset)
+        except ValueError as error:
+            return JSONResponse({"error": str(error)}, status_code=400)
         return {
             "query": q,
             "limit": limit,
