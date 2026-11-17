@@ -258,6 +258,44 @@ def test_a_missing_index_is_a_fault_not_an_empty_result(tmp_path):
         store.db_search_text("unremarkable")
 
 
+class _FailingConnection:
+    """Raises a chosen OperationalError from the search statement, then closes cleanly."""
+
+    def __init__(self, error):
+        self.error = error
+
+    def execute(self, *args, **kwargs):
+        raise self.error
+
+    def close(self):
+        pass
+
+
+def _fail_search(monkeypatch, store, error):
+    monkeypatch.setattr(store, "get_conn", lambda: _FailingConnection(error))
+
+
+def test_an_unavailable_match_context_is_a_fault_not_an_empty_result(tmp_path, monkeypatch):
+    """`unable to use function MATCH in the requested context` is breakage, not zero hits.
+
+    The previous handler matched the word "match" anywhere in the message, so this real
+    fault was reported as a confident empty result.
+    """
+    store = _store(tmp_path)
+    _fail_search(monkeypatch, store, sqlite3.OperationalError(
+        "unable to use function MATCH in the requested context"))
+    with pytest.raises(sqlite3.OperationalError, match="unable to use function MATCH"):
+        store.db_search_text("anything")
+
+
+def test_an_fts5_query_shape_error_is_an_empty_result(tmp_path, monkeypatch):
+    """A query token FTS5 itself rejects has no matches, and search is a read path."""
+    store = _store(tmp_path)
+    _fail_search(monkeypatch, store, sqlite3.OperationalError(
+        'fts5: syntax error near "unterminated"'))
+    assert store.db_search_text("unterminated") == []
+
+
 def test_an_updated_answer_replaces_its_document(tmp_path):
     """The canonical path checkpoints a running answer and then completes it.
 

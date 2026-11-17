@@ -1048,11 +1048,10 @@ class Store:
                 (match, limit, offset),
             ).fetchall()
         except sqlite3.OperationalError as error:
-            # Only the query-shape case is "no results": a missing table, a locked database or
-            # a corrupt file are faults, and a search that reported them as an empty result
-            # would hide real breakage behind a confident zero.
-            message = str(error).lower()
-            if "fts5" in message or "syntax" in message or "match" in message:
+            # Only a token FTS5 rejects is "no results". A missing table, a locked database
+            # or an unavailable MATCH context are faults, and a search that reported them
+            # as an empty result would hide real breakage behind a confident zero.
+            if str(error).lower().startswith("fts5:"):
                 return []
             raise
         finally:
