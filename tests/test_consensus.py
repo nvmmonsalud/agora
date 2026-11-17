@@ -220,6 +220,37 @@ async def test_boolean_judge_scores_are_not_a_measurement(fake_client, parse_sse
     )
 
 
+async def test_null_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-null-judge",
+        '{"agreement_before": null, "agreement_after": 55, "fault_line": "x"}',
+    )
+
+
+async def test_string_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-string-judge",
+        '{"agreement_before": "40", "agreement_after": "60", "fault_line": "x"}',
+    )
+
+
+async def test_out_of_range_finite_judge_scores_still_clamp(fake_client, parse_sse):
+    """The type gate is not a bounds gate: a real number outside 0-100 still clamps."""
+    from tests.conftest import runtime as app
+
+    fake_client.chat.completions.consensus_json = json.dumps({
+        "agreement_before": -5, "agreement_after": 150, "fault_line": "clamped",
+    })
+    chunks, sid = await _run("c-clamp-judge")
+
+    events = [e for e in parse_sse(chunks) if e["type"] == "consensus"]
+    assert len(events) == 1
+    assert events[0]["agreement_before"] == 0
+    assert events[0]["agreement_after"] == 100
+    session = app.store.db_get_session(sid)
+    assert (session["agreement_before"], session["agreement_after"]) == (0, 100)
+
+
 def test_extract_json_object_handles_prose_and_fences():
     from tests.conftest import runtime as app
 

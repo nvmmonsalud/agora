@@ -65,13 +65,14 @@ from agora.runner import ProviderLimiter, QueueFull, SessionScheduler, heartbeat
 from agora.voting import ANSWER_EXCERPT_CHARS, normalize_ballot
 
 
-def _is_real_score(value) -> bool:
+def _is_real_score(value: object) -> bool:
     """True only for a finite number: ``bool`` is an ``int``, and NaN is not a score."""
     return (
         isinstance(value, (int, float))
         and not isinstance(value, bool)
         and math.isfinite(value)
     )
+
 
 CLASSIFIER_PROMPT = """Classify the user query. Output strict JSON only — no prose, no markdown fences.
 
