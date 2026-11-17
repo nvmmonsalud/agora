@@ -1,10 +1,12 @@
 """Credential-source precedence and template hygiene.
 
-Agora loads two dotenv files at startup and no others. The order is the privacy
-property: the repository's own `.env` wins, the operator's shared Hermes store is only a
-fallback, and a real environment variable outranks both. If that order inverts, an app
-that needs two keys starts importing every unrelated credential on the machine.
+Agora reads two dotenv files at startup and no others, and copies only the names in
+`DOTENV_ALLOWLIST` into the process environment. The order is the privacy property: the
+repository's own `.env` wins, the operator's shared Hermes store is only a fallback, and
+a real environment variable outranks both. If that order inverts, an app that needs two
+keys starts importing every unrelated credential on the machine.
 """
+import ast
 import os
 import pathlib
 import re
@@ -12,23 +14,50 @@ import subprocess
 
 import pytest
 
-from agora.config import DOTENV_ALLOWLIST, Settings
+from agora.config import DOTENV_ALLOWLIST, PROVIDERS, Settings
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
+def _write_env(path, entries):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("".join(f"{name}={value}\n" for name, value in entries))
+
+
+def _isolate_sources(tmp_path, monkeypatch):
+    """Point startup at two temporary files and record which one it reads first."""
+    import dotenv
+    import agora.config as config_module
+
+    real_values = dotenv.dotenv_values
+    read = []
+
+    def values(dotenv_path=None):
+        read.append(str(dotenv_path))
+        return real_values(dotenv_path)
+
+    monkeypatch.setattr(dotenv, "dotenv_values", values)
+    monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: tmp_path))
+    # from_env derives the repo file from its own module path: parents[1] / '.env'.
+    monkeypatch.setattr(config_module, "__file__", str(tmp_path / "pkg" / "config.py"))
+    return read
+
+
 def test_repo_env_loads_before_the_hermes_fallback(tmp_path, monkeypatch):
     """Nearest source wins, the real environment outranks both, and nothing else enters.
 
-    Only the allowlisted names may cross the dotenv boundary: the shared Hermes store holds
-    dozens of unrelated credentials, so a file being read is not permission to import every
-    key it happens to contain.
+    Both sides are real files parsed by the real loader. Only the allowlisted names may
+    cross the dotenv boundary: the shared Hermes store holds dozens of unrelated
+    credentials, so a file being read is not permission to import every key in it.
     """
-    import dotenv
-
-    hermes = tmp_path / ".hermes" / ".env"
-    hermes.parent.mkdir()
+    repo_entries = [
+        ("NOUS_API_KEY", "repo-nous"),
+        ("AGORA_PORT", "1111"),
+        ("AGORA_MAX_ACTIVE", "3"),
+        ("TELEGRAM_BOT_TOKEN", ""),
+        ("GITHUB_TOKEN", "repo-secret"),
+    ]
     hermes_entries = [
         ("NOUS_API_KEY", "hermes-nous"),
         ("OPENROUTER_API_KEY", "hermes-openrouter"),
@@ -37,26 +66,11 @@ def test_repo_env_loads_before_the_hermes_fallback(tmp_path, monkeypatch):
         ("TELEGRAM_BOT_TOKEN", "hermes-token"),
         ("GITHUB_TOKEN", "hermes-secret"),
     ]
-    hermes.write_text("".join(f"{name}={value}\n" for name, value in hermes_entries))
-    repo_entries = [
-        ("NOUS_API_KEY", "repo-nous"),
-        ("AGORA_PORT", "1111"),
-        ("AGORA_MAX_ACTIVE", "3"),
-        ("TELEGRAM_BOT_TOKEN", ""),
-        ("GITHUB_TOKEN", "repo-secret"),
-    ]
-    real_values = dotenv.dotenv_values
-    read = []
-
-    def values(dotenv_path=None):
-        path = pathlib.Path(dotenv_path)
-        read.append(str(path))
-        if path == ROOT / ".env":
-            return dict(repo_entries)
-        return real_values(path)
-
-    monkeypatch.setattr(dotenv, "dotenv_values", values)
-    monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: tmp_path))
+    repo = tmp_path / ".env"
+    hermes = tmp_path / ".hermes" / ".env"
+    _write_env(repo, repo_entries)
+    _write_env(hermes, hermes_entries)
+    read = _isolate_sources(tmp_path, monkeypatch)
     for name in DOTENV_ALLOWLIST + ("GITHUB_TOKEN",):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("AGORA_MAX_ACTIVE", "9")   # a real environment variable outranks files
@@ -65,7 +79,7 @@ def test_repo_env_loads_before_the_hermes_fallback(tmp_path, monkeypatch):
     repo_values = dict(repo_entries)
     hermes_values = dict(hermes_entries)
 
-    assert read == [str(ROOT / ".env"), str(hermes)], "repo file must be read first"
+    assert read == [str(repo), str(hermes)], "repo file must be read first"
     # repo > hermes: the nearer file fills a name the farther one also carries…
     assert os.environ.get("NOUS_API_KEY") == "repo-nous"
     assert os.environ.get("AGORA_PORT") == "1111"
@@ -84,13 +98,26 @@ def test_repo_env_loads_before_the_hermes_fallback(tmp_path, monkeypatch):
     assert os.environ.get("GITHUB_TOKEN") is None, "an unrelated secret was imported"
 
 
+def test_a_bare_allowlisted_name_is_set_to_the_empty_string(tmp_path, monkeypatch):
+    """`load_dotenv` imported a bare `NAME` (no `=`) as ""; the allowlist must preserve it."""
+    (tmp_path / ".env").write_text("NOUS_API_KEY\n")
+    _write_env(tmp_path / ".hermes" / ".env", [("NOUS_API_KEY", "hermes-nous")])
+    _isolate_sources(tmp_path, monkeypatch)
+    for name in DOTENV_ALLOWLIST:
+        monkeypatch.delenv(name, raising=False)
+
+    Settings.from_env()
+
+    assert os.environ.get("NOUS_API_KEY") == "", "a bare name must not fall through"
+
+
 def test_env_example_carries_names_and_no_values():
     """A value in the template would be committed, so the template must be empty.
 
     Commented-out assignments count: an uncommented ``NAME=`` with an empty value is
-    still "set" for the dotenv loader, and with ``override=False`` it would shadow a
-    populated value from the fallback store with an empty string. Every line here is
-    therefore commented out, and no line may carry a value either way.
+    still "set", and because startup copies allowlisted names into an otherwise unset
+    environment it would shadow a populated value from the fallback store. Every line
+    here is therefore commented out, and no line may carry a value either way.
     """
     text = (ROOT / ".env.example").read_text()
     names = set()
@@ -131,3 +158,49 @@ def test_template_is_tracked_even_though_dotenv_files_are_ignored():
     assert ignored(".env"), "a real .env must never be committable"
     assert ignored(".env.local")
     assert not ignored(".env.example"), "the template must stay committable"
+
+
+def _read_env_names(path):
+    """Literal names passed to ``os.getenv`` or ``os.environ.get`` in one module."""
+    names = set()
+    for node in ast.walk(ast.parse(path.read_text())):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        func = node.func
+        if not isinstance(func, ast.Attribute) or not isinstance(node.args[0], ast.Constant):
+            continue
+        name = node.args[0].value
+        if not isinstance(name, str):
+            continue
+        owner = func.value
+        if func.attr == "getenv" and isinstance(owner, ast.Name) and owner.id == "os":
+            names.add(name)
+        elif (func.attr == "get" and isinstance(owner, ast.Attribute)
+              and owner.attr == "environ"):
+            names.add(name)
+    return names
+
+
+def test_every_environment_name_the_code_reads_is_allowlisted():
+    """The comment on DOTENV_ALLOWLIST is only a promise if a new read cannot escape it."""
+    read = _read_env_names(ROOT / "agora" / "config.py")
+    read |= _read_env_names(ROOT / "notify.py")
+    # Provider keys are read through `provider.api_key_env`, so the AST cannot see them.
+    read |= {provider.api_key_env for provider in PROVIDERS}
+    missing = read - set(DOTENV_ALLOWLIST)
+    assert not missing, f"read but not allowlisted: {sorted(missing)}"
+
+
+def test_the_template_only_names_allowlisted_variables():
+    """A template key the loader ignores would be a documented knob that does nothing."""
+    names = set()
+    for raw in (ROOT / ".env.example").read_text().splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        body = line[1:].strip() if line.startswith("#") else line
+        match = re.fullmatch(r"([A-Z][A-Z0-9_]*)(?:=.*)?", body)
+        if match:
+            names.add(match.group(1))
+    missing = names - set(DOTENV_ALLOWLIST)
+    assert not missing, f"template names not allowlisted: {sorted(missing)}"

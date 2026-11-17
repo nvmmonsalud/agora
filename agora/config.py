@@ -103,8 +103,10 @@ class Settings:
             Path.home() / '.hermes' / '.env',
         ):
             for name, value in dotenv_values(source).items():
-                if name in DOTENV_ALLOWLIST and value is not None and name not in os.environ:
-                    os.environ[name] = value
+                if name in DOTENV_ALLOWLIST and name not in os.environ:
+                    # A bare `NAME` line parses as None; `load_dotenv` treated that as set
+                    # to an empty string, and startup's precedence must not change here.
+                    os.environ[name] = "" if value is None else value
         default = cls()
         return cls(db_path=Path(os.getenv('AGORA_DB_PATH') or default.db_path),
                    api_key=os.getenv('OLLAMA_API_KEY'),
