@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import math
 import sys
 import time
 import uuid
@@ -58,8 +59,19 @@ def member_max_tokens(model: str) -> int:
 def model_accepts_images(model: str) -> bool:
     """Declared image support, so the vision attachment is not pinned to one model id."""
     return model in VISION_MODELS
+
+
 from agora.runner import ProviderLimiter, QueueFull, SessionScheduler, heartbeat_events
 from agora.voting import ANSWER_EXCERPT_CHARS, normalize_ballot
+
+
+def _is_real_score(value) -> bool:
+    """True only for a finite number: ``bool`` is an ``int``, and NaN is not a score."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
 
 CLASSIFIER_PROMPT = """Classify the user query. Output strict JSON only — no prose, no markdown fences.
 
@@ -545,13 +557,12 @@ class Runtime:
             if data is None:
                 diagnostic("judge_unavailable")
                 return None
-            (before, after) = (
-                data.get("agreement_before"),
-                data.get("agreement_after"),
-            )
-            if not isinstance(before, (int, float)) or not isinstance(
-                after, (int, float)
-            ):
+            before = data.get("agreement_before")
+            after = data.get("agreement_after")
+            # json.loads accepts NaN/Infinity and isinstance(True, int) is True, so the
+            # old check let a malformed reply through: clamp() mapped NaN and Infinity
+            # to 100 and -Infinity to 0, persisting invented agreement as a measurement.
+            if not (_is_real_score(before) and _is_real_score(after)):
                 return None
             clamp = lambda v: int(max(0, min(100, v)))
             return {

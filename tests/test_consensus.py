@@ -177,6 +177,49 @@ async def test_malformed_judge_output_degrades_gracefully(fake_client, parse_sse
     assert app.store.db_get_session(sid)["responses"]
 
 
+async def _assert_score_rejected(fake_client, parse_sse, session_id, payload):
+    """A judge reply that is not two finite numbers must degrade to 'unmeasured'.
+
+    ``json.loads`` accepts NaN/Infinity and ``isinstance(True, int)`` is True, so the old
+    check ran ``int(max(0, min(100, v)))`` on the garbage: NaN and Infinity became 100,
+    -Infinity became 0, and True became 1 — invented agreement persisted as a measurement.
+    """
+    from tests.conftest import runtime as app
+
+    fake_client.chat.completions.consensus_json = payload
+    chunks, sid = await _run(session_id)
+    events = parse_sse(chunks)
+
+    assert not [e for e in events if e["type"] == "consensus"], payload
+    assert [e for e in events if e["type"] == "metric_unavailable"], payload
+    assert [e for e in events if e["type"] == "done"], "judge failure is not fatal"
+    session = app.store.db_get_session(sid)
+    assert (session["agreement_before"], session["agreement_after"]) == (None, None)
+    assert session["fault_line"] is None
+    assert session["metric_status"] == "unavailable"
+
+
+async def test_nan_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-nan-judge",
+        '{"agreement_before": NaN, "agreement_after": NaN, "fault_line": "x"}',
+    )
+
+
+async def test_infinite_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-inf-judge",
+        '{"agreement_before": Infinity, "agreement_after": -Infinity, "fault_line": "x"}',
+    )
+
+
+async def test_boolean_judge_scores_are_not_a_measurement(fake_client, parse_sse):
+    await _assert_score_rejected(
+        fake_client, parse_sse, "c-bool-judge",
+        '{"agreement_before": true, "agreement_after": false, "fault_line": "x"}',
+    )
+
+
 def test_extract_json_object_handles_prose_and_fences():
     from tests.conftest import runtime as app
 
