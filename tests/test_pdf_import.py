@@ -1,0 +1,1019 @@
+"""PDF import: extraction is the easy half, refusal is the part that matters.
+
+A scanned page, an encrypted file or a file named .pdf with nothing PDF inside will all happily
+produce zero text. A source that is silently empty is worse than a rejected upload: the run
+proceeds, the council answers without the evidence, and the citation report honestly says the
+answer cited nothing.
+
+Written before the implementation, against the frozen contract in
+`docs/milestones/2026-10-29-pdf-import.md`.
+"""
+
+import hashlib
+import json
+import subprocess
+import sys
+import os
+from pathlib import Path
+
+import pytest
+
+from agora.pdf import (
+    MAX_PDF_BYTES,
+    MAX_PDF_PAGES,
+    PdfImportError,
+    extract_pdf_text,
+)
+from agora.sources import prepare_sources
+
+
+def _minimal_pdf(pages):
+    """Build a small, genuinely valid PDF with one text line per page."""
+    objs = []
+    page_ids, content_ids = [], []
+    next_id = 4
+    for _ in pages:
+        page_ids.append(next_id)
+        content_ids.append(next_id + 1)
+        next_id += 2
+
+    objs.append((1, "<< /Type /Catalog /Pages 2 0 R >>"))
+    kids = " ".join(f"{pid} 0 R" for pid in page_ids)
+    objs.append((2, f"<< /Type /Pages /Kids [{kids}] /Count {len(page_ids)} >>"))
+    objs.append((3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"))
+    for page_id, content_id, text in zip(page_ids, content_ids, pages):
+        objs.append((
+            page_id,
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >> >> /Contents {content_id} 0 R >>",
+        ))
+        stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET"
+        objs.append((content_id, f"<< /Length {len(stream)} >>\nstream\n{stream}\nendstream"))
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for number, body in sorted(objs):
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    xref_at = len(out)
+    size = max(offsets) + 1
+    out += f"xref\n0 {size}\n".encode("latin-1")
+    free = [number for number in range(1, size) if number not in offsets]
+    free_next = {number: free[index + 1] if index + 1 < len(free) else 0
+                 for index, number in enumerate(free)}
+    out += f"{free[0] if free else 0:010d} 65535 f \n".encode("latin-1")
+    for number in range(1, size):
+        if number in offsets:
+            out += f"{offsets[number]:010d} 00000 n \n".encode("latin-1")
+        else:
+            out += f"{free_next[number]:010d} 00000 f \n".encode("latin-1")
+    out += (
+        f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    ).encode("latin-1")
+    return bytes(out)
+
+
+def test_extracts_text_and_marks_each_page():
+    result = extract_pdf_text(_minimal_pdf(["Registrar note", "Second page"]))
+
+    assert result["page_count"] == 2
+    assert "Registrar note" in result["text"]
+    assert "Second page" in result["text"]
+    assert "[page 1]" in result["text"] and "[page 2]" in result["text"]
+    assert len(result["page_lines"]) == 2
+    # The marker for page 2 must sit at the recorded line, so citations can be mapped back.
+    lines = result["text"].split("\n")
+    assert lines[result["page_lines"][1]].strip() == "[page 2]"
+    assert len(result["sha256"]) == 64
+
+
+def test_extraction_is_deterministic():
+    data = _minimal_pdf(["Deterministic text"])
+    assert extract_pdf_text(data)["text"] == extract_pdf_text(data)["text"]
+
+
+def test_a_file_that_is_not_a_pdf_is_refused():
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(b"this is a text file pretending")
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(b"")
+
+
+def test_a_pdf_with_no_extractable_text_is_refused_not_imported_empty():
+    """A scanned document has pages and no text layer. That is a refusal, not an empty source."""
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_minimal_pdf([""]))
+    assert any(reason in str(error.value) for reason in ("blank_page", "no_visible_text"))
+
+
+def test_an_encrypted_pdf_is_refused_rather_than_guessed():
+    import io
+
+    from pypdf import PdfReader, PdfWriter
+
+    blank = PdfReader(io.BytesIO(_minimal_pdf(["secret"])))
+    writer = PdfWriter()
+    for page in blank.pages:
+        writer.add_page(page)
+    writer.encrypt("hunter2")
+    buffer = io.BytesIO()
+    writer.write(buffer)
+
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(buffer.getvalue())
+    assert "encrypted" in str(error.value).lower()
+
+
+def test_oversized_input_is_refused_before_parsing():
+    oversized = b"%PDF-1.4\n" + b"0" * (MAX_PDF_BYTES + 1)
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(oversized)
+
+
+def test_extracted_text_is_bounded_for_the_source_boundary():
+    result = extract_pdf_text(_minimal_pdf(["short"]))
+    assert len(result["text"].encode("utf-8")) <= MAX_PDF_BYTES
+
+
+def test_it_composes_with_the_source_boundary():
+    """The extracted text is text, so it enters the boundary as a text source.
+
+    prepare_sources only accepts .txt/.md basenames (sources.py:56) and rejects control
+    characters other than newline and tab (sources.py:60). The PDF name is carried as the
+    display name; the filename the boundary sees describes what the content actually is.
+    """
+    result = extract_pdf_text(_minimal_pdf(["Registrar note about the filing"]))
+    prepared = prepare_sources([
+        {
+            "name": "filing-note.pdf",
+            "filename": "filing-note.txt",
+            "text": result["text"],
+        }
+    ])
+    assert len(prepared) == 1
+    assert "Registrar note" in prepared[0]["text"]
+    assert len(prepared[0]["text"].splitlines()) > 1
+
+
+def test_extracted_text_contains_no_control_characters():
+    """pypdf emits form feeds between pages; the source boundary rejects them.
+
+    Extraction that succeeds and is then refused for containing \x0c would be a silent trap,
+    so the text must already be plain: tabs and newlines only.
+    """
+    result = extract_pdf_text(_minimal_pdf(["First page", "Second page"]))
+    offenders = {c for c in result["text"] if ord(c) < 32 and c not in "\n\t"}
+    assert not offenders, f"control characters survived extraction: {offenders!r}"
+    assert "\r" not in result["text"]
+
+
+def _pdf_with_declared_pages(count):
+    """Declare many pages while staying inside the byte cap: the cap must bound work too.
+
+    Every page shares one content object, so the file grows by ~90 bytes per declared page and
+    the page-count refusal is reached before the byte cap is.
+    """
+    kids = " ".join(f"{5 + i} 0 R" for i in range(count))
+    content = "BT /F1 12 Tf 72 720 Td (page) Tj ET"
+    objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, f"<< /Type /Pages /Kids [{kids}] /Count {count} >>"),
+        (3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, f"<< /Length {len(content)} >>\nstream\n{content}\nendstream"),
+    ]
+    for index in range(count):
+        objects.append((
+            5 + index,
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            "/Resources << /Font << /F1 3 0 R >> >> /Contents 4 0 R >>",
+        ))
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for number, body in sorted(objects):
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    xref_at = len(out)
+    size = max(offsets) + 1
+    out += f"xref\n0 {size}\n".encode("latin-1")
+    free = [number for number in range(1, size) if number not in offsets]
+    free_next = {number: free[index + 1] if index + 1 < len(free) else 0
+                 for index, number in enumerate(free)}
+    out += f"{free[0] if free else 0:010d} 65535 f \n".encode("latin-1")
+    for number in range(1, size):
+        if number in offsets:
+            out += f"{offsets[number]:010d} 00000 n \n".encode("latin-1")
+        else:
+            out += f"{free_next[number]:010d} 00000 f \n".encode("latin-1")
+    out += (
+        f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
+    ).encode("latin-1")
+    return bytes(out)
+
+
+def test_a_document_declaring_too_many_pages_is_refused_before_extraction():
+    import time
+
+    started = time.monotonic()
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_pdf_with_declared_pages(MAX_PDF_PAGES + 1))
+    assert "too_many_pages" in str(error.value)
+    assert time.monotonic() - started < 10, "the refusal must not walk every declared page"
+
+
+def test_declared_page_count_bound_is_documented():
+    assert isinstance(MAX_PDF_PAGES, int) and 0 < MAX_PDF_PAGES <= 5000
+
+
+def test_a_structurally_truncated_pdf_is_refused_rather_than_partly_read():
+    """Most of the text is not the document. A missing endobj means an incomplete file."""
+    broken = _minimal_pdf(["First page", "Second page"]).replace(b"endobj", b"", 1)
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(broken)
+
+
+def test_truncated_later_content_does_not_return_partial_success():
+    data = _minimal_pdf(["First page", "Second page"])
+    cut = data.rindex(b"stream") + 20
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(data[:cut])
+
+
+def test_a_jbig2_document_is_refused_before_parsing():
+    """That codec can call an external decoder and write temporary files. Neither may happen."""
+    # The previous fixture injected "/Filter /JBIG2Decode" as loose bytes before the trailer,
+    # which only a byte search could see — it was never a filter on any object. This is what a
+    # JBIG2 document actually looks like: an image XObject declaring the codec.
+    data = _document([_page(1)], image_filter=b"/JBIG2Decode")
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    # The reason code changed when the byte search became an object-graph allowlist; the intent
+    # did not. A JBIG2 request must be refused as a decoder/image refusal, not as generic
+    # malformedness.
+    assert str(error.value) in {"external_decoder", "image_content"}
+
+
+def test_parser_diagnostics_are_silenced(caplog):
+    """A parser warning must never carry document content or internals into a log.
+
+    pypdf installs its own handlers at import, so "no handlers" is not the property to assert.
+    The property is that nothing propagates to the application's root logger, which is where
+    records actually escape into stdout, files or a log shipping pipeline.
+    """
+    import logging
+
+    logger = logging.getLogger("pypdf")
+    assert logger.propagate is False
+
+    with caplog.at_level(logging.DEBUG, logger="pypdf"):
+        extract_pdf_text(_minimal_pdf(["quiet page"]))
+    leaked = [record for record in caplog.records if record.name.startswith("pypdf")]
+    assert not leaked, f"parser diagnostics reached the root logger: {leaked[:2]}"
+
+
+def test_extraction_runs_out_of_process(tmp_path, monkeypatch):
+    """The memory claim is only true if extraction does not run in the caller's process."""
+    import subprocess as subprocess_module
+
+    seen = []
+    real_run = subprocess_module.run
+
+    def recording_run(*args, **kwargs):
+        seen.append(args[0] if args else kwargs.get("args"))
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess_module, "run", recording_run)
+    extract_pdf_text(_minimal_pdf(["runs elsewhere"]))
+    assert seen, "extraction ran in-process; a decompression bomb would hit the caller"
+
+
+def test_a_decompression_bomb_is_contained(tmp_path):
+    """The parent must not absorb the expansion, whatever the worker decides."""
+    import resource
+    import zlib
+
+    payload = zlib.compress(b"BT /F1 12 Tf " + b"(AAAAAAAA) Tj " * 400_000)
+    assert len(payload) < MAX_PDF_BYTES, "bomb must fit inside the input cap to be interesting"
+    stream = payload
+    objects = [
+        (1, "<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, "<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            "/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for number, body in objects:
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n{body}\nendobj\n".encode("latin-1")
+    offsets[5] = len(out)
+    out += b"5 0 obj\n<< /Length " + str(len(stream)).encode() + b" /Filter /FlateDecode >>\nstream\n"
+    out += stream + b"\nendstream\nendobj\n"
+    xref_at = len(out)
+    out += f"xref\n0 6\n".encode("latin-1")
+    out += b"0000000000 65535 f \n"
+    for number in range(1, 6):
+        out += f"{offsets[number]:010d} 00000 n \n".encode("latin-1")
+    out += f"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n".encode("latin-1")
+    bomb = bytes(out)
+    assert len(bomb) < MAX_PDF_BYTES
+
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    try:
+        extract_pdf_text(bomb)
+    except PdfImportError:
+        pass
+    after = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    growth_mb = (after - before) / (1024 * 1024 if after > 10_000_000 else 1024)
+    assert growth_mb < 64, f"the caller absorbed {growth_mb:.1f} MB of decompression"
+
+
+# --- Threat-model criteria 1-6: the hardening pass ---------------------------------------
+# Each test below is written so that DELETING the guard it targets makes it fail. A test that
+# still passes with the guard removed is a test of nothing, which is what the M7 review proved
+# two of my earlier tests were.
+
+def _hand_built(objects, *, trailer_extra=b"", omit_pages=0):
+    """Assemble a PDF from (number, body) pairs, with a correct xref."""
+    bodies = list(objects)
+    if omit_pages:
+        bodies = bodies[: len(bodies) - omit_pages]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = {}
+    for number, body in sorted(bodies):
+        offsets[number] = len(out)
+        out += f"{number} 0 obj\n".encode("latin-1") + body + b"\nendobj\n"
+    xref_at = len(out)
+    size = max(offsets) + 1
+    out += f"xref\n0 {size}\n".encode("latin-1")
+    free = [number for number in range(1, size) if number not in offsets]
+    free_next = {number: free[index + 1] if index + 1 < len(free) else 0
+                 for index, number in enumerate(free)}
+    out += f"{free[0] if free else 0:010d} 65535 f \n".encode("latin-1")
+    for number in range(1, size):
+        if number in offsets:
+            out += f"{offsets[number]:010d} 00000 n \n".encode("latin-1")
+        else:
+            out += f"{free_next[number]:010d} 00000 f \n".encode("latin-1")
+    out += b"trailer\n<< /Size " + str(size).encode() + b" /Root 1 0 R" + trailer_extra + b" >>\n"
+    out += b"startxref\n" + str(xref_at).encode() + b"\n%%EOF\n"
+    return bytes(out)
+
+
+def _page(n, parent=2, extra=b""):
+    content = f"BT /F1 12 Tf 72 720 Td (page {n} text) Tj ET".encode("latin-1")
+    return content
+
+
+def _document(page_bodies, *, declared=None, image_filter=None, escape_filter=False,
+              drop_page_object=False, skip_eof=False, xobject_subtype=b"/Image",
+              subtype_indirect=False):
+    """A small valid document, optionally carrying the payloads this hardening must refuse."""
+    n = len(page_bodies)
+    declared = n if declared is None else declared
+    ids = [(4 + 2 * i, 5 + 2 * i) for i in range(n)]
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, (f"<< /Type /Pages /Kids [{' '.join(f'{p} 0 R' for p, _ in ids)}] "
+             f"/Count {declared} >>").encode("latin-1")),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ]
+    if subtype_indirect:
+        objects.append((101, xobject_subtype))
+    xobject = b""
+    if image_filter is not None:
+        objects.append((100, (
+            b"<< /Type /XObject /Subtype " + (b"101 0 R" if subtype_indirect else xobject_subtype) +
+            b" /Width 1 /Height 1 /ColorSpace /DeviceGray "
+            b"/BitsPerComponent 8 /Filter " + image_filter + b" /Length 4 >>\nstream\n\x00\x00\x00\x00\nendstream"
+        )))
+        xobject = b" /XObject << /Im0 100 0 R >>"
+    for index, (page_id, content_id) in enumerate(ids):
+        objects.append((page_id, (
+            f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            f"/Resources << /Font << /F1 3 0 R >>{xobject.decode('latin-1')} >> "
+            f"/Contents {content_id} 0 R >>").encode("latin-1")))
+        body = page_bodies[index]
+        objects.append((content_id, b"<< /Length " + str(len(body)).encode() + b" >>\nstream\n"
+                                 + body + b"\nendstream"))
+    data = _hand_built(objects, omit_pages=1 if drop_page_object else 0)
+    if skip_eof:
+        data = data.replace(b"%%EOF\n", b"")
+    return data
+
+
+def test_an_image_bearing_document_is_refused():
+    """The supported class is image-free; refusing images deletes more code than it adds."""
+    # FlateDecode is on the allowlist, so only the image rule can refuse this. With DCTDecode the
+    # filter allowlist would refuse it too, and deleting the image rule would not fail the test.
+    data = _document([_page(1)], image_filter=b"/FlateDecode")
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "image_content" in str(error.value)
+
+
+def test_a_document_declaring_more_pages_than_it_holds_is_refused():
+    """Declared 3, contains 2. Success here is the silent partial extraction the review found."""
+    data = _document([_page(1), _page(2)], declared=3)
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(data)
+
+
+def test_a_document_missing_its_eof_marker_is_refused():
+    data = _document([_page(1)], skip_eof=True)
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(data)
+
+
+def test_the_worker_reports_a_digest_of_the_text_it_produced():
+    """Criterion 6: the parent checked the INPUT digest, which proves nothing about the text."""
+    result = extract_pdf_text(_document([_page(1), _page(2)]))
+    assert result["text_sha256"] == hashlib.sha256(result["text"].encode("utf-8")).hexdigest()
+
+
+def test_extraction_creates_no_files(tmp_path):
+    """Criterion 2: a filesystem trap, not an inspection of the source."""
+    trap = tmp_path / "trap"
+    trap.mkdir()
+    before = sorted(p.name for p in trap.rglob("*"))
+    env_before = {k: os.environ.get(k) for k in ("TMPDIR", "HOME")}
+    os.environ["TMPDIR"] = str(trap)
+    os.environ["HOME"] = str(trap)
+    try:
+        extract_pdf_text(_document([_page(1)]))
+    finally:
+        for key, value in env_before.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+    assert sorted(p.name for p in trap.rglob("*")) == before
+
+
+def test_extraction_installs_the_no_external_decoder_boundary(tmp_path):
+    """The P1 from the third review: pypdf decodes XRef and object streams before any walk runs.
+
+    The check runs in a FRESH PROCESS with a stub `jbig2dec` on PATH. In-process it proves nothing:
+    pypdf's default configuration is built at import time, so on a machine without the binary the
+    assertion holds whether or not the boundary is installed. Only a child process that sees the
+    stub at import can tell the two apart, and removing the boundary must fail this test.
+    """
+    import base64
+
+    stub = tmp_path / "jbig2dec"
+    stub.write_text("#!/bin/sh\nexit 1\n")
+    stub.chmod(0o755)
+    document = base64.b64encode(_document([_page(1)])).decode()
+    script = (
+        "import base64, sys;"
+        "sys.path.insert(0, %r);"
+        "from agora.pdf_worker import _extract;"
+        "_extract(base64.b64decode(sys.argv[1]));"
+        "from pypdf import get_configuration;"
+        "print(get_configuration().jbig2dec_binary)"
+    ) % str(Path.cwd())
+    completed = subprocess.run(
+        [sys.executable, "-c", script, document],
+        capture_output=True, text=True, timeout=120,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert completed.returncode == 0, completed.stderr[-600:]
+    assert completed.stdout.strip() == "None", (
+        f"the decoder binary resolved to {completed.stdout.strip()!r}: the boundary is not installed"
+    )
+
+
+def test_a_forged_worker_reply_is_refused():
+    """The caller's digest cross-check had no test: nothing forged a reply to prove it runs."""
+    real_run = subprocess.run
+
+    payload_bytes = b"%PDF-forged\n"
+
+    def forged(*_args, **_kwargs):
+        payload = {
+            "text": "[page 1]\nfabricated text\n",
+            "page_count": 1,
+            "sha256": hashlib.sha256(payload_bytes).hexdigest(),
+            "text_sha256": "0" * 64,            # does not match the text it carries
+            "page_lines": [0],
+        }
+        return subprocess.CompletedProcess([], 0, json.dumps(payload).encode())
+
+    subprocess.run = forged
+    try:
+        with pytest.raises(PdfImportError):
+            extract_pdf_text(payload_bytes)
+    finally:
+        subprocess.run = real_run
+
+
+def test_an_image_whose_subtype_is_an_indirect_reference_is_refused():
+    """`/Subtype 101 0 R` resolving to /Image is still an image."""
+    data = _document([_page(1)], image_filter=b"/FlateDecode", subtype_indirect=True)
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(data)
+    assert "image_content" in str(error.value)
+
+
+def test_object_headers_inside_a_stream_do_not_confuse_the_counters():
+    """A stream body containing "9 0 obj" is not an object, and must not cause a false refusal."""
+    body = b"9 0 obj\nBT /F1 12 Tf 72 720 Td (decoy header above) Tj ET"
+    data = _document([body])
+    assert extract_pdf_text(data)["page_count"] == 1
+
+
+def test_a_long_bookmark_chain_is_not_refused():
+    """A depth cap counted linear /Next hops as nesting: 38+ bookmarks refused a valid report."""
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R /Outlines 10 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length 44 >>\nstream\nBT /F1 12 Tf 72 720 Td (page one text) Tj ET\nendstream"),
+        (10, b"<< /Type /Outlines /First 11 0 R /Count 60 /Last 70 0 R >>"),
+    ]
+    for number in range(11, 71):
+        tail = b" /Next %d 0 R" % (number + 1) if number < 70 else b""
+        objects.append((number, b"<< /Title (chapter) /Parent 10 0 R" + tail + b" >>"))
+    data = _hand_built(objects)
+    assert extract_pdf_text(data)["page_count"] == 1
+
+
+def test_cr_only_line_endings_are_accepted():
+    """`(?m)^` does not see CR-only files, so a valid document counted zero objects."""
+    data = _document([_page(1)]).replace(b"\n", b"\r")
+    assert extract_pdf_text(data)["page_count"] == 1
+
+
+def test_the_decoder_refuses_inside_the_worker_configuration(tmp_path):
+    """The boundary was asserted as installed but nothing proved the decoder actually refuses.
+
+    Runs in a fresh process with a stub `jbig2dec` that records its invocation, so a spawn would
+    be visible. The decode must raise, and the stub must never run.
+    """
+    import base64
+
+    marker = tmp_path / "invoked"
+    stub = tmp_path / "jbig2dec"
+    stub.write_text(f"#!/bin/sh\n: > {marker}\nexit 1\n")
+    stub.chmod(0o755)
+    script = tmp_path / "probe.py"
+    script.write_text(
+        "import base64, sys\n"
+        f"sys.path.insert(0, {str(Path.cwd())!r})\n"
+        "from agora.pdf_worker import _extract\n"
+        "_extract(base64.b64decode(sys.argv[1]))\n"
+        "from pypdf.filters import JBIG2Decode\n"
+        "try:\n"
+        "    JBIG2Decode.decode(b'\\x00\\x01', {})\n"
+        "    print('DECODED')\n"
+        "except Exception as error:\n"
+        "    print('REFUSED', type(error).__name__)\n"
+    )
+    completed = subprocess.run(
+        [sys.executable, str(script), base64.b64encode(_document([_page(1)])).decode()],
+        capture_output=True, text=True, timeout=120,
+        env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}", "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert completed.returncode == 0, completed.stderr[-600:]
+    assert completed.stdout.startswith("REFUSED"), completed.stdout
+    assert not marker.exists(), "the external decoder was invoked"
+
+
+def test_the_object_visit_budget_refuses_a_document_that_exceeds_it(monkeypatch):
+    """The only remaining ceiling is a resource bound; it must actually fire."""
+    import agora.pdf_worker as worker
+
+    monkeypatch.setattr(worker, "_MAX_OBJECTS", 1)
+    with pytest.raises(PdfImportError) as error:
+        worker._extract(_document([_page(1)]))
+    assert "structure_invalid" in str(error.value)
+
+
+def _flate_document(pages, corrupt_index=None):
+    """A document whose content streams are Flate-compressed, optionally corrupted."""
+    import zlib
+
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [" + b" ".join(b"%d 0 R" % (4 + 2 * i) for i in range(len(pages)))
+            + b"] /Count " + str(len(pages)).encode() + b" >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+    ]
+    for index, text in enumerate(pages):
+        page_id, content_id = 4 + 2 * index, 5 + 2 * index
+        objects.append((page_id, (
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents " + str(content_id).encode() + b" 0 R >>")))
+        raw = b"BT /F1 12 Tf 72 720 Td (" + text.encode() + b") Tj ET"
+        compressed = bytearray(zlib.compress(raw))
+        if corrupt_index is not None and index == corrupt_index:
+            compressed[len(compressed) // 2] ^= 0xFF
+        objects.append((content_id, (
+            b"<< /Length " + str(len(compressed)).encode() + b" /Filter /FlateDecode >>\nstream\n"
+            + bytes(compressed) + b"\nendstream")))
+    return _hand_built(objects)
+
+
+def test_a_truncated_deflate_stream_refuses_instead_of_returning_partial_text():
+    """The parser salvages a truncated stream silently; that is the failure this refuses.
+
+    Verified against pypdf directly: a deflate stream cut to 60% of its bytes makes
+    `extract_text()` return '' for that page with no exception, while the next page reads
+    normally. The document would be reported as successfully imported with a missing page.
+    A bit-flipped stream is NOT a valid fixture here - the parser raises on its own, so the
+    test would pass with the guard removed.
+    """
+    import zlib
+
+    raw = b"BT /F1 12 Tf 72 720 Td (page one text that will be cut short) Tj ET"
+    cut = zlib.compress(raw)
+    cut = cut[: int(len(cut) * 0.6)]
+    plain = b"BT /F1 12 Tf 72 720 Td (page two text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(cut)).encode() + b" /Filter /FlateDecode >>\nstream\n"
+            + cut + b"\nendstream"),
+        (6, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>"),
+        (7, b"<< /Length " + str(len(plain)).encode() + b" >>\nstream\n" + plain + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_hand_built(objects))
+    assert "blank_page" in str(error.value)
+
+
+def test_a_valid_flate_document_is_still_accepted():
+    """The integrity check must not refuse the ordinary case."""
+    result = extract_pdf_text(_flate_document(["first page text", "second page text"]))
+    assert result["page_count"] == 2
+    assert "second page text" in result["text"]
+
+
+def test_a_dict_only_reference_cycle_does_not_exhaust_the_budget():
+    """`node[key]` resolves through __getitem__, so a dict-only cycle never reached `seen`."""
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> /PieceInfo 20 0 R >> /Contents 5 0 R >>"),
+        (5, b"<< /Length 44 >>\nstream\nBT /F1 12 Tf 72 720 Td (page one text) Tj ET\nendstream"),
+        (20, b"<< /K 21 0 R /Type /StructElem >>"),
+        (21, b"<< /P 20 0 R /Type /StructElem >>"),
+    ]
+    result = extract_pdf_text(_hand_built(objects))
+    assert result["page_count"] == 1
+
+
+def _document_with_title(title_payload):
+    """A valid document plus one extra object carrying an adversarial title string."""
+    content = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        (6, b"<< /Title (" + title_payload + b") >>"),
+    ]
+    return _hand_built(objects)
+
+
+def test_an_object_header_at_the_start_of_a_line_inside_a_string_is_not_counted():
+    """The distinguishing case: lexical counting sees 6 objects and 5 terminators, the scanner 5/5.
+
+    The payload must begin at a line start, because that is what the lexical counter anchors on;
+    any other placement would pass whether or not the scanner exists.
+    """
+    data = _document_with_title(b"first line of the title\n9 0 obj second line of the title")
+    assert extract_pdf_text(data)["page_count"] == 1
+
+
+def _chained_flate_document(truncate=True, prefix=b"/ASCIIHexDecode", payload=None):
+    """Flate behind another filter, optionally truncated inside the deflate layer."""
+    import zlib
+
+    text = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    compressed = zlib.compress(text)
+    if truncate:
+        compressed = compressed[: int(len(compressed) * 0.6)]
+    if payload is None:
+        payload = compressed.hex().encode("ascii") + b">"
+    content = b"BT /F1 12 Tf 72 720 Td (page two text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(payload)).encode() + b" /Filter [" + prefix.decode().encode()
+            + b" /FlateDecode] >>\nstream\n" + payload + b"\nendstream"),
+        (6, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>"),
+        (7, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    return _hand_built(objects)
+
+
+def test_endobj_on_the_same_line_as_the_dictionary_close_is_accepted():
+    """`>> endobj` is valid and common; anchoring the terminator at line start refused it."""
+    assert extract_pdf_text(_document([_page(1)]).replace(b">>\nendobj", b">> endobj"))["page_count"] == 1
+
+
+def _flate_with_filter_key(key, truncate=True):
+    """A Flate content stream written with an arbitrary filter key (e.g. the /F alias)."""
+    import zlib
+
+    text = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    compressed = zlib.compress(text)
+    if truncate:
+        compressed = compressed[: int(len(compressed) * 0.6)]
+    other = b"BT /F1 12 Tf 72 720 Td (page two text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R 6 0 R] /Count 2 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(compressed)).encode() + b" " + key + b" /FlateDecode >>\nstream\n"
+            + compressed + b"\nendstream"),
+        (6, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>"),
+        (7, b"<< /Length " + str(len(other)).encode() + b" >>\nstream\n" + other + b"\nendstream"),
+    ]
+    return _hand_built(objects)
+
+
+def test_the_abbreviated_filter_key_is_read_like_the_long_one():
+    """`/F` is the same key as `/Filter`; reading only `/Filter` let a truncated stream through."""
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_flate_with_filter_key(b"/F"))
+    assert any(reason in str(error.value)
+               for reason in ("blank_page", "invalid_pdf", "page_extraction_failed"))
+
+
+def test_an_intact_stream_behind_the_abbreviated_key_is_refused_by_the_parser():
+    """`/F` is not a filter key to pypdf: it parses the compressed bytes as content and fails.
+
+    The guard reads `/F` defensively so a truncated stream refuses with the true reason rather
+    than a parser error, but this module cannot make a `/F` document readable - only lenient
+    readers such as mupdf accept it. Asserting acceptance here was wrong when first written.
+    """
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_flate_with_filter_key(b"/F", truncate=False))
+    assert "invalid_pdf" in str(error.value) or "page_extraction_failed" in str(error.value)
+
+
+def test_a_single_non_flate_filter_is_not_treated_as_flate():
+    """The zlib check ran on every filtered stream, refusing valid ASCIIHex as `stream_corrupt`."""
+    content = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    payload = content.hex().encode("ascii") + b">"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(payload)).encode() + b" /Filter /ASCIIHexDecode >>\nstream\n"
+            + payload + b"\nendstream"),
+    ]
+    assert extract_pdf_text(_hand_built(objects))["page_count"] == 1
+
+
+def _document_with_font_named(font_name):
+    """The font object is LAST, so a false stream keyword swallows it and unbalances the count."""
+    content = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        (6, b"<< /Type /Font /Subtype /Type1 /BaseFont /" + font_name + b" >>"),
+    ]
+    return _hand_built(objects)
+
+
+def test_a_font_name_containing_stream_is_not_a_stream_keyword():
+    """`/BaseFont /BitstreamVeraSans-Roman` made the masker treat the rest of the file as a stream.
+
+    The font is the final object, so without the token-boundary check everything from the name to
+    end-of-file is discarded and the last object is left unterminated: a valid document refused.
+    """
+    assert extract_pdf_text(_document_with_font_named(b"BitstreamVeraSans-Roman"))["page_count"] == 1
+
+
+def test_a_document_with_a_blank_page_is_refused():
+    """The declared trade: a page that reads as empty refuses the document.
+
+    This is the cost of using per-page emptiness as the completeness signal instead of parsing
+    filters. It is accepted because a text-import module has no use for a document it cannot read
+    on some page, and because a blank page is indistinguishable from a silently truncated one.
+    """
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R 5 0 R] /Count 2 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>"),
+        (5, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> >>"),
+        (6, b"<< /Length 44 >>\nstream\nBT /F1 12 Tf 72 720 Td (page one text) Tj ET\nendstream"),
+    ]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_hand_built(objects))
+    assert "blank_page" in str(error.value)
+
+
+def test_a_page_of_invisible_format_characters_is_not_text():
+    """A glyph mapped to U+200B through /ToUnicode survived `strip()` and read as content.
+
+    Two earlier fixtures proved nothing: raw UTF-8 bytes are decoded as PDFDocEncoding, and a
+    UTF-16 BOM inside a simple string is not decoded by the parser either. Both produced visible
+    junk text. This one maps code 0x00 to U+200B in a ToUnicode CMap, so the page genuinely
+    extracts to a single zero-width space.
+    """
+    cmap = b"""/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CMapName /ZW def
+/CMapType 2 def
+1 begincodespacerange
+<00> <ff>
+endcodespacerange
+1 beginbfchar
+<00> <200B>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end"""
+    content = b"BT /F1 12 Tf 72 720 Td (\x00) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        (6, b"<< /Length " + str(len(cmap)).encode() + b" >>\nstream\n" + cmap + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_hand_built(objects))
+    assert "blank_page" in str(error.value)
+
+
+def test_text_containing_the_letters_bi_is_not_an_inline_image():
+    """The inline-image check must not treat a text operand as an operator."""
+    content = b"BT /F1 12 Tf 72 720 Td (Quarterly BI report) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    assert extract_pdf_text(_hand_built(objects))["page_count"] == 1
+
+
+def test_an_inline_image_with_text_is_refused():
+    content = (b"q BI /W 4 /H 4 /BPC 8 /CS /G ID \x00\x01\x02\x03 EI Q "
+               b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET")
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_an_image_dictionary_without_a_subtype_is_refused():
+    """Refusing on pixel dimensions rather than only on the /Subtype label."""
+    content = b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> /XObject << /Im0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        (6, b"<< /Width 4 /Height 4 /BitsPerComponent 8 /ColorSpace /DeviceGray "
+            b"/Length 4 >>\nstream\n\x00\x01\x02\x03\nendstream"),
+    ]
+    with pytest.raises(PdfImportError) as error:
+        extract_pdf_text(_hand_built(objects))
+    assert "image_content" in str(error.value)
+
+
+def test_inline_image_in_form_is_refused():
+    page = b"/Fm0 Do BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    form = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(page)).encode() + b" >>\nstream\n" + page + b"\nendstream"),
+        (6, b"<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length " + str(len(form)).encode() + b" >>\nstream\n" + form + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_non_stream_in_content_array_is_refused():
+    content = b"BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents [5 0 R 42] >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_inline_image_in_nested_compressed_form_is_refused():
+    import zlib
+
+    page = b"/Fm0 Do BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    outer = b"/Fm1 Do"
+    inner = zlib.compress(b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q")
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(page)).encode() + b" >>\nstream\n" + page + b"\nendstream"),
+        (6, b"<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /XObject << /Fm1 7 0 R >> >> /Length " + str(len(outer)).encode() + b" >>\nstream\n" + outer + b"\nendstream"),
+        (7, b"<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Filter /FlateDecode /Length " + str(len(inner)).encode() + b" >>\nstream\n" + inner + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_hand_built(objects))
+
+
+@pytest.mark.parametrize("page_type, extra", [(b"", []), (b"/Type 6 0 R ", [(6, b"/Page")])])
+def test_inline_image_refused_when_page_type_missing_or_indirect(page_type, extra):
+    content = (b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q "
+               b"BT /F1 12 Tf 72 720 Td (page text) Tj ET")
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< " + page_type + b"/Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        *extra,
+    ]
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_inline_image_in_xobject_with_missing_subtype_is_refused():
+    page = b"/Fm0 Do BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    form = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(page)).encode() + b" >>\nstream\n" + page + b"\nendstream"),
+        (6, b"<< /Type /XObject /BBox [0 0 10 10] /Length " + str(len(form)).encode() + b" >>\nstream\n" + form + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(_hand_built(objects))
+
+
+@pytest.mark.parametrize("xobject_type", [b"", b"/Type 7 0 R "])
+def test_inline_image_in_xobject_missing_subtype_refused_without_direct_type(xobject_type):
+    page = b"/Fm0 Do BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    form = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(page)).encode() + b" >>\nstream\n" + page + b"\nendstream"),
+        (6, b"<< " + xobject_type + b"/BBox [0 0 10 10] /Length " + str(len(form)).encode() + b" >>\nstream\n" + form + b"\nendstream"),
+    ]
+    if xobject_type:
+        objects.append((7, b"/XObject"))
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_malformed_dictionary_is_refused_by_public_importer():
+    data = _minimal_pdf(["surviving text"]).replace(b">>", b">X", 1)
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(data)

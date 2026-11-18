@@ -1,0 +1,167 @@
+# PDF import: threat model and acceptance criteria
+
+Status: **scoping document with the work now implemented.** PR #34 remains a draft, but its P1s
+are closed and a fourth review found no security-mechanism defect — two false-refusal P2s and three
+unsupported claims, all corrected in `77a9985` and the commit that follows it. This line previously
+said "two unfixed P1s", which was true when written and false within the hour.
+
+## Why this is deferred rather than patched
+
+Two adversarial passes were run. The first found resource amplification (a 10,345-byte file
+reaching 349 MB RSS) and silent partial-document success; both were fixed. The second found two
+more P1s that are structural rather than incidental:
+
+1. **Escaped names defeat the codec guard.** The JBIG2 refusal searched raw bytes for
+   `JBIG2Decode`. PDF names are hex-escapeable, so `/#4A#42#49#47#32Decode` is the same name and
+   reopens the external-decoder path. A guard a document can re-spell is not a guard.
+2. **Parser recovery still permits silent partial extraction.** `strict=True` narrows the shapes
+   that survive; it does not close the class. A document can yield some pages and no error, which
+   is the "half a record reported as whole" failure the contract exists to prevent.
+
+## Threat model
+
+Assumptions, stated so they can be argued with:
+
+| Question | Answer |
+|---|---|
+| Who supplies the PDF? | The operator, or a counterparty whose documents the operator is reviewing |
+| Is the operator hostile? | No |
+| Is the document hostile? | **Possibly yes** — that is the Agora use case: evidence review of third-party documents |
+| Trust boundary | The PDF crosses into the process that holds the operator's sessions and sources |
+| What is at risk | Availability of the operator's machine; confidentiality of local files; integrity of the evidence a run cites |
+
+The confidentiality and integrity risks are why "it runs in a worker with a memory limit" is not
+sufficient: the failures of interest are **a decoder writing to disk** and **a document claiming
+text it does not contain**, neither of which a memory ceiling addresses.
+
+Explicitly out of scope: a hostile PDF exploiting a memory-safety bug in a C extension. The
+answer to that class is not input validation, it is not shipping a C parser.
+
+## Acceptance criteria for the scoped fix
+
+1. **No external decoder, ever.** The enforcement is the **disabled capability**, not a name list:
+   `jbig2dec_binary=None` makes the parser raise instead of spawning, and a fresh-process test with
+   a recording stub on PATH proves the decoder refuses. Filter-name policing was implemented and
+   withdrawn: four passes reached a decoder-shaped bypass through a new spelling each time
+   (`/Filter`, a chain, a double chain, the abbreviated `/F` key), and object-stream filters are
+   decoded by pypdf before any walk can see them. A name list enumerates a syntax that is richer
+   than the list. Image **XObject dictionaries** are refused on `/Subtype /Image` or on
+   `/Width`+`/Height` without a subtype. **Inline images are not detected:** a scan for the `BI`
+   operator refused ordinary text containing those letters and still missed an inline image inside
+   a Form XObject, so it was removed rather than refined. Inline images are a rendering concern,
+   not a codec-execution path, and the decoder binary is disabled regardless.
+2. **No writes.** Extraction performs no file creation. Two mechanisms, and the honest split
+   between them: the **decoder boundary** (`jbig2dec_binary=None`) is what makes an external write
+   impossible, and a test proves the decoder refuses without spawning a stub on PATH; the
+   **filesystem trap** is a weaker observation — it compares the directory before and after, so a
+   write created and removed inside the run is invisible to it. An earlier version of this
+   criterion said the property was "verified by running with a filesystem trap rather than by
+   inspection", which over-credited the trap.
+3. **Completeness is checked where it is observable: per page.** The byte-level structure checker
+   was **withdrawn**. It paired object/terminator tokens over a masked copy of the file, and eight
+   passes produced both failure directions from it: a `stream` substring inside a font name masked a
+   missing terminator (bypass), a font named `BitstreamVeraSans-Roman` refused a valid document
+   (false refusal), and the balanced-counts file was accepted until tokens were paired in sequence.
+   A syntax I parse myself, to police a parser that implements the same syntax more completely,
+   cannot win. **Not checked at all now:** trailing bytes after `%%EOF`, object/terminator balance,
+   xref offset accuracy. A file broken in those ways is refused only if the parser refuses it or a
+   page comes back empty.
+
+4. **A page cannot be silently half-read - in its empty form.** Every declared page must yield
+   at least one character that is printable and not a space; a page that yields nothing of that
+   kind refuses the whole document (`blank_page`). This
+   replaces every filter-level check, because per-page emptiness is how the failure has always
+   surfaced: a truncated Flate stream decoded to nothing and the document was reported successful.
+   The property is now independent of spelling - a chain, an alias, an object stream, a predictor -
+   since none of them change what the page reads as. **The trade is explicit:** a genuinely blank
+   page refuses its document. **The limitation is explicit too:** this detects a page that reads as
+   *empty*, not one that yields *some* text from a partially decoded stream. Measured in the
+   tenth pass: cuts leaving **1 of 30 lines** are accepted (4/126 Flate, 232/681 raw,
+   16/254 ASCIIHex+Flate, 4/134 double-Flate, 7/153 predictor), and a truncated Form XObject with
+   one surviving line is accepted with the rest dropped. The emptiness test also counts a
+   printable-but-blank glyph, such as a Hangul filler or an empty Braille cell, as text: it can
+   tell invisible-but-unprintable from visible, not invisible-though-printable. Enumerating those
+   code points is the same exercise that failed four times on filter names, so it is stated here
+   instead.
+   History: passes 5, 6, 7 and 8 each found the same silent truncation one spelling further in, and
+   each previous fix added a decoder or a name to a list. Those decoders are deleted (the worker
+   went from 378 lines at `7164e15` to 233 at `5cd4adc`) and the check moved to the one place the
+   symptom is unambiguous.
+
+5. **Bounded work, not just bounded bytes.** Already implemented: worker process, address-space
+   and CPU ceilings, RSS watchdog, page cap. Keep, and add a wall-clock assertion per document.
+6. **Claims must match the mechanism.** (Implemented as the output digest, with the boundary
+   stated: the digest proves the worker's reply is internally consistent and that the parent
+   recomputes the same bytes it will publish. It does **not** prove the text came from the
+   document. A compromised worker is outside this threat model, and a reply that fabricates text
+   with a matching digest is not detected by this check.) The current parent-side check recomputes the *input*
+   digest; it proves the worker saw the bytes, not that the text came from them. Either add a
+   digest of the extracted text computed inside the worker and cross-checked, or state plainly
+   that a compromised worker is outside this threat model. Do not claim protection that does not
+   exist.
+7. **An adversarial pass that returns PASS.** Ten passes have run against this module and **all ten
+   returned FAIL**. The ninth and tenth ran against the redesigned boundary. No pass has returned
+   PASS, and this document does not claim one has; a passing pass is still outstanding work, not a
+   formality.
+
+## What "done" looks like
+
+A document that cannot be fully and safely read is refused with a specific reason; the failure
+mode "some text, reported as success" does not exist; and the whole module is smaller, because
+refusing image-bearing PDFs removes more code than it adds.
+
+## Considered and rejected
+
+- **Fixing the two P1s inside the M6 milestone.** The milestone's artifact is a portable evidence
+  bundle; that shipped and is verified. Parser hardening has no natural stopping point, and
+  finishing it under milestone pressure is how the third and fourth findings arrive in production.
+- **Deleting PR #34.** The findings are real, the fixed parts are sound, and the module is wanted;
+  it needs a proper scope, not a funeral.
+- **Sandboxing with an OS-level jail.** Worth revisiting, but it does not fix criteria 3, 4 or 6,
+  which are correctness problems, not isolation problems.
+
+
+---
+
+## Third review (2026-10-30): what it found, and what closed it
+
+The first two passes are closed in `d15f51f`. A third pass against that commit found one P1 and
+three P2s, all reproduced here rather than taken on trust:
+
+- **[P1] XRef streams and object streams are decoded before the allowlist walk runs.** pypdf
+  decodes them during reader construction, so a `/Filter` on an xref stream or an `/ObjStm` was
+  never inspected. With a `jbig2dec` on PATH, the worker **executed it** and wrote
+  `TMPDIR/tmpXXXX/image.jbig2` — the exact failure this threat model exists to prevent, in a
+  vector the object walk cannot reach. Closed at the mechanism, not the walk:
+  `overwrite_configuration(jbig2dec_binary=None)` makes the decoder raise instead of spawning, so
+  no filter form can cause external execution regardless of what the walk misses. A test asserts
+  the boundary is installed and that the decoder refuses.
+- **[P2] The caller's digest cross-check was unverified.** Deleting it left every test passing:
+  the earlier mutation had removed the worker's *key*, which is a different change. A forged-reply
+  test now drives it, and deleting the cross-check fails it.
+- **[P2] `/Subtype 101 0 R` bypassed the image refusal.** Indirect values are now resolved.
+- **[P2] The object counters were blind to stream bodies.** Text inside a stream could look like
+  an object header, and an `endobj` inside a stream could balance one that was missing. Stream
+  bodies are stripped before counting, with a test for the false-refusal case.
+
+**What this review changed about the claims.** "No external decoder, ever" now means: no external
+decoder can be *launched*, because the binary is disabled in the parser's configuration. It does
+not mean every filter is visible to the walk — xref-stream and object-stream filters are not, and
+the walk no longer claims to be the whole story.
+
+**No longer true, because the byte check is gone.** The paragraph above describes a checker that
+was removed after the eighth pass; there is no token pairing, no stream stripping and no xref-offset
+opinion left in the module. A document whose offsets are mildly wrong is now refused only if the
+parser refuses it or a page reads as empty. The supported class is image-free, non-encrypted
+documents the parser can decode; a filter chain is no longer refused, it is simply decoded by the
+parser like any other, and the completeness signal is the per-page emptiness check.
+
+## Measured size of the redesign, because the first numbers were wrong
+
+The commit that introduced the redesign said "427 to 233 lines" and "173 deleted". Measured with
+`git show <rev>:agora/pdf_worker.py | wc -l`: `14c8915` 427, `7164e15` 378, `5cd4adc` 233. The
+redesign's own numstat is 14 added and 159 deleted, net 145 lines - not 173, and the 427 line
+count belonged to two commits earlier. `_INTERNAL_FILTERS` was also reported deleted in that commit
+and was still present at lines 24-27; it is deleted now. A claim about the size of a change is as
+checkable as a claim about behaviour, and this one was wrong in the same way the behavioural claims
+kept being wrong.
