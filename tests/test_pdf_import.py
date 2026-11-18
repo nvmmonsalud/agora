@@ -58,9 +58,15 @@ def _minimal_pdf(pages):
     xref_at = len(out)
     size = max(offsets) + 1
     out += f"xref\n0 {size}\n".encode("latin-1")
-    out += b"0000000000 65535 f \n"
+    free = [number for number in range(1, size) if number not in offsets]
+    free_next = {number: free[index + 1] if index + 1 < len(free) else 0
+                 for index, number in enumerate(free)}
+    out += f"{free[0] if free else 0:010d} 65535 f \n".encode("latin-1")
     for number in range(1, size):
-        out += f"{offsets.get(number, 0):010d} 00000 n \n".encode("latin-1")
+        if number in offsets:
+            out += f"{offsets[number]:010d} 00000 n \n".encode("latin-1")
+        else:
+            out += f"{free_next[number]:010d} 00000 f \n".encode("latin-1")
     out += (
         f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
     ).encode("latin-1")
@@ -189,9 +195,15 @@ def _pdf_with_declared_pages(count):
     xref_at = len(out)
     size = max(offsets) + 1
     out += f"xref\n0 {size}\n".encode("latin-1")
-    out += b"0000000000 65535 f \n"
+    free = [number for number in range(1, size) if number not in offsets]
+    free_next = {number: free[index + 1] if index + 1 < len(free) else 0
+                 for index, number in enumerate(free)}
+    out += f"{free[0] if free else 0:010d} 65535 f \n".encode("latin-1")
     for number in range(1, size):
-        out += f"{offsets.get(number, 0):010d} 00000 n \n".encode("latin-1")
+        if number in offsets:
+            out += f"{offsets[number]:010d} 00000 n \n".encode("latin-1")
+        else:
+            out += f"{free_next[number]:010d} 00000 f \n".encode("latin-1")
     out += (
         f"trailer\n<< /Size {size} /Root 1 0 R >>\nstartxref\n{xref_at}\n%%EOF\n"
     ).encode("latin-1")
@@ -334,9 +346,15 @@ def _hand_built(objects, *, trailer_extra=b"", omit_pages=0):
     xref_at = len(out)
     size = max(offsets) + 1
     out += f"xref\n0 {size}\n".encode("latin-1")
-    out += b"0000000000 65535 f \n"
+    free = [number for number in range(1, size) if number not in offsets]
+    free_next = {number: free[index + 1] if index + 1 < len(free) else 0
+                 for index, number in enumerate(free)}
+    out += f"{free[0] if free else 0:010d} 65535 f \n".encode("latin-1")
     for number in range(1, size):
-        out += f"{offsets.get(number, 0):010d} 00000 n \n".encode("latin-1")
+        if number in offsets:
+            out += f"{offsets[number]:010d} 00000 n \n".encode("latin-1")
+        else:
+            out += f"{free_next[number]:010d} 00000 f \n".encode("latin-1")
     out += b"trailer\n<< /Size " + str(size).encode() + b" /Root 1 0 R" + trailer_extra + b" >>\n"
     out += b"startxref\n" + str(xref_at).encode() + b"\n%%EOF\n"
     return bytes(out)
@@ -853,11 +871,7 @@ end"""
 
 
 def test_text_containing_the_letters_bi_is_not_an_inline_image():
-    """The inline-image scan matched `BI` inside a text operand and refused "Quarterly BI report".
-
-    That scan is removed rather than refined: it read only page contents, so an inline image in a
-    Form XObject got through anyway, and every refinement was another way to misfire on text.
-    """
+    """The inline-image check must not treat a text operand as an operator."""
     content = b"BT /F1 12 Tf 72 720 Td (Quarterly BI report) Tj ET"
     objects = [
         (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
@@ -870,14 +884,7 @@ def test_text_containing_the_letters_bi_is_not_an_inline_image():
     assert extract_pdf_text(_hand_built(objects))["page_count"] == 1
 
 
-def test_an_inline_image_is_accepted_and_that_is_a_stated_limitation():
-    """Pins the narrowed claim: inline images are not detected. They are not a codec risk.
-
-    The threat this module exists for is an external program being launched, which the disabled
-    decoder binary prevents regardless of how a stream is written. Detecting inline image syntax
-    turned out to be an enumeration of spellings that both misfired on ordinary text and missed
-    Form XObjects, so the criterion no longer claims image detection beyond XObject dictionaries.
-    """
+def test_an_inline_image_with_text_is_refused():
     content = (b"q BI /W 4 /H 4 /BPC 8 /CS /G ID \x00\x01\x02\x03 EI Q "
                b"BT /F1 12 Tf 72 720 Td (page one text) Tj ET")
     objects = [
@@ -888,7 +895,8 @@ def test_an_inline_image_is_accepted_and_that_is_a_stated_limitation():
             b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
         (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
     ]
-    assert extract_pdf_text(_hand_built(objects))["page_count"] == 1
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_hand_built(objects))
 
 
 def test_an_image_dictionary_without_a_subtype_is_refused():
@@ -907,3 +915,105 @@ def test_an_image_dictionary_without_a_subtype_is_refused():
     with pytest.raises(PdfImportError) as error:
         extract_pdf_text(_hand_built(objects))
     assert "image_content" in str(error.value)
+
+
+def test_inline_image_in_form_is_refused():
+    page = b"/Fm0 Do BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    form = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(page)).encode() + b" >>\nstream\n" + page + b"\nendstream"),
+        (6, b"<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Length " + str(len(form)).encode() + b" >>\nstream\n" + form + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_non_stream_in_content_array_is_refused():
+    content = b"BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents [5 0 R 42] >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_inline_image_in_nested_compressed_form_is_refused():
+    import zlib
+
+    page = b"/Fm0 Do BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    outer = b"/Fm1 Do"
+    inner = zlib.compress(b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q")
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(page)).encode() + b" >>\nstream\n" + page + b"\nendstream"),
+        (6, b"<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /XObject << /Fm1 7 0 R >> >> /Length " + str(len(outer)).encode() + b" >>\nstream\n" + outer + b"\nendstream"),
+        (7, b"<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Filter /FlateDecode /Length " + str(len(inner)).encode() + b" >>\nstream\n" + inner + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_hand_built(objects))
+
+
+@pytest.mark.parametrize("page_type, extra", [(b"", []), (b"/Type 6 0 R ", [(6, b"/Page")])])
+def test_inline_image_refused_when_page_type_missing_or_indirect(page_type, extra):
+    content = (b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q "
+               b"BT /F1 12 Tf 72 720 Td (page text) Tj ET")
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< " + page_type + b"/Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(content)).encode() + b" >>\nstream\n" + content + b"\nendstream"),
+        *extra,
+    ]
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_inline_image_in_xobject_with_missing_subtype_is_refused():
+    page = b"/Fm0 Do BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    form = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(page)).encode() + b" >>\nstream\n" + page + b"\nendstream"),
+        (6, b"<< /Type /XObject /BBox [0 0 10 10] /Length " + str(len(form)).encode() + b" >>\nstream\n" + form + b"\nendstream"),
+    ]
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(_hand_built(objects))
+
+
+@pytest.mark.parametrize("xobject_type", [b"", b"/Type 7 0 R "])
+def test_inline_image_in_xobject_missing_subtype_refused_without_direct_type(xobject_type):
+    page = b"/Fm0 Do BT /F1 12 Tf 72 720 Td (page text) Tj ET"
+    form = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q"
+    objects = [
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> /XObject << /Fm0 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, b"<< /Length " + str(len(page)).encode() + b" >>\nstream\n" + page + b"\nendstream"),
+        (6, b"<< " + xobject_type + b"/BBox [0 0 10 10] /Length " + str(len(form)).encode() + b" >>\nstream\n" + form + b"\nendstream"),
+    ]
+    if xobject_type:
+        objects.append((7, b"/XObject"))
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(_hand_built(objects))
+
+
+def test_malformed_dictionary_is_refused_by_public_importer():
+    data = _minimal_pdf(["surviving text"]).replace(b">>", b">X", 1)
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(data)

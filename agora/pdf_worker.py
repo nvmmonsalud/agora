@@ -81,6 +81,18 @@ def _page_text_lines(text):
     return lines
 
 
+def _inspect_content(stream, reader):
+    """Inspect parsed operators; strings and comments are not inline image operators."""
+    from pypdf.generic import ArrayObject, ContentStream, StreamObject
+
+    stream = stream.get_object()
+    streams = stream if isinstance(stream, ArrayObject) else [stream]
+    if any(not isinstance(item.get_object(), StreamObject) for item in streams):
+        raise PdfImportError("structure_invalid")
+    if any(operator == b"INLINE IMAGE" for _, operator in ContentStream(stream, reader).operations):
+        raise PdfImportError("image_content")
+
+
 def _inspect_objects(reader):
     """Refuse image-bearing documents and walk the graph for cycles.
 
@@ -91,6 +103,16 @@ def _inspect_objects(reader):
     is now checked where it is actually observable, per page, in `_extract`.
     """
     from pypdf.generic import ArrayObject, DictionaryObject, IndirectObject
+
+    def resolve(value):
+        references = set()
+        while isinstance(value, IndirectObject):
+            identity = (id(value.pdf), value.idnum, value.generation)
+            if identity in references:
+                raise PdfImportError("structure_invalid")
+            references.add(identity)
+            value = value.get_object()
+        return value
 
     seen = set()
     seen_containers = set()
@@ -115,11 +137,32 @@ def _inspect_objects(reader):
             seen_containers.add(marker)
 
         if isinstance(node, DictionaryObject):
+            if "/XObject" in node:
+                xobjects = resolve(node.raw_get("/XObject"))
+                if not isinstance(xobjects, DictionaryObject):
+                    raise PdfImportError("structure_invalid")
+                for name in xobjects:
+                    xobject = resolve(xobjects.raw_get(name))
+                    if not isinstance(xobject, DictionaryObject):
+                        raise PdfImportError("structure_invalid")
+                    subtype = resolve(xobject.raw_get("/Subtype")) if "/Subtype" in xobject else None
+                    if subtype is None:
+                        if "/Width" in xobject and "/Height" in xobject:
+                            raise PdfImportError("image_content")
+                        raise PdfImportError("structure_invalid")
+                    if subtype == "/Image":
+                        raise PdfImportError("image_content")
+                    if subtype != "/Form":
+                        raise PdfImportError("structure_invalid")
             subtype = node.get("/Subtype")
             if hasattr(subtype, "get_object"):
                 subtype = subtype.get_object()
             if subtype == "/Image":
                 raise PdfImportError("image_content")
+            if subtype == "/Form":
+                _inspect_content(node, reader)
+            if node.get("/Type") == "/XObject" and subtype != "/Form":
+                raise PdfImportError("structure_invalid")
             if subtype is None and "/Width" in node and "/Height" in node:
                 # Image dictionaries are identified by /Subtype, but a document that omits it and
                 # keeps the pixel dimensions is still an image; refusing on shape rather than on
@@ -141,6 +184,13 @@ def _extract(data):
         raise PdfImportError("pdf_too_large")
     if not data.startswith(b"%PDF-"):
         raise PdfImportError("invalid_pdf")
+
+    from agora.pdf_structure import PDFStructureError, validate_pdf_structure
+
+    try:
+        validate_pdf_structure(data)
+    except PDFStructureError as error:
+        raise PdfImportError(str(error)) from None
 
     from pypdf import PdfReader, overwrite_configuration
 
@@ -170,6 +220,8 @@ def _extract(data):
     for number, page in enumerate(reader.pages, start=1):
         if number > MAX_PDF_PAGES:
             raise PdfImportError("too_many_pages")
+        if "/Contents" in page:
+            _inspect_content(page["/Contents"], reader)
         try:
             text = page.extract_text()
         except Exception:
