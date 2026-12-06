@@ -286,6 +286,25 @@ def test_extraction_runs_out_of_process(tmp_path, monkeypatch):
     assert seen, "extraction ran in-process; a decompression bomb would hit the caller"
 
 
+def test_worker_omits_ambient_environment_and_runs_from_any_cwd(tmp_path, monkeypatch):
+    real_run = subprocess.run
+    forwarded = {}
+
+    def recording_run(*args, **kwargs):
+        forwarded.update(kwargs["env"])
+        assert args[0][0] == sys.executable
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setenv("AGORA_PDF_SENTINEL_SECRET", "must-not-reach-worker")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(subprocess, "run", recording_run)
+
+    result = extract_pdf_text(_minimal_pdf(["public worker succeeds"]))
+
+    assert "public worker succeeds" in result["text"]
+    assert forwarded == {}
+
+
 def test_a_decompression_bomb_is_contained(tmp_path):
     """The parent must not absorb the expansion, whatever the worker decides."""
     import resource
@@ -431,22 +450,20 @@ def test_the_worker_reports_a_digest_of_the_text_it_produced():
     assert result["text_sha256"] == hashlib.sha256(result["text"].encode("utf-8")).hexdigest()
 
 
-def test_extraction_creates_no_files(tmp_path):
+def test_extraction_creates_no_files(tmp_path, monkeypatch):
     """Criterion 2: a filesystem trap, not an inspection of the source."""
     trap = tmp_path / "trap"
     trap.mkdir()
     before = sorted(p.name for p in trap.rglob("*"))
-    env_before = {k: os.environ.get(k) for k in ("TMPDIR", "HOME")}
-    os.environ["TMPDIR"] = str(trap)
-    os.environ["HOME"] = str(trap)
-    try:
-        extract_pdf_text(_document([_page(1)]))
-    finally:
-        for key, value in env_before.items():
-            if value is None:
-                os.environ.pop(key, None)
-            else:
-                os.environ[key] = value
+    # Inject the trap at launch. Production workers drop the parent's HOME and TMPDIR.
+    real_run = subprocess.run
+
+    def run_in_trap(*args, **kwargs):
+        kwargs["env"] = {**kwargs["env"], "TMPDIR": str(trap), "HOME": str(trap)}
+        return real_run(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run_in_trap)
+    extract_pdf_text(_document([_page(1)]))
     assert sorted(p.name for p in trap.rglob("*")) == before
 
 

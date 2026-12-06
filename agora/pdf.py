@@ -3,7 +3,7 @@
 import hashlib
 import json
 import logging
-import os
+from pathlib import Path
 import subprocess
 import sys
 
@@ -45,14 +45,16 @@ def extract_pdf_text(data: bytes) -> dict:
         raise PdfImportError("invalid_pdf_header")
 
     try:
+        # Resolve the module from this installation, independently of the caller's cwd.
         completed = subprocess.run(
-            [sys.executable, "-m", "agora.pdf_worker"],
+            [sys.executable, "-B", "-s", "-m", "agora.pdf_worker"],
             input=data,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             timeout=_PDF_TIMEOUT_SECONDS,
             check=False,
-            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+            cwd=Path(__file__).resolve().parents[1],
+            env={},
         )
         if completed.returncode != 0:
             raise PdfImportError("invalid_pdf")

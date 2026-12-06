@@ -12,7 +12,7 @@ HTML = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Agora — council of independent models</title>
 <script src="/static/marked-18.1.1.js"></script>
-<script src="/static/purify-3.4.17.min.js"></script>
+<script src="/static/purify-3.5.1.min.js"></script>
 <script src="/static/highlight-11.12.0.min.js"></script>
 <link rel="stylesheet" href="/static/highlight-github-dark-11.12.0.min.css">
 <link rel="stylesheet" href="/static/agora.css">
