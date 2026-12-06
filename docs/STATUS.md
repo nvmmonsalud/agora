@@ -445,9 +445,12 @@ See the [integration report](reviews/2026-10-26-integration-release.md) and
    stale `override=False` prose in `.env.example`, `tests/test_harness.py` and this
    file's mechanism descriptions is restated as the allowlist rule, with the history
    kept. New regressions also pin null and string judge scores as unmeasured while
-   out-of-range finite scores still clamp, bare env names as empty strings, and an AST
+   out-of-range finite scores still clamp, and an AST
    check that every environment name read by `agora/config.py` and `notify.py` (plus the
    provider keys) is allowlisted and that `.env.example` names are a subset.
+   Follow-up dotenv regressions now mirror python-dotenv 1.2.3's truthy
+   `PYTHON_DOTENV_DISABLED` switch before reading either file and skip bare `NAME`
+   entries parsed as `None`. Explicit `NAME=` remains an empty, set value.
    Observed locally on `fix/review-findings`: 2,053 core cases passed with no skips and
    no failures, `scripts.check_agents`, `scripts.check_evaluation` and
    `scripts/check_security.py` pass, and `git diff --check` is clean. The tests that call

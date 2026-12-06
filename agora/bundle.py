@@ -3,7 +3,9 @@
 import datetime as _datetime
 import hashlib as _hashlib
 import json as _json
+import os as _os
 from pathlib import Path as _Path
+import stat as _stat
 
 from .provenance import ENGINE_VERSION as _ENGINE_VERSION
 from .voting import aggregate_rankings as _aggregate_rankings
@@ -11,6 +13,10 @@ from .voting import aggregate_rankings as _aggregate_rankings
 __all__ = ["BUNDLE_VERSION", "BundleError", "write_bundle", "read_bundle"]
 
 BUNDLE_VERSION = "agora-evidence-bundle-1"
+# Local I/O limits for the v1 format, including declared extension files.
+_MAX_MANIFEST_BYTES = 64 * 1024
+_MAX_PAYLOAD_FILES = 64
+_MAX_PAYLOAD_BYTES = 16 * 1024 * 1024
 _JSON_NAMES = ("session", "answers", "sources", "citations", "ballots")
 _REQUIRED_FILES = {name + ".json" for name in _JSON_NAMES} | {
     "answer.md", "README.txt"
@@ -172,6 +178,8 @@ def write_bundle(bundle_input: dict, out_dir: _Path) -> _Path:
         }
         payloads["answer.md"] = bundle_input["answer_markdown"].encode("utf-8")
         payloads["README.txt"] = _README
+        if sum(len(data) for data in payloads.values()) > _MAX_PAYLOAD_BYTES:
+            raise BundleError("Bundle exceeds the total payload byte limit")
         artifacts = {
             name: _parse_object(payloads[name + ".json"], name + ".json")
             for name in _JSON_NAMES
@@ -195,6 +203,8 @@ def write_bundle(bundle_input: dict, out_dir: _Path) -> _Path:
             },
         }
         manifest_data = _json_bytes(manifest)
+        if len(manifest_data) > _MAX_MANIFEST_BYTES:
+            raise BundleError("manifest.json exceeds its byte limit")
         target = _Path(out_dir)
         if target.is_symlink():
             raise BundleError("Output directory must not be a symlink")
@@ -218,17 +228,35 @@ def write_bundle(bundle_input: dict, out_dir: _Path) -> _Path:
         raise BundleError(f"Cannot write bundle: {exc}") from exc
 
 
+def _read_bounded_file(path, limit):
+    """Read the checked regular file through one descriptor, even if its size changes."""
+    if path.is_symlink():
+        raise BundleError(f"Symbolic link in bundle: {path.name}")
+
+    def open_regular(name, flags):
+        return _os.open(name, flags | getattr(_os, "O_NOFOLLOW", 0) | getattr(_os, "O_NONBLOCK", 0))
+
+    with open(path, "rb", opener=open_regular) as stream:
+        info = _os.fstat(stream.fileno())
+        if not _stat.S_ISREG(info.st_mode):
+            raise BundleError(f"Not a regular file: {path.name}")
+        if info.st_size > limit:
+            raise BundleError(f"Bundle byte limit exceeded reading {path.name}")
+        data = stream.read(info.st_size + 1)
+        if len(data) != info.st_size:
+            raise BundleError(f"File size changed while reading {path.name}")
+        return data
+
+
 def read_bundle(path):
-    """Validate directory contents and exact byte hashes before parsing artifacts."""
+    """Verify v1 bundles with a 64 KiB manifest and up to 64 payloads totaling 16 MiB."""
     try:
         target = _Path(path)
         if not target.is_dir():
             raise BundleError("Bundle directory missing or not a directory")
         manifest_path = target / "manifest.json"
-        if manifest_path.is_symlink() or not manifest_path.is_file():
-            raise BundleError("manifest.json missing, unreadable, or not a regular file")
         try:
-            manifest_data = manifest_path.read_bytes()
+            manifest_data = _read_bounded_file(manifest_path, _MAX_MANIFEST_BYTES)
         except OSError as exc:
             raise BundleError(f"manifest.json unreadable: {exc}") from exc
         manifest = _parse_object(manifest_data, "manifest.json")
@@ -241,6 +269,8 @@ def read_bundle(path):
         files = manifest.get("files")
         if type(files) is not dict:
             raise BundleError("manifest.files must be an object")
+        if len(files) > _MAX_PAYLOAD_FILES:
+            raise BundleError("Bundle exceeds the payload file count limit")
         for name, digest in files.items():
             if not name or "/" in name or "\\" in name or name.startswith("."):
                 raise BundleError(f"Unsafe manifest.files name: {name!r}")
@@ -255,22 +285,23 @@ def read_bundle(path):
         missing_entries = _REQUIRED_FILES - files.keys()
         if missing_entries:
             raise BundleError(f"Required files absent from manifest.files: {sorted(missing_entries)}")
-        present = {entry.name for entry in target.iterdir()}
-        undeclared = present - files.keys() - {"manifest.json"}
-        if undeclared:
-            raise BundleError(f"Undeclared content: {sorted(undeclared)}")
+        with _os.scandir(target) as entries:
+            for entry in entries:
+                if entry.name != "manifest.json" and entry.name not in files:
+                    raise BundleError(f"Undeclared content: {entry.name!r}")
         payloads = {}
+        remaining = _MAX_PAYLOAD_BYTES
         for name, digest in files.items():
             file_path = target / name
-            if file_path.is_symlink() or not file_path.is_file():
-                raise BundleError(f"Listed file missing or not a regular file: {name}")
             try:
-                data = file_path.read_bytes()
+                data = _read_bounded_file(file_path, remaining)
             except OSError as exc:
                 raise BundleError(f"Listed file unreadable: {name}: {exc}") from exc
             if _hashlib.sha256(data).hexdigest() != digest:
                 raise BundleError(f"SHA-256 mismatch: {name}")
-            payloads[name] = data
+            remaining -= len(data)
+            if name in _REQUIRED_FILES:
+                payloads[name] = data
         result = {"manifest": manifest}
         for name in _JSON_NAMES:
             result[name] = _parse_object(payloads[name + ".json"], name + ".json")

@@ -96,17 +96,23 @@ class Settings:
         environment already set — so an ``export`` outranks both files, a nearer file still
         wins over the farther one, and an explicitly empty value counts as set.
         """
-        from dotenv import dotenv_values
+        # Match python-dotenv 1.2.3's disable switch before opening either source.
+        # This preserves its case-insensitive truthy vocabulary without routing
+        # dotenv file values through the process environment when loading is off.
+        dotenv_disabled = os.environ.get("PYTHON_DOTENV_DISABLED", "").casefold() in {
+            "1", "true", "t", "yes", "y",
+        }
+        if not dotenv_disabled:
+            from dotenv import dotenv_values
 
-        for source in (
-            Path(__file__).resolve().parents[1] / '.env',
-            Path.home() / '.hermes' / '.env',
-        ):
-            for name, value in dotenv_values(source).items():
-                if name in DOTENV_ALLOWLIST and name not in os.environ:
-                    # A bare `NAME` line parses as None; `load_dotenv` treated that as set
-                    # to an empty string, and startup's precedence must not change here.
-                    os.environ[name] = "" if value is None else value
+            for source in (
+                Path(__file__).resolve().parents[1] / '.env',
+                Path.home() / '.hermes' / '.env',
+            ):
+                for name, value in dotenv_values(source).items():
+                    if (name in DOTENV_ALLOWLIST and name not in os.environ
+                            and value is not None):
+                        os.environ[name] = value
         default = cls()
         return cls(db_path=Path(os.getenv('AGORA_DB_PATH') or default.db_path),
                    api_key=os.getenv('OLLAMA_API_KEY'),

@@ -39,6 +39,7 @@ def _isolate_sources(tmp_path, monkeypatch):
 
     monkeypatch.setattr(dotenv, "dotenv_values", values)
     monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: tmp_path))
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
     # from_env derives the repo file from its own module path: parents[1] / '.env'.
     monkeypatch.setattr(config_module, "__file__", str(tmp_path / "pkg" / "config.py"))
     return read
@@ -98,17 +99,39 @@ def test_repo_env_loads_before_the_hermes_fallback(tmp_path, monkeypatch):
     assert os.environ.get("GITHUB_TOKEN") is None, "an unrelated secret was imported"
 
 
-def test_a_bare_allowlisted_name_is_set_to_the_empty_string(tmp_path, monkeypatch):
-    """`load_dotenv` imported a bare `NAME` (no `=`) as ""; the allowlist must preserve it."""
+def test_bare_allowlisted_name_does_not_shadow_the_hermes_fallback(tmp_path, monkeypatch):
+    """A parsed None from a bare name is skipped; explicit ``NAME=`` stays distinct."""
     (tmp_path / ".env").write_text("NOUS_API_KEY\n")
     _write_env(tmp_path / ".hermes" / ".env", [("NOUS_API_KEY", "hermes-nous")])
     _isolate_sources(tmp_path, monkeypatch)
     for name in DOTENV_ALLOWLIST:
         monkeypatch.delenv(name, raising=False)
 
+    settings = Settings.from_env()
+
+    assert os.environ.get("NOUS_API_KEY") == "hermes-nous"
+    assert settings.provider_for("nous").api_key == os.environ["NOUS_API_KEY"]
+
+
+@pytest.mark.parametrize("disabled_value", ["1", "TRUE", "t", "Yes", "Y"])
+def test_truthy_dotenv_disabled_skips_opening_both_sources(
+    tmp_path, monkeypatch, disabled_value,
+):
+    """Mirror python-dotenv's truthy disable switch before either file is read."""
+    repo = tmp_path / ".env"
+    hermes = tmp_path / ".hermes" / ".env"
+    _write_env(repo, [("NOUS_API_KEY", "repo-nous")])
+    _write_env(hermes, [("OPENROUTER_API_KEY", "hermes-openrouter")])
+    read = _isolate_sources(tmp_path, monkeypatch)
+    for name in DOTENV_ALLOWLIST:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", disabled_value)
+
     Settings.from_env()
 
-    assert os.environ.get("NOUS_API_KEY") == "", "a bare name must not fall through"
+    assert read == [], "disabled dotenv loading must not open either source"
+    assert "NOUS_API_KEY" not in os.environ
+    assert "OPENROUTER_API_KEY" not in os.environ
 
 
 def test_env_example_carries_names_and_no_values():
@@ -182,11 +205,14 @@ def _read_env_names(path):
 
 
 def test_every_environment_name_the_code_reads_is_allowlisted():
-    """The comment on DOTENV_ALLOWLIST is only a promise if a new read cannot escape it."""
+    """Dotenv-imported names are allowlisted; the process-only disable switch is exempt."""
     read = _read_env_names(ROOT / "agora" / "config.py")
     read |= _read_env_names(ROOT / "notify.py")
     # Provider keys are read through `provider.api_key_env`, so the AST cannot see them.
     read |= {provider.api_key_env for provider in PROVIDERS}
+    # This bootstrap control is intentionally read only from the real process env,
+    # before dotenv is imported or either file is read.
+    read.discard("PYTHON_DOTENV_DISABLED")
     missing = read - set(DOTENV_ALLOWLIST)
     assert not missing, f"read but not allowlisted: {sorted(missing)}"
 

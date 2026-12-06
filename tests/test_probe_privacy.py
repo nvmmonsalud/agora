@@ -14,6 +14,7 @@ def _forbid_dotenv(monkeypatch):
     def fail(*args, **kwargs):
         raise AssertionError("dotenv must not be loaded")
 
+    monkeypatch.delenv("PYTHON_DOTENV_DISABLED", raising=False)
     monkeypatch.setattr(dotenv, "load_dotenv", fail)
     monkeypatch.setattr(dotenv, "dotenv_values", fail)
 

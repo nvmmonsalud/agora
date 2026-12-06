@@ -12,7 +12,7 @@ import sys
 def main() -> int:
     result = subprocess.run([
         sys.executable, "-m", "detect_secrets", "scan",
-        "--exclude-files", r"^\.secrets-allowlist\.json$|^agora/static/(marked-18\.1\.1\.js|purify-3\.4\.17\.min\.js|highlight-11\.12\.0\.min\.js|highlight-github-dark-11\.12\.0\.min\.css|vendor-manifest\.json|package-lock\.json)$",
+        "--exclude-files", r"^\.secrets-allowlist\.json$|^agora/static/(marked-18\.1\.1\.js|purify-3\.5\.1\.min\.js|highlight-11\.12\.0\.min\.js|highlight-github-dark-11\.12\.0\.min\.css|vendor-manifest\.json|package-lock\.json)$",
     ], capture_output=True, text=True)
     if result.returncode:
         print("Secret scanner failed to execute; check scanner installation.")

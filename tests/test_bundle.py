@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 
+from agora import bundle as bundle_module
 from agora.bundle import BUNDLE_VERSION, BundleError, read_bundle, write_bundle
 from agora.voting import aggregate_rankings
 
@@ -153,6 +154,45 @@ def test_undeclared_file_is_refused(bundle_input, tmp_path):
 
     with pytest.raises(BundleError):
         read_bundle(out)
+
+
+def test_manifest_size_checked_before_parsing(bundle_input, tmp_path, monkeypatch):
+    out = _write(bundle_input, tmp_path)
+    size = (out / "manifest.json").stat().st_size
+    monkeypatch.setattr(bundle_module, "_MAX_MANIFEST_BYTES", size)
+    assert read_bundle(out)["session"] == bundle_input["session"]
+    monkeypatch.setattr(bundle_module, "_MAX_MANIFEST_BYTES", size - 1)
+    with pytest.raises(BundleError, match=r"byte limit.*manifest\.json"):
+        read_bundle(out)
+
+
+def test_extensions_share_payload_file_and_byte_budgets(bundle_input, tmp_path, monkeypatch):
+    out = _write(bundle_input, tmp_path)
+    manifest = _manifest(out)
+    extension = b"optional v1 metadata"
+    (out / "extra.txt").write_bytes(extension)
+    files = manifest["files"]
+    files["extra.txt"] = hashlib.sha256(extension).hexdigest()
+    (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    total = sum((out / name).stat().st_size for name in files)
+    monkeypatch.setattr(bundle_module, "_MAX_PAYLOAD_BYTES", total)
+    monkeypatch.setattr(bundle_module, "_MAX_PAYLOAD_FILES", len(files))
+    assert read_bundle(out)["session"] == bundle_input["session"]
+
+    monkeypatch.setattr(bundle_module, "_MAX_PAYLOAD_BYTES", total - 1)
+    with pytest.raises(BundleError, match="byte limit"):
+        read_bundle(out)
+    monkeypatch.setattr(bundle_module, "_MAX_PAYLOAD_FILES", len(files) - 1)
+    with pytest.raises(BundleError, match="file count limit"):
+        read_bundle(out)
+
+
+@pytest.mark.parametrize("limit", ["_MAX_MANIFEST_BYTES", "_MAX_PAYLOAD_BYTES"])
+def test_writer_refuses_unreadable_size_before_creating_output(bundle_input, tmp_path, monkeypatch, limit):
+    monkeypatch.setattr(bundle_module, limit, 1)
+    with pytest.raises(BundleError, match="byte limit"):
+        _write(bundle_input, tmp_path)
+    assert not (tmp_path / "bundle").exists()
 
 
 def test_unknown_bundle_version_is_refused(bundle_input, tmp_path):

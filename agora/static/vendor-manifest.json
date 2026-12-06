@@ -17,21 +17,21 @@
     "archive_path": "package/LICENSE",
     "sha256": "8e3a3f82f59a60958f56ca08f445647c32a4733dc7ca6c2c46f6eb898471ab9c"
   },
-  "purify-3.4.17.min.js": {
+  "purify-3.5.1.min.js": {
     "package": "dompurify",
-    "version": "3.4.17",
+    "version": "3.5.1",
     "license": "(MPL-2.0 OR Apache-2.0)",
-    "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz",
-    "archive_integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==",
+    "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
+    "archive_integrity": "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==",
     "archive_path": "package/dist/purify.min.js",
-    "sha256": "cd37898f9782adf54820c413191b5691803f0f137c799d6edcfd38523b4c2c31"
+    "sha256": "a13be6d8a4a810f42894a3112b219d642e403146100afee22d923a0ae9476d64"
   },
   "dompurify-LICENSE": {
     "package": "dompurify",
-    "version": "3.4.17",
+    "version": "3.5.1",
     "license": "(MPL-2.0 OR Apache-2.0)",
-    "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.4.17.tgz",
-    "archive_integrity": "sha512-B/pSlYVHQ58kqISD/yDjuJ1yfzI34m1gF4lAod2bwSRhiN4K5Cl3H8Af7hqB2PmTL911tdEudnnXn5FnhRoz0w==",
+    "source": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
+    "archive_integrity": "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg==",
     "archive_path": "package/LICENSE",
     "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
   },
