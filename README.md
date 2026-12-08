@@ -678,3 +678,26 @@ defaults and actual V2 ratings remain unchanged. The separate
 blocked Free-quota drafts and strict independent-review acceptance before any
 remaining-scope proposal; generic V3 and paid V3 remain unsupported. No new
 inference or quality improvement is established by this preparation.
+
+### Local free-model walkthrough
+
+Launch the text-only walkthrough with `./.venv/bin/python -m agora.free_walkthrough`.
+It uses the same loopback interface and credentials as the regular launcher. Set
+`AGORA_DB_PATH` to a separate SQLite file for an isolated history. Each attempt
+checks the chosen model's current catalog prices first. OpenRouter requests specify
+zero input and output prices and disable fallback. Nous requests identify the app
+with the fixed tag `user=agora`. Free routes can still be unavailable or rate-limited.
+
+
+### Try a company valuation worksheet
+
+Attach [the Berkshire FY2024 source packet](examples/berkshire-fy2024-earnings.md)
+and ask: “At a hypothetical $1 trillion equity value, how do the multiples of
+FY2024 GAAP earnings and Berkshire-defined operating earnings differ?”
+Open **Decision worksheet** from the saved session. Record the earnings measure,
+period, value, and supporting lines. Use the qualification field to explain what
+each measure includes. Saving or editing a worksheet makes no provider calls.
+
+Using the two denominators gives 11.24× GAAP earnings and 21.08× operating
+earnings. The numerator is an exercise assumption. The packet links to the
+issuer’s [earnings release](https://www.berkshirehathaway.com/news/feb2225.pdf).

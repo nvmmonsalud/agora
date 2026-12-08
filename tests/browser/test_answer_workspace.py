@@ -52,6 +52,11 @@ def test_answer_first_workspace_responsive_sourced_completion(browser_page, widt
     page.locator("#source-text").fill(source["text"])
     page.locator("#template").select_option("research")
     assert page.locator("#participant-roster .participant").count() == 3
+    page.locator("#council-runtime summary").click()
+    assert page.locator("#council-models li").count() == 3
+    assert "Injected client" in page.locator("#council-profile").inner_text()
+    assert "nvidia/nemotron-3-ultra-550b-a55b:free" in page.locator("#council-models").inner_text()
+    page.locator("#council-runtime summary").click()
     page.locator("#q").fill("Which plan fits the source brief?")
     page.locator("#go").click()
     page.wait_for_function("() => window._sessionEndSeen === true")
@@ -81,6 +86,14 @@ def test_answer_first_workspace_responsive_sourced_completion(browser_page, widt
     page.wait_for_function("() => document.getElementById('answer-content').textContent.includes('Cedar offers')")
     assert page.locator("#answer-citations .source-reference").count() == 1
     assert "test fault line" in page.locator("#answer-dissent").inner_text()
+    saved_roster = page.locator("#council-models").text_content()
+    calls = len(probe.app.fake.chat.completions.calls)
+    page.locator("#template").select_option("code-review")
+    assert page.locator("#next-council").is_visible()
+    assert page.locator("#next-council li").count() == 4
+    assert "The Architect" in page.locator("#next-council").inner_text()
+    assert page.locator("#council-models").text_content() == saved_roster
+    assert len(probe.app.fake.chat.completions.calls) == calls
     assert_local_page(probe)
 
 
@@ -220,3 +233,39 @@ def test_stop_observation_has_truthful_foreground_and_background_semantics(brows
         assert_local_page(probe)
     finally:
         release.set()
+
+
+@pytest.mark.parametrize("live_agora", ["free_walkthrough"], indirect=True)
+def test_walkthrough_profile_refusals_and_text_only_control_survive_reopen(browser_page):
+    probe = browser_page
+    page = probe.page
+    page.set_viewport_size({"width": 375, "height": 900})
+    open_council(probe)
+    image_button = page.get_by_role("button", name="Text-only council")
+    assert image_button.is_disabled()
+    page.locator("#council-runtime summary").click()
+    assert "Free walkthrough" in page.locator("#council-profile").inner_text()
+    assert "upstage/solar-mini-4-5:free" in page.locator("#council-models").inner_text()
+    page.locator("#run-options summary").click()
+    page.locator("#skipR2").check()
+    page.locator("#skipVote").check()
+    page.locator("#go").click()
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    assert image_button.is_disabled()
+    assert "0 inference attempts submitted to the injected client" in page.locator("#council-attempts").inner_text()
+    assert "openrouter" in page.locator("#council-contributions").inner_text()
+    assert "Inference skipped" in page.locator("#council-contributions").inner_text()
+    assert "Dissent unassessed" in page.locator("#answer-dissent").inner_text()
+    assert probe.app.fake.chat.completions.calls == []
+    capture(page, "walkthrough-refusals-375")
+
+    sid = page.evaluate("window._currentSessionId")
+    page.goto(probe.app.url + "/?session=" + sid)
+    page.wait_for_function("""() => document.getElementById('council-attempts')
+        .textContent.includes('0 inference attempts')""")
+    page.locator("#council-runtime summary").click()
+    assert image_button.is_disabled()
+    assert "foreground" in page.locator("#council-profile").inner_text()
+    assert "Inference skipped" in page.locator("#council-contributions").inner_text()
+    assert "Dissent unassessed" in page.locator("#answer-dissent").inner_text()
+    assert_local_page(probe)

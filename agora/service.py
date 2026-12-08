@@ -26,13 +26,10 @@ from agora.catalog import (
     COUNCIL,
     COUNCIL_BY_ID,
     REASONING_MODELS,
-    VISION_MODELS,
-    catalog_providers,
-    provider_for_model,
 )
 from agora.provenance import run_snapshot
 from agora.diagnostics import diagnostic
-from agora.llm import CallGateway, CallResult
+from agora.llm import CallGateway, CallResult, PreflightRefusal
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
 
 
@@ -55,10 +52,6 @@ def member_max_tokens(model: str) -> int:
     """Per-call completion budget, allowing for reasoning that precedes visible output."""
     return MEMBER_MAX_TOKENS_REASONING if model in REASONING_MODELS else MEMBER_MAX_TOKENS_DEFAULT
 
-
-def model_accepts_images(model: str) -> bool:
-    """Declared image support, so the vision attachment is not pinned to one model id."""
-    return model in VISION_MODELS
 
 
 from agora.runner import ProviderLimiter, QueueFull, SessionScheduler, heartbeat_events
@@ -184,7 +177,10 @@ class CouncilStreamingResponse(StreamingResponse):
 class Runtime:
     """One application instance's provider, persistence, scheduling and task state."""
 
-    def __init__(self, settings, *, store=None, client=None, notification_sender=None):
+    def __init__(
+        self, settings, *, store=None, client=None, notification_sender=None,
+        request_policy=None, profile="standard", roster=None,
+    ):
         from agora.storage import Store
 
         store = store if store is not None else Store(settings.db_path)
@@ -202,6 +198,42 @@ class Runtime:
         self.PROVIDER_PERMIT_FACTORY = ProviderLimiter().slot
         self.ASYNC_TASKS = {}
         self._telegram_send = notification_sender
+        self.request_policy = request_policy
+        self.profile = profile
+        self.members = {
+            member["id"]: dict(member) for member in (COUNCIL if roster is None else roster)
+        }
+        self.providers_by_model = {
+            member["model"]: member["provider"] for member in self.members.values()
+        }
+        self.text_only = not any(member["vision"] for member in self.members.values())
+
+    def roster_view(self, overrides=None):
+        overrides = overrides or {}
+        view = []
+        for member_id, base in self.members.items():
+            override = overrides.get(member_id) or {}
+            member = {**base, **override}
+            if self.text_only and member_id == "seer":
+                member["role"] = base["role"]
+            view.append({
+                key: member[key]
+                for key in ("id", "name", "emoji", "role", "provider", "model", "vision")
+            })
+        return view
+
+    def profile_view(self):
+        return {
+            "id": self.profile,
+            "text_only": self.text_only,
+            "execution": "injected_client" if not self.owns_client and self.client is not None
+            else "configured_providers",
+        }
+
+    def completion_budget(self, model):
+        if self.profile == "free_walkthrough":
+            return MEMBER_MAX_TOKENS_REASONING
+        return member_max_tokens(model)
 
     def configure(self, settings):
         """Apply settings before startup; injected resources keep their ownership."""
@@ -223,7 +255,7 @@ class Runtime:
         from openai import AsyncOpenAI
 
         clients = {}
-        for name in catalog_providers():
+        for name in dict.fromkeys(self.providers_by_model.values()):
             provider = self.settings.provider_for(name)
             if provider is None:
                 raise RuntimeError(f"provider {name} is not configured")
@@ -241,14 +273,18 @@ class Runtime:
         """Resolve the client that owns ``model``; injected fakes serve every member."""
         if not self.clients:
             return self.client
-        provider = provider_for_model(model)
+        provider = self.providers_by_model.get(model)
         if provider in self.clients:
             return self.clients[provider]
         return self.client
 
     def provider_label(self, model):
         """Provider recorded against a call, derived from the model that was actually sent."""
-        return provider_for_model(model) or urlsplit(self.BASE_URL).hostname or "openai-compatible"
+        if model in self.providers_by_model:
+            return self.providers_by_model[model]
+        if self.clients:
+            return next(iter(self.clients))
+        return urlsplit(self.BASE_URL).hostname or "openai-compatible"
 
     async def shutdown(self):
         tasks = [
@@ -301,7 +337,7 @@ class Runtime:
                 "voting": VOTING_PROMPT,
                 "judge": CONVERGENCE_JUDGE_PROMPT,
             },
-            models=COUNCIL_BY_ID,
+            models=self.members,
         )
         snapshot["sources"] = source_metadata(frozen_sources)
         snapshot["source_policy"] = {**SOURCE_POLICY, "instruction": SOURCE_INSTRUCTION}
@@ -344,12 +380,17 @@ class Runtime:
             if run is not None:
                 run.total_tokens += entry["total_tokens"] or 0
 
+        def record_refusal(code):
+            if run is not None:
+                run.issues.add(code)
+                self.store.record_preflight_refusal(
+                    run.session_id, phase, member_id, model, self.provider_label(model), code
+                )
+
+        limit = session["options"].get("max_session_tokens", 0) if session else 0
+
         def budget_check():
-            if run is None:
-                return False
-            session = self.store.db_get_session(run.session_id)
-            limit = (session or {}).get("options", {}).get("max_session_tokens", 0)
-            return limit > 0 and run.total_tokens >= limit
+            return run is not None and limit > 0 and run.total_tokens >= limit
 
         return CallGateway(
             lambda: self.client_for(model),
@@ -361,6 +402,9 @@ class Runtime:
             timeout=self.CALL_TIMEOUT,
             budget_check=budget_check,
             source_context=context,
+            request_policy=self.request_policy,
+            provider=self.provider_label(model),
+            record_refusal=record_refusal,
             answer_instruction=answer_instruction,
         )
 
@@ -438,11 +482,12 @@ class Runtime:
     async def classify(self, question: str, run=None) -> dict:
         prompt = CLASSIFIER_PROMPT.replace("{question}", question)
         _usage = 0
+        model = self.members["herald"]["model"]
         try:
             result = await self._gateway(
-                run, "classifier", "herald", JUDGE_MODEL
+                run, "classifier", "herald", model
             ).complete(
-                model=JUDGE_MODEL,
+                model=model,
                 messages=[
                     {
                         "role": "system",
@@ -463,7 +508,7 @@ class Runtime:
                 text = text.strip()
             data = json.loads(text)
             raw_route = data.get("route") or data.get("members") or []
-            valid = {m["id"] for m in COUNCIL if m["id"] != "herald"}
+            valid = self.members.keys() - {"herald"}
             if not isinstance(raw_route, list):
                 raise ValueError("classifier route must be an array")
             route = list(
@@ -476,12 +521,12 @@ class Runtime:
             if not route or route == ["arbiter"]:
                 route = ["sage", "arbiter"]
             return {"intent": data.get("intent", ""), "route": route, "tokens": _usage}
-        except Exception as e:
+        except Exception as exc:
             return {
                 "intent": "(classifier fallback)",
                 "route": ["sage", "arbiter"],
                 "tokens": _usage,
-                "error_code": "classifier_unavailable",
+                "error_code": exc.code if isinstance(exc, PreflightRefusal) else "classifier_unavailable",
             }
 
     def extract_json_object(self, text: str) -> Optional[dict]:
@@ -535,9 +580,10 @@ class Runtime:
             .replace("{round1}", _block(round1))
             .replace("{round2}", _block(round2))
         )
+        model = self.members["herald"]["model"]
         try:
-            result = await self._gateway(run, "judge", "herald", JUDGE_MODEL).complete(
-                model=JUDGE_MODEL,
+            result = await self._gateway(run, "judge", "herald", model).complete(
+                model=model,
                 messages=[
                     {
                         "role": "system",
@@ -587,8 +633,8 @@ class Runtime:
     ) -> AsyncGenerator[dict, None]:
         """Yield exactly one typed terminal member outcome, never done after error."""
         if max_tokens is None:
-            max_tokens = member_max_tokens(member["model"])
-        if image_data_url and model_accepts_images(member["model"]):
+            max_tokens = self.completion_budget(member["model"])
+        if image_data_url and member.get("vision"):
             messages = [dict(message) for message in messages]
             for i in range(len(messages) - 1, -1, -1):
                 if messages[i]["role"] == "user":
@@ -645,17 +691,18 @@ class Runtime:
         except (asyncio.CancelledError, GeneratorExit):
             raise
         except Exception as exc:
-            error_code = (
-                "provider_deadline"
-                if isinstance(exc, TimeoutError)
-                else "provider_stream_error"
-            )
             code = getattr(exc, "status_code", None)
-            safe_code = f" (HTTP {code})" if isinstance(code, int) else ""
+            if isinstance(exc, PreflightRefusal):
+                error_code = exc.code
+                message = str(exc) + " · inference skipped"
+            else:
+                error_code = "provider_deadline" if isinstance(exc, TimeoutError) else "provider_stream_error"
+                safe_code = f" (HTTP {code})" if isinstance(code, int) else ""
+                message = "Provider request failed" + safe_code
             yield {
                 "type": "error",
                 "member": member["id"],
-                "error": "Provider request failed" + safe_code,
+                "error": message,
                 "error_code": error_code,
             }
         finally:
@@ -766,7 +813,7 @@ class Runtime:
         COUNCIL_BY_ID[mid]['name'] and quietly leaked the base persona names.
         """
         ov = overrides.get(member_id) or {}
-        return ov.get("name") or COUNCIL_BY_ID[member_id]["name"]
+        return ov.get("name") or self.members[member_id]["name"]
 
     def _reserve_session(self, session_id):
         try:
@@ -792,6 +839,7 @@ class Runtime:
             "total_tokens": session["total_tokens"],
             "elapsed": session["elapsed_total"],
             "metric_status": session["metric_status"],
+            "participation": session["participation"],
             "usage": {k: v for (k, v) in session["usage"].items() if k != "ledger"},
         }
         if any(
@@ -1120,7 +1168,7 @@ class Runtime:
 
         member_overrides: optional dict mapping member_id -> {name, system, emoji, role}
         used when the council is invoked via a template. The override name/system
-        flows into DB persistence and SSE events; the model tag stays from COUNCIL_BY_ID.
+        flows into DB persistence and SSE events; the model tag stays with the configured roster.
         session_id: optional pre-generated id (Phase 6: async). If None, generate fresh.
         """
         overrides = member_overrides or {}
@@ -1141,34 +1189,37 @@ class Runtime:
             }
         else:
             classification = await self.classify(question, run)
-        event_id += 1
-        _members = {}
-        for m in COUNCIL:
-            ov = overrides.get(m["id"]) or {}
-            _members[m["id"]] = {
-                "name": ov.get("name") or m["name"],
-                "emoji": ov.get("emoji") or m["emoji"],
-                "role": ov.get("role") or m["role"],
-            }
-        yield f"id: {event_id}\ndata: {json.dumps({'type': 'classify', 'names': {k: v['name'] for (k, v) in _members.items()}, 'members': _members, **classification})}\n\n"
         route = classification["route"]
         run.intent = classification["intent"]
         if classification.get("error_code"):
             run.issues.add(classification["error_code"])
-        if image_data_url and "seer" not in route:
-            route.append("seer")
-        if force_all and (not overrides):
-            route = ["scholar", "seer", "sage", "moderator", "arbiter"]
-        elif force_all:
-            route = list(overrides.keys())
+        if force_all:
+            route = list(overrides.keys()) if overrides else [
+                member_id for member_id in self.members if member_id != "herald"
+            ]
+        if image_data_url and not any(self.members[member_id]["vision"] for member_id in route):
+            route = route + [
+                member_id for member_id, member in self.members.items()
+                if member["vision"] and member_id != "herald"
+            ]
         run.route = route
+        members = {member["id"]: member for member in self.roster_view(overrides)}
+        event_id += 1
+        event = {
+            "type": "classify",
+            **classification,
+            "route": route,
+            "names": {member_id: member["name"] for member_id, member in members.items()},
+            "members": members,
+        }
+        yield f"id: {event_id}\ndata: {json.dumps(event)}\n\n"
         over_budget = False
 
         def budget_check():
             return max_session_tokens > 0 and run.total_tokens >= max_session_tokens
 
         round1_members = [
-            COUNCIL_BY_ID[r] for r in route if r not in ("herald", "arbiter")
+            self.members[r] for r in route if r not in ("herald", "arbiter")
         ]
         round1_voices = {}
         for member in round1_members:
@@ -1186,10 +1237,9 @@ class Runtime:
                 {"role": "system", "content": member["system"]},
                 {"role": "user", "content": question},
             ]
-            member_image = image_data_url if member["model"] == "gemma4:31b" else None
             full_text = ""
             async for event in self.saved_member(
-                run, member, messages, 1, image_data_url=member_image
+                run, member, messages, 1, image_data_url=image_data_url
             ):
                 event["round"] = 1
                 if event["type"] == "delta":
@@ -1207,12 +1257,12 @@ class Runtime:
                 event_id += 1
                 self.save_skipped_member(
                     run,
-                    {**COUNCIL_BY_ID["arbiter"], **(overrides.get("arbiter") or {})},
+                    {**self.members["arbiter"], **(overrides.get("arbiter") or {})},
                     1,
                 )
                 yield f"id: {event_id}\ndata: {json.dumps({'type': 'skip', 'member': 'arbiter', 'reason': 'session_token_budget'})}\n\n"
             else:
-                arbiter = COUNCIL_BY_ID["arbiter"]
+                arbiter = self.members["arbiter"]
                 arbiter_ov = overrides.get("arbiter")
                 if arbiter_ov:
                     arbiter = {**arbiter, **arbiter_ov}
@@ -1232,7 +1282,9 @@ class Runtime:
                 ]
                 full_text = ""
                 async for event in self.saved_member(
-                    run, arbiter, arbiter_messages, 1, max_tokens=member_max_tokens(arbiter["model"])
+                    run, arbiter, arbiter_messages, 1,
+                    max_tokens=self.completion_budget(arbiter["model"]),
+                    image_data_url=image_data_url,
                 ):
                     event["round"] = 1
                     if event["type"] == "delta":
@@ -1329,10 +1381,15 @@ class Runtime:
                         run.issues.add("vote_unavailable")
                         event_id += 1
                         yield f"id: {event_id}\ndata: {json.dumps({'type': 'vote_invalid', 'voter': voter['id'], 'raw': vote_text[:200], 'reason': 'no eligible member ranked'})}\n\n"
-                except Exception:
+                except Exception as exc:
                     run.issues.add("vote_unavailable")
+                    code = exc.code if isinstance(exc, PreflightRefusal) else "vote_unavailable"
                     event_id += 1
-                    yield f"id: {event_id}\ndata: {json.dumps({'type': 'vote_error', 'voter': voter['id'], 'error': 'Vote unavailable', 'error_code': 'vote_unavailable'})}\n\n"
+                    event = {
+                        "type": "vote_error", "voter": voter["id"],
+                        "error": "Vote unavailable", "error_code": code,
+                    }
+                    yield f"id: {event_id}\ndata: {json.dumps(event)}\n\n"
             agg = self.store.db_vote_summary(session_id)
             event_id += 1
             yield f"id: {event_id}\ndata: {json.dumps({'type': 'voting_tally', **agg})}\n\n"
@@ -1348,7 +1405,7 @@ class Runtime:
                 for (mid, voice) in round1_voices.items()
             )
         )
-        moderator = COUNCIL_BY_ID.get("moderator")
+        moderator = self.members.get("moderator")
         mod_ov = overrides.get("moderator")
         if moderator and mod_ov:
             moderator = {**moderator, **mod_ov}
@@ -1361,7 +1418,7 @@ class Runtime:
                 self.save_skipped_member(
                     run,
                     {
-                        **COUNCIL_BY_ID["moderator"],
+                        **self.members["moderator"],
                         **(overrides.get("moderator") or {}),
                     },
                     2,
@@ -1377,7 +1434,7 @@ class Runtime:
                 ]
                 mod_text = ""
                 async for event in self.saved_member(
-                    run, moderator, mod_messages, 2, max_tokens=member_max_tokens(moderator["model"])
+                    run, moderator, mod_messages, 2, max_tokens=self.completion_budget(moderator["model"])
                 ):
                     event["round"] = 2
                     if event["type"] == "delta":
@@ -1417,7 +1474,7 @@ class Runtime:
             ]
             full_text = ""
             async for event in self.saved_member(
-                run, member, member_messages, 2, max_tokens=member_max_tokens(member["model"])
+                run, member, member_messages, 2, max_tokens=self.completion_budget(member["model"])
             ):
                 event["round"] = 2
                 if event["type"] == "delta":
@@ -1432,12 +1489,12 @@ class Runtime:
                 event_id += 1
                 self.save_skipped_member(
                     run,
-                    {**COUNCIL_BY_ID["arbiter"], **(overrides.get("arbiter") or {})},
+                    {**self.members["arbiter"], **(overrides.get("arbiter") or {})},
                     2,
                 )
                 yield f"id: {event_id}\ndata: {json.dumps({'type': 'skip', 'member': 'arbiter', 'reason': 'session_token_budget', 'round': 2})}\n\n"
             else:
-                arbiter = COUNCIL_BY_ID["arbiter"]
+                arbiter = self.members["arbiter"]
                 arbiter_ov = overrides.get("arbiter")
                 if arbiter_ov:
                     arbiter = {**arbiter, **arbiter_ov}
@@ -1456,7 +1513,7 @@ class Runtime:
                 ]
                 full_text = ""
                 async for event in self.saved_member(
-                    run, arbiter, arbiter_messages, 2, max_tokens=member_max_tokens(arbiter["model"])
+                    run, arbiter, arbiter_messages, 2, max_tokens=self.completion_budget(arbiter["model"])
                 ):
                     event["round"] = 2
                     if event["type"] == "delta":

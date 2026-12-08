@@ -323,3 +323,17 @@ def test_question_limit_is_10000_chars(raw_client, fake_client, path):
     assert response.status_code == 422
     assert raw_client.get("/api/stats", headers=headers).json()["total_sessions"] == before
     assert fake_client.chat.completions.calls == []
+
+
+@pytest.mark.parametrize("path", RUNS + ["/api/upload"])
+def test_text_only_walkthrough_refuses_images_before_admission(raw_client, fake_client, monkeypatch, path):
+    monkeypatch.setattr(raw_client.app.state, "text_only", True, raising=False)
+    assert 'id="imgBtn" disabled' in raw_client.get("/").text
+    b64 = image_data()
+    if path == "/api/upload":
+        body = {"filename": "x.png", "mime": "image/png", "data_base64": b64}
+    else:
+        body = {"question": "q", "template": "research", "image_data_url": "data:image/png;base64," + b64}
+    response = raw_client.post(path, headers=authorize(raw_client), json=body)
+    assert response.status_code == 422
+    assert not fake_client.chat.completions.calls

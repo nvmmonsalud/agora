@@ -249,3 +249,11 @@ tr:last-child td { border-bottom: 0; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; }
 }
+
+.council-runtime-content {
+  overflow-wrap: anywhere;
+}
+
+.council-runtime-content ul:empty {
+  display: none;
+}

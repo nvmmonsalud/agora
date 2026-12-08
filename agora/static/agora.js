@@ -85,6 +85,79 @@ const council = [
   {id:"arbiter",   emoji:"👑", name:"The Arbiter",  role:"Final word"},
 ];
 
+let configuredCouncil = null;
+let savedCouncilShown = false;
+
+function renderCouncilRuntime(data, saved = false) {
+  const profile = document.getElementById("council-profile");
+  const roster = document.getElementById("council-models");
+  const attempts = document.getElementById("council-attempts");
+  const outcomes = document.getElementById("council-contributions");
+  if (!profile || !roster || !attempts || !outcomes) return;
+  const config = data?.profile;
+  const members = Array.isArray(data?.roster) ? data.roster : [];
+  const route = Array.isArray(data?.route) ? data.route : [];
+  const profiles = {standard: "Standard council", free_walkthrough: "Free walkthrough"};
+  const profileName = config ? (profiles[config.id] || config.id) : "Council profile unknown";
+  let context = config ? (config.text_only ? "Text only" : "Image-capable members available") : "";
+  if (config?.execution === "injected_client") context += " · Injected client";
+  if (config?.execution === "configured_providers") context += " · Live provider mode";
+  const mode = saved ? (data?.mode || "Run mode unknown") : "";
+  const selection = saved || !config ? "" : (data.templateName || "Available assignments");
+  profile.textContent = [profileName, context, mode, selection].filter(Boolean).join(" · ");
+  roster.textContent = "";
+  outcomes.textContent = "";
+  attempts.textContent = "";
+  const append = (list, value) => {
+    const li = document.createElement("li");
+    li.textContent = value;
+    list.appendChild(li);
+  };
+  members.forEach(member => {
+    let position = "";
+    if (saved && route.length) position = route.includes(member.id) ? " · Routed" : "";
+    append(roster, [member.name, member.provider || "Provider unknown", member.model].join(" · ") +
+      (member.vision ? " · Image input" : "") + position);
+  });
+  if (!members.length && saved) append(roster, "Configured roster unknown for this saved run.");
+  if (!saved) return;
+  const account = config?.execution === "injected_client" ? " to the injected client" : "";
+  const count = (data?.attempts || []).length;
+  const recordKind = data?.records_submissions ? "Submitted attempt " : "Recorded attempt ";
+  attempts.textContent = data?.attempt_capture_known
+    ? count + " inference attempts submitted" + account
+    : "Submitted inference attempts unknown · " + count + " ledger entries recorded";
+  const memberName = id => members.find(member => member.id === id)?.name || id || "Unknown member";
+  (data?.contributions || []).forEach(row => {
+    const answer = row.answer_kind === "visible" ? " · Visible response" : "";
+    append(outcomes, (row.member_name || memberName(row.member_id)) + " · Round " +
+      row.round + " · " + row.status + answer);
+  });
+  (data?.attempts || []).forEach(row => {
+    append(outcomes, memberName(row.member_id) + " · " + (row.phase || "Phase unknown") +
+      " · " + (row.provider || "Provider unknown") + " · " + (row.model || "Model unknown") +
+      " · " + recordKind + (row.attempt ?? "unknown") + " · " + (row.outcome || "Outcome unknown"));
+  });
+  (data?.refusals || []).forEach(row => {
+    append(outcomes, memberName(row.member_id) + " · " + row.phase + " · " +
+      row.provider + " · " + row.model + " · " + row.message + " · Inference skipped");
+  });
+}
+
+function renderDissent(status, metricStatus, faultLine, assessment) {
+  const box = document.getElementById("answer-dissent");
+  if (!box) return;
+  if (!status) {
+    box.textContent = "";
+    return;
+  }
+  const assessed = assessment ?? (status === "completed" && metricStatus === "available");
+  box.textContent = assessed && faultLine
+    ? "Judge-reported disagreement: " + faultLine
+    : assessed ? "The judge recorded no specific fault line."
+    : "Dissent unassessed." + (faultLine ? " The judge recorded this fault line from available responses: " + faultLine : "");
+}
+
 function renderParticipantRoster(memberIds = null, names = window._councilNames || {}) {
   const roster = document.getElementById("participant-roster");
   if (!roster) return;
@@ -204,8 +277,9 @@ function reset() {
   if (answerStatus) answerStatus.textContent = "Waiting for the Arbiter's synthesis.";
   const answerCitations = document.getElementById("answer-citations");
   if (answerCitations) answerCitations.innerHTML = "";
-  const dissent = document.getElementById("answer-dissent");
-  if (dissent) dissent.textContent = "";
+  renderDissent();
+  savedCouncilShown = false;
+  document.getElementById("next-council").hidden = true;
   arbiterResponses = [];
   setPhase("idle");
   const selectedTemplate = (window._templateMap || {})[document.getElementById("template").value];
@@ -224,6 +298,7 @@ function reset() {
   // Terminal-outcome bookkeeping must not survive into the next run.
   window._sessionEndSeen = false;
   window._metricStatus = null;
+  window._faultLine = null;
   window._pollErrorCode = null;
   r1Pill.classList.remove("active"); r2Pill.classList.remove("active");
   RAIL.forEach(id => { const st = document.getElementById(id); if (st) st.classList.remove("on", "active", "past"); });
@@ -328,20 +403,13 @@ function renderAnswerOutcome(sessionStatus, responses, sessionId) {
   status.textContent = run + " · Arbiter round " + answer.round + " answer " + outcome + retained;
 }
 
-async function collectSources() {
-  const sources = [];
-  const text = document.getElementById("source-text").value || "";
-  if (text.trim()) sources.push({name:document.getElementById("source-name").value, text});
-  const files = Array.from(document.getElementById("source-files").files || []);
-  if (sources.length + files.length > 4) throw new Error("At most four sources are allowed.");
-  for (const file of files) {
-    if (!/\.(txt|md)$/i.test(file.name)) throw new Error("Sources must be UTF-8 .txt or .md files.");
-    if (file.size > 32771) throw new Error("Source file is too large (16 KiB after newline normalization).");
-    let content;
-    try { content = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer()); }
-    catch (error) { throw new Error("Source file must be valid UTF-8 text."); }
-    sources.push({name:file.name, filename:file.name, text:content});
-  }
+let confirmedPdfSources = [];
+let pendingPdfSource = null;
+let pdfPreviewGeneration = 0;
+let pdfConfirming = false;
+
+function validateSourceSet(sources) {
+  if (sources.length > 4) throw new Error("At most four sources are allowed.");
   let total = 0;
   for (const source of sources) {
     source.text = source.text.replace(/^\uFEFF+/, "").replace(/\r\n?/g, "\n");
@@ -354,22 +422,144 @@ async function collectSources() {
   return sources;
 }
 
+async function collectSources(options = {}) {
+  const sources = [];
+  const text = document.getElementById("source-text").value || "";
+  if (text.trim()) sources.push({name:document.getElementById("source-name").value, text});
+  const files = Array.from(document.getElementById("source-files").files || []);
+  const selectedPdf = document.getElementById("pdf-source-file").files[0];
+  if (selectedPdf && !options.ignoreUnconfirmedPdf) throw new Error("Preview and confirm the selected PDF, or clear it, before running.");
+  if (sources.length + files.length + confirmedPdfSources.length > 4) throw new Error("At most four sources are allowed.");
+  for (const file of files) {
+    if (!/\.(txt|md)$/i.test(file.name)) throw new Error("Sources must be UTF-8 .txt or .md files.");
+    if (file.size > 32771) throw new Error("Source file is too large (16 KiB after newline normalization).");
+    let content;
+    try { content = new TextDecoder("utf-8", {fatal:true, ignoreBOM:true}).decode(await file.arrayBuffer()); }
+    catch (error) { throw new Error("Source file must be valid UTF-8 text."); }
+    sources.push({name:file.name, filename:file.name, text:content});
+  }
+  sources.push(...confirmedPdfSources.map(source => ({...source})));
+  return validateSourceSet(sources);
+}
+
+function clearPdfPreview(message = "") {
+  pdfPreviewGeneration += 1;
+  pendingPdfSource = null;
+  document.getElementById("pdf-preview").hidden = true;
+  document.getElementById("pdf-preview-text").value = "";
+  document.getElementById("pdf-preview-summary").textContent = message;
+  document.getElementById("pdf-confirm-button").disabled = true;
+}
+
+async function previewSelectedPdf(generation) {
+  const input = document.getElementById("pdf-source-file");
+  const file = input.files && input.files[0];
+  if (!file) throw new Error("Choose a PDF to preview.");
+  if (!/\.pdf$/i.test(file.name)) throw new Error("Choose a file with a .pdf name.");
+  if (file.size > 16384) throw new Error("PDF exceeds the 16 KiB source limit.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 8192) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 8192));
+  }
+  const response = await agoraFetch("/api/sources/pdf/preview", {
+    method: "POST",
+    headers: {"Content-Type":"application/json"},
+    body: JSON.stringify({filename:file.name, data_base64:btoa(binary)}),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (generation !== pdfPreviewGeneration) return;
+  if (!response.ok) {
+    const reason = result.error || result.detail?.error || result.detail;
+    throw new Error(typeof reason === "string" ? "PDF preview refused: " + reason : "PDF preview was refused.");
+  }
+  const candidate = {name:result.name, filename:result.filename, text:result.text};
+  const existing = await collectSources({ignoreUnconfirmedPdf:true});
+  if (generation !== pdfPreviewGeneration) return;
+  validateSourceSet([...existing, candidate]);
+  pendingPdfSource = candidate;
+  document.getElementById("pdf-confirm-button").disabled = false;
+  document.getElementById("pdf-preview-text").value = result.text;
+  document.getElementById("pdf-preview-summary").textContent = file.name + " · " + result.page_count + " pages · page markers are included in the source text.";
+  document.getElementById("pdf-preview").hidden = false;
+}
+
+document.getElementById("pdf-preview-button").addEventListener("click", async () => {
+  const status = document.getElementById("source-status");
+  const button = document.getElementById("pdf-preview-button");
+  const generation = ++pdfPreviewGeneration;
+  pendingPdfSource = null;
+  document.getElementById("pdf-preview").hidden = true;
+  document.getElementById("pdf-preview-text").value = "";
+  document.getElementById("pdf-confirm-button").disabled = true;
+  button.disabled = true;
+  status.textContent = "Preparing bounded PDF preview…";
+  try {
+    await previewSelectedPdf(generation);
+    if (generation !== pdfPreviewGeneration) return;
+    status.textContent = "Review the extracted text and confirm it before use.";
+  } catch (error) {
+    if (generation === pdfPreviewGeneration) {
+      clearPdfPreview("PDF preview unavailable.");
+      status.textContent = error.message;
+    }
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.getElementById("pdf-source-file").addEventListener("change", () => {
+  clearPdfPreview("Preview the selected PDF before using it.");
+});
+
+document.getElementById("pdf-confirm-button").addEventListener("click", async () => {
+  if (!pendingPdfSource || pdfConfirming) return;
+  pdfConfirming = true;
+  const generation = pdfPreviewGeneration;
+  const candidate = pendingPdfSource;
+  const button = document.getElementById("pdf-confirm-button");
+  button.disabled = true;
+  try {
+    const existing = await collectSources({ignoreUnconfirmedPdf:true});
+    if (generation !== pdfPreviewGeneration || pendingPdfSource !== candidate) return;
+    validateSourceSet([...existing, candidate]);
+    confirmedPdfSources.push(candidate);
+    document.getElementById("pdf-source-file").value = "";
+    clearPdfPreview("PDF text added. The original PDF bytes were discarded from this composer.");
+    document.getElementById("source-status").textContent = "Extracted PDF text confirmed for the next run.";
+  } catch (error) {
+    document.getElementById("source-status").textContent = error.message;
+  } finally {
+    pdfConfirming = false;
+    button.disabled = !pendingPdfSource;
+  }
+});
+
+document.getElementById("pdf-cancel-button").addEventListener("click", () => {
+  document.getElementById("pdf-source-file").value = "";
+  clearPdfPreview("PDF preview discarded.");
+});
+
 document.getElementById("clear-sources").addEventListener("click", () => {
   document.getElementById("source-text").value = "";
   document.getElementById("source-files").value = "";
+  document.getElementById("pdf-source-file").value = "";
+  confirmedPdfSources = [];
+  clearPdfPreview();
   document.getElementById("source-status").textContent = "Sources cleared for the next run. Stored sessions are unchanged.";
 });
 
 function setControlsDisabled(state) {
-  ["go", "forceAll", "skipR2", "skipVote", "imgBtn", "bgRun", "source-name", "source-text", "source-files", "clear-sources"].forEach(id => {
+  ["go", "forceAll", "skipR2", "skipVote", "imgBtn", "bgRun", "source-name", "source-text", "source-files", "pdf-source-file", "pdf-preview-button", "pdf-confirm-button", "pdf-cancel-button", "clear-sources"].forEach(id => {
     const el = document.getElementById(id);
-    if (el) el.disabled = state;
+    if (el) el.disabled = state || (id === "imgBtn" && textOnlyControl);
   });
 }
 
 // Only the current observation may mutate run-specific UI after awaiting I/O.
 // Superseding observation stops polling/rendering, not the durable background job.
 let displayGeneration = 0;
+const textOnlyControl = Boolean(document.getElementById("imgBtn")?.disabled);
 let foregroundController = null;
 let foregroundStopRequested = false;
 let observingBackground = false;
@@ -489,7 +679,7 @@ async function convene(opts) {
     setFeedback(error.message);
     return;
   }
-  if (window._imageDataUrl) body.image_data_url = window._imageDataUrl;
+  if (!textOnlyControl && window._imageDataUrl) body.image_data_url = window._imageDataUrl;
 
   // A curated council replaces auto-routing, so foreground runs go to their
   // own endpoint. Budget, skip flags and any image travel unchanged.
@@ -524,7 +714,7 @@ async function convene(opts) {
       backgroundSessionKnown = true;
       document.getElementById("footprint").textContent =
         "queued as " + start.session_id + " — you can close this tab; it keeps running.";
-      await pollBackground(start.session_id, generation);
+      await pollBackground(start.session_id, generation, "background");
     } catch (err) {
       if (generation !== displayGeneration) return;
       setPhase("background error");
@@ -674,10 +864,23 @@ agoraFetch("/api/templates").then(r => r.json()).then(data => {
     templateSelect.appendChild(opt);
   });
   window._templateMap = map;
-}).catch(() => {});
+  configuredCouncil = {profile: data.profile, roster: data.roster};
+  applyCouncilSkin(map[templateSelect.value] || null);
+}).catch(() => {
+  const profile = document.getElementById("council-profile");
+  if (profile && !savedCouncilShown) profile.textContent = "Council configuration unavailable.";
+});
+function configuredAssignments(t) {
+  const roster = configuredCouncil?.roster || [];
+  return t ? (t.members || []).flatMap(member => {
+    const assignment = roster.find(entry => entry.id === member.id);
+    return assignment ? [{...assignment, name: member.name || assignment.name}] : [];
+  }) : roster;
+}
 // Re-skin the cards immediately when a council is chosen, so the switch is
 // visible before anything runs. Base council is restored for "auto-routed".
 function applyCouncilSkin(t) {
+  if (savedCouncilShown) return;
   const names = {};
   council.forEach(base => {
     const ov = t ? (t.members || []).find(m => m.id === base.id) : null;
@@ -687,16 +890,32 @@ function applyCouncilSkin(t) {
     };
     set(".name", (ov && ov.name) || base.name);
     set(".mark", mark((ov && ov.name) || base.name));
-    set(".role", (ov && ov.role) || base.role);
+    const configured = configuredCouncil?.roster?.find(member => member.id === base.id);
+    set(".role", textOnlyControl && base.id === "seer" ? (configured?.role || "Code and design")
+      : (ov && ov.role) || configured?.role || base.role);
     names[base.id] = (ov && ov.name) || base.name;
   });
   renderParticipantRoster(t ? (t.members || []).map(member => member.id) : null, names);
+  if (configuredCouncil) {
+    renderCouncilRuntime({...configuredCouncil, roster: configuredAssignments(t), templateName: t?.name});
+  }
 }
 templateSelect.addEventListener("change", () => {
   const t = window._templateMap[templateSelect.value];
   document.getElementById("template-desc").textContent =
     t ? t.description + " — " + t.members.length + " members" : "";
-  applyCouncilSkin(t || null);
+  if (savedCouncilShown) {
+    const preview = document.getElementById("next-council");
+    const assignments = configuredAssignments(t);
+    preview.querySelector("ul").replaceChildren(...assignments.map(member => {
+      const item = document.createElement("li");
+      item.textContent = [member.name, member.provider, member.model].join(" · ");
+      return item;
+    }));
+    preview.hidden = false;
+  } else {
+    applyCouncilSkin(t || null);
+  }
 });
 
 document.getElementById("go").onclick = () => convene({});
@@ -705,7 +924,7 @@ document.getElementById("go").onclick = () => convene({});
 document.getElementById("imgBtn").onclick = () => document.getElementById("img").click();
 document.getElementById("img").onchange = async (e) => {
   const file = e.target.files[0];
-  if (!file) return;
+  if (!file || textOnlyControl) return;
   document.getElementById("imgStatus").textContent = "uploading...";
   const b64 = await new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -788,9 +1007,10 @@ function rememberSession(sid) {
   document.getElementById("export-link").href = "/api/sessions/" + sid + "/export.md";
   document.getElementById("session-link").href = "/api/sessions/" + sid;
   document.getElementById("record-link").href = "/sessions/" + encodeURIComponent(sid) + "/record";
+  document.getElementById("worksheet-link").href = "/sessions/" + encodeURIComponent(sid) + "/worksheet";
 }
 
-function pollBackground(sid, generation = ++displayGeneration) {
+function pollBackground(sid, generation = ++displayGeneration, observedMode = null) {
   return new Promise(resolve => {
     let httpFailures = 0;
     const tick = async () => {
@@ -838,7 +1058,7 @@ function pollBackground(sid, generation = ++displayGeneration) {
       // results honestly for every terminal status — partial results still
       // export and replay; failure keeps the session link.
       try {
-        await loadFinishedSession(sid, status, generation, s);
+        await loadFinishedSession(sid, status, generation, {...s, observedMode});
       } catch (e) {
         if (generation !== displayGeneration) return resolve();
         setPhase(status + " (background)");
@@ -900,10 +1120,28 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
   if (empty) empty.hidden = true;
   const runningMembers = document.getElementById("member-details");
   if (runningMembers) runningMembers.open = false;
+  const participation = session.participation;
   const names = {};
+  const roles = {};
+  (participation?.roster || []).forEach(member => {
+    names[member.id] = member.name;
+    roles[member.id] = member.role;
+  });
   (session.responses || []).forEach(r => { names[r.member_id] = r.member_name; });
-  window._councilNames = Object.assign({}, window._councilNames, names);
-  renderParticipantRoster(session.route || [...new Set((session.responses || []).map(response => response.member_id))]);
+  window._councilNames = names;
+  for (const member of council) {
+    const id = member.id;
+    for (const [selector, value] of [
+      [".name", names[id] || id], [".mark", mark(names[id] || id)], [".role", roles[id] || ""],
+    ]) {
+      const element = document.querySelector("#card-" + id + " " + selector);
+      if (element) element.textContent = value;
+    }
+  }
+  renderParticipantRoster(session.route?.length ? session.route
+    : [...new Set((session.responses || []).map(response => response.member_id))]);
+  savedCouncilShown = true;
+  renderCouncilRuntime(participation || {mode: session.mode}, true);
   const answerJump = document.getElementById("read-answer");
   if (answerJump) answerJump.hidden = false;
 
@@ -954,19 +1192,22 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
                  fault_line: session.fault_line});
   }
   const complete = status === "completed";
-  setPhase(complete ? "complete (background)" : status + " (background)");
+  const runMode = participation?.mode || session.mode || pollOutcome?.observedMode;
+  const phaseMode = {foreground: "saved foreground", background: "background"}[runMode] || "saved session";
+  setPhase((complete ? "complete" : status) + " (" + phaseMode + ")");
   // Never present a missing total/elapsed as an observed zero.
   let tokensLabel = "tokens unknown";
   if (session.total_tokens != null) tokensLabel = session.total_tokens.toLocaleString() + " tokens";
   else if (window._sessTokens > 0) tokensLabel = window._sessTokens.toLocaleString() + " tokens (response sum)";
-  const hasLedger = session.usage && session.usage.calls > 0;
+  const hasLedger = session.usage && (session.usage.calls > 0 || participation?.attempt_capture_known);
   if (hasLedger) {
     window._sessCalls = session.usage.calls;
     window._sessTokens = session.usage.total_tokens;
   }
   const elapsedLabel = session.elapsed_total != null ? " · " + session.elapsed_total.toFixed(0) + "s" : " · elapsed unknown";
-  const callsLabel = hasLedger ? window._sessCalls + " calls" : "calls unavailable (legacy/unrecorded)";
-  let fp = "background run · " + callsLabel + " · " + tokensLabel + elapsedLabel;
+  const unit = participation && !participation.attempt_capture_known ? " recorded ledger entries" : " calls";
+  const callsLabel = hasLedger ? window._sessCalls + unit : "calls unavailable (legacy/unrecorded)";
+  let fp = (runMode ? runMode + " run" : "run mode unknown") + " · " + callsLabel + " · " + tokensLabel + elapsedLabel;
   if (session.usage) fp += usageCaveat(session.usage);
   if (!complete) fp += " · " + status;
   const errorCode = session.error_code || pollError;
@@ -977,6 +1218,7 @@ function renderSession(session, votes, pollStatus, pollOutcome = null) {
   }
   document.getElementById("footprint").textContent = fp;
   renderAnswerOutcome(status, session.responses || [], session.id);
+  renderDissent(status, metric, session.fault_line, participation?.dissent?.assessed);
   if (status !== "completed") setFeedback("Session " + status + (errorCode ? " · " + errorCode : "") + ". Review partial results below.");
   else setFeedback("");
 }
@@ -1128,7 +1370,7 @@ function handleEvent(evt) {
     panel.style.display = "block";
     const b = evt.agreement_before, a = evt.agreement_after, d = a - b;
     const arrow = d > 0 ? "↑" : (d < 0 ? "↓" : "→");
-    // The absolute 0-100 scale is a single judge's estimate and is NOT calibrated
+    // The absolute 0-100 scale is a single judge's estimate and is not calibrated
     // across judges; the direction of travel is the defensible part.
     const dirCls = d > 0 ? "dir-up" : (d < 0 ? "dir-down" : "dir-flat");
     const verdict = d >= 10 ? "converged" : (d <= -10 ? "diverged" : "little movement");
@@ -1141,9 +1383,9 @@ function handleEvent(evt) {
       + `<span class="num" style="margin-left:12px">${d > 0 ? "+" : ""}${d} points</span>`
       + `</div>`
       + `<div style="margin-top:14px"><span class="k">Main fault line</span><div style="margin-top:4px">${esc(evt.fault_line)}</div></div>`
-      + `<div class="caveat">Scored by a neutral judge (the router model, which never answers) reading both rounds. The DIRECTION of movement is the signal; the absolute 0-100 scale is one judge's estimate and is not calibrated across models.</div>`;
-    const dissent = document.getElementById("answer-dissent");
-    if (dissent) dissent.textContent = evt.fault_line ? "Disagreement: " + evt.fault_line : "";
+      + `<div class="caveat">Scored by the router model using the available responses from both rounds. The absolute 0–100 scale is one model’s uncalibrated estimate.</div>`;
+    // Display the saved assessment when the session reaches its terminal state.
+    window._faultLine = evt.fault_line;
     return;
   }
   if (evt.type === "budget_exceeded") {
@@ -1193,6 +1435,11 @@ function handleEvent(evt) {
     const answerJump = document.getElementById("read-answer");
     if (answerJump) answerJump.hidden = false;
     renderAnswerOutcome(st, evt.citation_responses || arbiterResponses, evt.session_id);
+    const participation = evt.participation;
+    savedCouncilShown = true;
+    if (participation) renderCouncilRuntime(participation, true);
+    renderDissent(st, evt.metric_status, participation?.dissent?.fault_line || window._faultLine,
+      participation?.dissent?.assessed);
     setRunning(false);
     setFeedback(st === "completed" ? "" : "Session " + st + (evt.error_code ? " · " + evt.error_code : "") + ". Partial output is shown where available.");
     setPhase(st === "completed" ? "complete" : st);

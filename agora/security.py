@@ -170,7 +170,12 @@ async def parse_request(request: Request, schema: type[Schema]) -> Schema:
     except (ValueError, UnicodeError, RecursionError) as exc:
         raise HTTPException(400, "invalid JSON") from exc
     try:
-        return schema.model_validate(data)
+        body = schema.model_validate(data)
+        state = request.app.state
+        text_only = getattr(state, "text_only", False) or state.runtime.text_only
+        if text_only and (isinstance(body, UploadRequest) or getattr(body, "image_data_url", None)):
+            raise HTTPException(422, "This council accepts text sources only")
+        return body
     except ValidationError as exc:
         errors = [{"loc": list(error["loc"]), "type": error["type"], "msg": error["msg"]}
                   for error in exc.errors(include_input=False, include_context=False)]

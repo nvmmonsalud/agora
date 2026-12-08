@@ -11,6 +11,7 @@ from agora.records import register_record_routes
 from agora.security import configure_local_security
 from agora.service import Runtime
 from agora.storage import Store
+from agora.worksheet import register_worksheet_routes
 
 
 def create_app(*, runtime=None, settings=None):
@@ -43,6 +44,7 @@ def create_app(*, runtime=None, settings=None):
     configure_local_security(api, runtime.settings.port)
     register_routes(api, runtime)
     register_record_routes(api, runtime)
+    register_worksheet_routes(api, runtime)
     api.add_middleware(SafeErrorsMiddleware)
     install_browser(api)
     return api

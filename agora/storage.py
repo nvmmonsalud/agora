@@ -12,11 +12,13 @@ from agora.provenance import (
     content_hash,
     read_snapshot,
     read_request_snapshot,
+    session_participation,
 )
 from agora.retention import RetentionError, preview, validate_preview
 from agora.sources import read_bound_sources
 from agora.citations import citation_report
 from agora.catalog import COUNCIL_BY_ID
+from agora.llm import PREFLIGHT_MESSAGES
 from agora.outcomes import TERMINAL_STATUSES, MemberOutcome, RunOutcome
 from agora.voting import aggregate_rankings, normalize_ballot
 
@@ -177,6 +179,21 @@ class Store:
             created_at REAL NOT NULL
         )
     """)
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS preflight_refusals (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            session_id TEXT NOT NULL,
+            phase TEXT NOT NULL,
+            member_id TEXT NOT NULL,
+            model TEXT NOT NULL,
+            provider TEXT NOT NULL,
+            code TEXT NOT NULL,
+            FOREIGN KEY (session_id) REFERENCES sessions(id)
+        )
+        """)
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_preflight_session ON preflight_refusals(session_id)"
+        )
         usage_columns = {row[1] for row in conn.execute("PRAGMA table_info(usage)")}
         for column, declaration in {
             "session_id": "TEXT",
@@ -203,6 +220,14 @@ class Store:
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_sessions_history ON sessions(created_at DESC,id DESC)"
         )
+        conn.execute("""
+        CREATE TABLE IF NOT EXISTS worksheets (
+            session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+            document_json TEXT NOT NULL,
+            version INTEGER NOT NULL CHECK(version > 0),
+            updated_at REAL NOT NULL
+        )
+        """)
         # Full-text search over questions and answers.
         #
         # The index is a cache of the tables and every mutation that can change indexed text
@@ -642,13 +667,18 @@ class Store:
                 "SELECT * FROM responses WHERE session_id = ? ORDER BY round, id",
                 (session_id,),
             ).fetchall()
+            refusals = conn.execute(
+                """SELECT phase, member_id, model, provider, code FROM preflight_refusals
+                   WHERE session_id = ? ORDER BY id""",
+                (session_id,),
+            ).fetchall()
         finally:
             conn.close()
         provenance = read_snapshot(
             session["provenance_json"], session["provenance_sha256"]
         )
         sources = read_bound_sources(session["sources_json"], provenance)
-        return {
+        data = {
             "sources": sources["items"],
             "source_status": sources["status"],
             "provenance": provenance,
@@ -691,12 +721,21 @@ class Store:
             ],
             "usage": self.db_call_usage(session_id),
         }
+        data["participation"] = session_participation(data, [
+            {
+                **dict(row),
+                "message": PREFLIGHT_MESSAGES.get(row["code"], "Pre-inference verification failed"),
+                "submitted_attempts": 0,
+            }
+            for row in refusals
+        ])
+        return data
 
     def db_source_record(self, session_id):
         """Read only frozen inputs; avoid reparsing the growing per-call ledger."""
         with closing(self.get_conn()) as conn:
             row = conn.execute(
-                "SELECT sources_json,provenance_json,provenance_sha256 FROM sessions WHERE id=? AND trashed_at IS NULL",
+                "SELECT sources_json,provenance_json,provenance_sha256,options FROM sessions WHERE id=? AND trashed_at IS NULL",
                 (session_id,),
             ).fetchone()
         if row is None:
@@ -707,6 +746,7 @@ class Store:
             "sources": sources["items"],
             "source_status": sources["status"],
             "provenance": provenance,
+            "options": json.loads(row["options"]) if row["options"] else {},
         }
 
     def db_citation_report(self, session_id, text, response_status):
@@ -1238,6 +1278,16 @@ class Store:
         finally:
             conn.close()
 
+    def record_preflight_refusal(self, session_id, phase, member_id, model, provider, code):
+        """Preserve a refusal separately from the submitted request ledger."""
+        with closing(self.get_conn()) as conn, conn:
+            conn.execute(
+                """INSERT INTO preflight_refusals (session_id, phase, member_id, model, provider, code)
+                   SELECT ?, ?, ?, ?, ?, ?
+                   WHERE EXISTS (SELECT 1 FROM sessions WHERE id = ? AND status = 'running')""",
+                (session_id, phase, member_id, model, provider, code, session_id),
+            )
+
     def record_call(self, *, session_id, phase, member_id, model, provider, entry):
         values = dict(
             model=model,
@@ -1274,8 +1324,11 @@ class Store:
                     f"SELECT * FROM {table} WHERE session_id=? ORDER BY id", (sid,)
                 )
             ]
-            for table in ("responses", "votes", "usage")
+            for table in ("responses", "votes", "usage", "preflight_refusals")
         }
+        related["worksheets"] = [dict(row) for row in conn.execute(
+            "SELECT * FROM worksheets WHERE session_id=?", (sid,)
+        )]
         return dict(session), related
 
     def db_retention_preview(self, key, sid, action):
@@ -1328,3 +1381,67 @@ class Store:
             "offset": offset,
             "has_more": offset + limit < total and offset + limit <= 100000,
         }
+
+
+    @staticmethod
+    def _worksheet_session(conn, session_id):
+        from agora.worksheet import WorksheetError
+        session = conn.execute(
+            "SELECT id,question,status,sources_json,provenance_json,provenance_sha256 "
+            "FROM sessions WHERE id=? AND trashed_at IS NULL", (session_id,)
+        ).fetchone()
+        if session is None:
+            raise WorksheetError(404, "session not found")
+        provenance = read_snapshot(session["provenance_json"], session["provenance_sha256"])
+        sources = read_bound_sources(session["sources_json"], provenance)
+        return session, sources
+
+    @staticmethod
+    def _worksheet_projection(session, sources, record):
+        from agora.worksheet import WorksheetUpdate, project_rows, read_document
+        body = read_document(record["document_json"]) if record else WorksheetUpdate(version=0)
+        return {
+            "session_id": session["id"], "question": session["question"],
+            "session_status": session["status"],
+            "editable": session["status"] in TERMINAL_STATUSES | {"legacy_unverified"},
+            "version": record["version"] if record else 0,
+            "updated_at": record["updated_at"] if record else None,
+            "decision": body.decision,
+            "rows": project_rows(body.rows, sources["items"], sources["status"]),
+            "sources": sources["items"], "source_status": sources["status"],
+        }
+
+    def db_get_worksheet(self, session_id):
+        """Read the worksheet and its source/session state in one snapshot."""
+        with closing(self.get_conn()) as conn:
+            conn.execute("BEGIN")
+            session, sources = self._worksheet_session(conn, session_id)
+            record = conn.execute("SELECT * FROM worksheets WHERE session_id=?", (session_id,)).fetchone()
+            return self._worksheet_projection(session, sources, record)
+
+    def db_save_worksheet(self, session_id, body):
+        """Compare-and-swap reader notes and validate sources inside the write lock."""
+        from agora.worksheet import MAX_WORKSHEET_BYTES, WorksheetError, WorksheetUpdate, project_rows
+        # This Store entry point enforces the same strict schema as HTTP callers.
+        body = WorksheetUpdate.model_validate(body.model_dump() if isinstance(body, WorksheetUpdate) else body)
+        raw = body.model_dump_json()
+        if len(raw.encode("utf-8")) > MAX_WORKSHEET_BYTES:
+            raise WorksheetError(413, "worksheet exceeds 64 KiB")
+        with closing(self.get_conn()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            session, sources = self._worksheet_session(conn, session_id)
+            if session["status"] not in TERMINAL_STATUSES | {"legacy_unverified"}:
+                raise WorksheetError(409, "wait for the session to finish before saving a worksheet")
+            record = conn.execute("SELECT * FROM worksheets WHERE session_id=?", (session_id,)).fetchone()
+            current = record["version"] if record else 0
+            if body.version != current:
+                raise WorksheetError(409, "worksheet changed in another tab; reopen before saving")
+            project_rows(body.rows, sources["items"], sources["status"], validate=True)
+            conn.execute(
+                "INSERT INTO worksheets(session_id,document_json,version,updated_at) VALUES(?,?,?,?) "
+                "ON CONFLICT(session_id) DO UPDATE SET document_json=excluded.document_json,"
+                "version=excluded.version,updated_at=excluded.updated_at",
+                (session_id, raw, current + 1, time.time()),
+            )
+            record = conn.execute("SELECT * FROM worksheets WHERE session_id=?", (session_id,)).fetchone()
+            return self._worksheet_projection(session, sources, record)

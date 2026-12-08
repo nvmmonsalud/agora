@@ -1,16 +1,22 @@
 """Bounded PDF import through a disposable, resource-limited worker."""
 
+import base64
+import binascii
 import hashlib
 import json
 import logging
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import re
 import subprocess
 import sys
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from agora.sources import MAX_SOURCE_BYTES
 
 MAX_PDF_BYTES = MAX_SOURCE_BYTES
 MAX_PDF_PAGES = 100
+MAX_PDF_BASE64_CHARS = 4 * ((MAX_PDF_BYTES + 2) // 3)
 _PDF_TIMEOUT_SECONDS = 5
 _REFUSAL_REASONS = frozenset({
     "invalid_pdf", "pdf_too_large", "too_many_pages", "no_visible_text",
@@ -29,6 +35,47 @@ _PYPDF_LOGGER.setLevel(logging.CRITICAL + 1)
 
 class PdfImportError(ValueError):
     """A document cannot be imported as a bounded text source."""
+
+
+class PdfPreviewRequest(BaseModel):
+    """Strict, bounded JSON input for an in-memory PDF preview."""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+    filename: str = Field(min_length=1, max_length=120)
+    data_base64: str = Field(min_length=1, max_length=MAX_PDF_BASE64_CHARS)
+
+    @field_validator("filename")
+    @classmethod
+    def pdf_basename(cls, value):
+        if (
+            not value.strip()
+            or "/" in value
+            or "\\" in value
+            or ":" in value
+            or PurePosixPath(value).suffix.lower() != ".pdf"
+            or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in value)
+        ):
+            raise ValueError("PDF upload must have a .pdf basename")
+        return value.strip()
+
+    @field_validator("data_base64")
+    @classmethod
+    def encoded_pdf(cls, value):
+        if len(value) % 4 or not re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", value):
+            raise ValueError("PDF data must be base64")
+        padding = len(value) - len(value.rstrip("="))
+        if padding > 2 or 3 * (len(value) // 4) - padding > MAX_PDF_BYTES:
+            raise ValueError("PDF exceeds the 16 KiB source limit")
+        return value
+
+    def decode(self) -> bytes:
+        try:
+            data = base64.b64decode(self.data_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise ValueError("PDF data must be base64") from None
+        if len(data) > MAX_PDF_BYTES:
+            raise ValueError("PDF exceeds the 16 KiB source limit")
+        return data
 
 
 def extract_pdf_text(data: bytes) -> dict:
