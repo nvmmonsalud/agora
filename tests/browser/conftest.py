@@ -13,7 +13,7 @@ from tests.conftest import FakeClient
 
 
 @pytest.fixture
-def live_agora(tmp_path):
+def live_agora(tmp_path, request):
     from agora.application import create_app
     from agora.config import Settings
     from agora.service import Runtime
@@ -23,8 +23,16 @@ def live_agora(tmp_path):
     listener.listen(128)
     port = listener.getsockname()[1]
     fake = FakeClient()
+    config = {}
+    if getattr(request, "param", None) == "free_walkthrough":
+        from agora.free_walkthrough import free_request, walkthrough_roster
+        from unittest.mock import AsyncMock
+
+        fake.models = SimpleNamespace(list=AsyncMock(return_value=SimpleNamespace(data=[])))
+        config = {"profile": "free_walkthrough", "roster": walkthrough_roster(),
+                  "request_policy": free_request}
     runtime = Runtime(Settings(db_path=tmp_path / "browser.db", api_key="browser-fake-key", port=port),
-                      client=fake, notification_sender=lambda *_: False)
+                      client=fake, notification_sender=lambda *_: False, **config)
     api = create_app(runtime=runtime)
     server = uvicorn.Server(uvicorn.Config(api, host="127.0.0.1", port=port, log_level="error", timeout_graceful_shutdown=2))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [listener]}, daemon=True)

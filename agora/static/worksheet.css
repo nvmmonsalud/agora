@@ -1,0 +1,16 @@
+#worksheet-form { display: block; max-width: 74ch; }
+#worksheet-form > label, .worksheet-field > label { display: block; margin-bottom: 6px; }
+#worksheet-form textarea { display: block; width: 100%; min-height: 90px; padding: 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-control); background: var(--surface); color: var(--ink); font: inherit; resize: vertical; }
+#worksheet-form input, #worksheet-form select { width: 100%; }
+#worksheet-form textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: var(--focus); }
+.worksheet-row { min-width: 0; margin: 24px 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-control); }
+.worksheet-row legend { font-weight: 650; color: var(--ink); }
+.worksheet-field { min-width: 0; margin-bottom: 14px; }
+.worksheet-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.worksheet-passage { margin-bottom: 18px; overflow-wrap: anywhere; }
+.worksheet-passage p { font-size: .9rem; }
+.worksheet-passage a { display: inline-block; min-height: 44px; padding: 10px 0; }
+.worksheet-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+#worksheet-status { max-width: 74ch; overflow-wrap: anywhere; }
+#worksheet-sources { max-width: 74ch; }
+@media (max-width: 500px) { .worksheet-range { grid-template-columns: 1fr; gap: 0; } .worksheet-actions button { width: 100%; } }

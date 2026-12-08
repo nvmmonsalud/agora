@@ -256,6 +256,8 @@ function makeSandbox(cfg) {
   document.getElementById("forceAll").checked = !!cfg.forceAll;
   document.getElementById("skipR2").checked = !!cfg.skipR2;
   document.getElementById("skipVote").checked = !!cfg.skipVote;
+  document.getElementById("source-files").files = [];
+  document.getElementById("pdf-source-file").files = [];
   if (cfg.template) document.getElementById("template").value = cfg.template;
 
   const location = { origin: "http://127.0.0.1:8765", search: cfg.search || "" };
@@ -971,7 +973,7 @@ const SCENARIOS = [
         JSON.stringify(ctx.state.requests.filter(r => r.method === "POST").map(r => r.path)));
       fail.unless(ctx.state.requests.some(r => r.path === "/api/council/async/reopen42"),
         "reopen must poll /api/council/async/reopen42");
-      fail.unless(ctx.document.getElementById("phase").textContent === "complete (background)",
+      fail.unless(ctx.document.getElementById("phase").textContent === "complete (saved session)",
         "phase=" + ctx.document.getElementById("phase").textContent);
       fail.unless(ctx.document.getElementById("session-link").href === "/api/sessions/reopen42",
         "session link missing on reopen");

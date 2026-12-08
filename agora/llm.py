@@ -15,6 +15,27 @@ from dataclasses import dataclass
 import anyio
 
 
+PREFLIGHT_MESSAGES = {
+    "free_model_outside_roster": "Model is outside the free walkthrough roster",
+    "free_catalog_authentication": "Provider refused access to its model catalog",
+    "free_catalog_rate_limited": "Provider rate limited its model catalog",
+    "free_catalog_unavailable": "Provider model catalog is unavailable",
+    "free_model_unlisted": "Exact model is absent from the provider catalog",
+    "free_pricing_unverified": "Zero pricing could not be verified",
+    "free_model_nonzero_price": "Provider catalog lists a nonzero price",
+    "preflight_deadline": "Pre-inference verification timed out",
+    "preflight_unavailable": "Pre-inference verification failed",
+}
+
+
+class PreflightRefusal(ValueError):
+    """A safe refusal of the pending attempt before calling inference."""
+
+    def __init__(self, code):
+        self.code = code
+        super().__init__(PREFLIGHT_MESSAGES[code])
+
+
 class BudgetExceeded(Exception):
     """No new provider attempt may start after the recorded soft threshold."""
 
@@ -59,6 +80,9 @@ class CallGateway:
         budget_check=lambda: False,
         source_context="",
         answer_instruction="",
+        request_policy=None,
+        provider=None,
+        record_refusal=lambda _code: None,
     ):
         self.client, self.record = client, record
         self.permit_factory = permit_factory
@@ -68,6 +92,9 @@ class CallGateway:
         self.cleanup_timeout = cleanup_timeout
         self.source_context = source_context
         self.answer_instruction = answer_instruction
+        self.request_policy = request_policy
+        self.provider = provider
+        self.record_refusal = record_refusal
 
     async def _await(self, awaitable, deadline):
         # Timeout scopes never span a yield into a consumer task.
@@ -105,11 +132,29 @@ class CallGateway:
                     submitted_kwargs = attach_context(
                         kwargs, self.source_context, self.answer_instruction
                     )
+                    client = self.client()
+                    if self.request_policy is not None:
+                        try:
+                            submitted_kwargs = await self._await(
+                                self.request_policy(client, self.provider, submitted_kwargs),
+                                deadline,
+                            )
+                        except PreflightRefusal as exc:
+                            self.record_refusal(exc.code)
+                            raise
+                        except TimeoutError:
+                            code = "preflight_deadline"
+                            self.record_refusal(code)
+                            raise PreflightRefusal(code) from None
+                        except Exception:
+                            code = "preflight_unavailable"
+                            self.record_refusal(code)
+                            raise PreflightRefusal(code) from None
                     request_json, request_sha256 = request_snapshot(submitted_kwargs)
                     started = time.time()
                     try:
                         response = await self._await(
-                            self.client().chat.completions.create(**submitted_kwargs),
+                            client.chat.completions.create(**submitted_kwargs),
                             deadline,
                         )
                         acquired = True

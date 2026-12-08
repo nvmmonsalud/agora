@@ -25,6 +25,7 @@ from agora.pdf import (
     extract_pdf_text,
 )
 from agora.sources import prepare_sources
+from tests.conftest import authorized_client, runtime
 
 
 def _minimal_pdf(pages):
@@ -165,6 +166,60 @@ def test_extracted_text_contains_no_control_characters():
     offenders = {c for c in result["text"] if ord(c) < 32 and c not in "\n\t"}
     assert not offenders, f"control characters survived extraction: {offenders!r}"
     assert "\r" not in result["text"]
+
+
+def test_pdf_preview_route_returns_only_reviewable_extracted_text():
+    import base64
+
+    data = _minimal_pdf(["First preview page", "Second preview page"])
+    with authorized_client(runtime.app) as client:
+        response = client.post(
+            "/api/sources/pdf/preview",
+            json={"filename": "filing.pdf", "data_base64": base64.b64encode(data).decode("ascii")},
+        )
+    assert response.status_code == 200
+    preview = response.json()
+    assert set(preview) == {"name", "filename", "text", "page_count", "page_lines"}
+    assert preview["name"] == "filing.pdf"
+    assert preview["filename"] == "filing.txt"
+    assert preview["page_count"] == 2
+    lines = preview["text"].splitlines()
+    assert lines[preview["page_lines"][1]] == "[page 2]"
+    assert "First preview page" in preview["text"]
+    assert "Second preview page" in preview["text"]
+    assert runtime.store.db_list_sessions() == []
+    assert runtime.client.chat.completions.calls == []
+
+
+def test_pdf_preview_rejects_oversize_schema_and_busy_without_worker(monkeypatch):
+    import base64
+
+    from agora import routes
+
+    called = []
+    monkeypatch.setattr(routes, "extract_pdf_text", lambda data: called.append(data))
+    encoded_oversize = base64.b64encode(b"%PDF-" + b"x" * MAX_PDF_BYTES).decode("ascii")
+    with authorized_client(runtime.app) as client:
+        response = client.post(
+            "/api/sources/pdf/preview",
+            json={"filename": "filing.pdf", "data_base64": encoded_oversize},
+        )
+    assert response.status_code == 422
+    assert called == []
+
+    assert routes._PDF_PREVIEW_SLOTS.acquire(blocking=False)
+    assert routes._PDF_PREVIEW_SLOTS.acquire(blocking=False)
+    try:
+        with authorized_client(runtime.app) as client:
+            busy = client.post(
+                "/api/sources/pdf/preview",
+                json={"filename": "filing.pdf", "data_base64": base64.b64encode(b"%PDF-test").decode("ascii")},
+            )
+        assert busy.status_code == 429
+        assert called == []
+    finally:
+        routes._PDF_PREVIEW_SLOTS.release()
+        routes._PDF_PREVIEW_SLOTS.release()
 
 
 def _pdf_with_declared_pages(count):

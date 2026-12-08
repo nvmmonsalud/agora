@@ -58,6 +58,14 @@ def request_snapshot(kwargs):
     snapshot = clean(
         {key: value for key, value in kwargs.items() if key in REQUEST_FIELDS}
     )
+    # Only retain the known price guard; arbitrary SDK extras may contain private data.
+    extra = kwargs.get("extra_body")
+    extra = extra if isinstance(extra, dict) else {}
+    routing = extra.get("provider")
+    if routing == {"allow_fallbacks": False, "max_price": {"prompt": 0, "completion": 0}}:
+        snapshot["provider"] = copy.deepcopy(routing)
+    if extra.get("tags") == ["user=agora"]:
+        snapshot["tags"] = ["user=agora"]
     if images:
         snapshot["image_inputs"] = images
     return canonical(snapshot), content_hash(snapshot)
@@ -75,7 +83,11 @@ def run_snapshot(
     prompts,
     models,
 ):
-    # Only the hostname is retained; base URLs may contain credentials/query data.
+    # Only hostnames may be retained. Injected clients do not resolve via these URLs.
+    hosts = {
+        name: urlsplit(runtime.settings.provider(name).base_url).hostname
+        for name in runtime.clients
+    }
     return {
         "schema_version": SCHEMA_VERSION,
         "input": {
@@ -87,9 +99,12 @@ def run_snapshot(
         },
         "engine_version": ENGINE_VERSION,
         "sdk_version": version("openai"),
-        "provider_host": urlsplit(runtime.BASE_URL).hostname,
+        "provider_host": next(iter(hosts.values())) if len(hosts) == 1 else None,
+        "provider_hosts": hosts,
         "template_id": template_id,
         "mode": mode,
+        "profile": runtime.profile_view(),
+        "roster": runtime.roster_view(member_overrides),
         "options": copy.deepcopy(options or {}),
         "models": copy.deepcopy(models),
         "template_overrides": copy.deepcopy(member_overrides or {}),
@@ -99,6 +114,67 @@ def run_snapshot(
             "retryable_status": sorted(runtime.RETRYABLE_STATUS),
             "call_timeout": runtime.CALL_TIMEOUT,
             "session_timeout": runtime.SESSION_TIMEOUT,
+        },
+    }
+
+
+def session_participation(session, refusals):
+    """Build the live/replay view from admitted and persisted records only."""
+    provenance = session["provenance"]
+    snapshot = provenance["snapshot"] if provenance["status"] == "captured" else {}
+    # Profiles were introduced with the separate pre-inference refusal ledger.
+    # Submitted attempts reach the usage ledger at teardown, after the SDK call.
+    records_submissions = "profile" in snapshot
+    roster = snapshot.get("roster")
+    if not isinstance(roster, list):
+        roster = []
+        models = snapshot.get("models")
+        overrides = snapshot.get("template_overrides")
+        if isinstance(models, dict):
+            for member_id, member in models.items():
+                if not isinstance(member, dict) or not isinstance(member.get("model"), str):
+                    continue
+                override = overrides.get(member_id) if isinstance(overrides, dict) else None
+                override = override if isinstance(override, dict) else {}
+                roster.append({
+                    "id": member_id,
+                    "name": override.get("name") or member.get("name") or member_id,
+                    "role": override.get("role") or member.get("role"),
+                    "model": member["model"],
+                    "provider": member.get("provider"),
+                    "vision": member.get("vision"),
+                })
+    return {
+        "profile": snapshot.get("profile"),
+        "mode": snapshot.get("mode") or session["mode"],
+        "roster": roster,
+        "route": session["route"],
+        "contributions": [
+            {
+                "member_id": row["member_id"],
+                "member_name": row["member_name"],
+                "round": row["round"],
+                "status": row["status"],
+                "answer_kind": row["answer_kind"],
+                "error_code": row["error_code"],
+            }
+            for row in session["responses"]
+        ],
+        "attempts": [
+            {
+                key: row[key]
+                for key in ("member_id", "phase", "model", "provider", "attempt", "outcome")
+            }
+            for row in session["usage"]["ledger"]
+        ],
+        "refusals": refusals,
+        "records_submissions": records_submissions,
+        "attempt_capture_known": records_submissions and session["status"] in {
+            "completed", "partial", "failed", "cancelled",
+        },
+        "dissent": {
+            "assessed": session["status"] == "completed" and session["metric_status"] == "available",
+            "fault_line": session["fault_line"],
         },
     }
 

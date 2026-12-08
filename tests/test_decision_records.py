@@ -51,6 +51,33 @@ def test_historical_provenance_is_unavailable_after_migration(fake_client):
     assert "snapshot" not in row["provenance"]
 
 
+def test_unfinished_run_never_claims_zero_submissions(fake_client):
+    sid = "interrupted-ledger"
+    runtime.store.db_begin_session(sid, "Unfinished run", provenance={
+        "schema_version": 1, "profile": {"id": "standard"},
+    })
+    assert not runtime.store.db_get_session(sid)["participation"]["attempt_capture_known"]
+    runtime.store.recover_interrupted_sessions()
+    with authorized_client(runtime.app) as client:
+        result = client.get(f"/api/sessions/{sid}").json()
+        assert result["status"] == "interrupted"
+        assert result["participation"]["records_submissions"]
+        assert not result["participation"]["attempt_capture_known"]
+        assert "Submitted inference attempts unknown" in client.get(f"/sessions/{sid}/record").text
+        assert "inference submissions is unknown" in client.get(f"/api/sessions/{sid}/export.md").text
+
+
+async def test_historical_ledger_rows_do_not_prove_inference_submission(fake_client):
+    from agora.provenance import session_participation
+
+    await collect("older-accounting")
+    session = runtime.store.db_get_session("older-accounting")
+    del session["provenance"]["snapshot"]["profile"]
+    view = session_participation(session, [])
+    assert view["attempts"]
+    assert not view["records_submissions"] and not view["attempt_capture_known"]
+
+
 def test_request_snapshot_omits_credentials_and_image_bytes():
     from agora.provenance import request_snapshot
 
@@ -165,3 +192,35 @@ def test_malformed_stored_provenance_is_labelled_without_losing_history(fake_cli
     assert detail.status_code == export.status_code == 200
     assert detail.json()["provenance"]["status"] == "invalid"
     assert "preserved question" in export.text
+
+
+def test_image_reaches_declared_vision_member_on_normal_entrypoint(fake_client):
+    from agora.catalog import COUNCIL_BY_ID
+    from tests.test_security import image_data
+
+    image = "data:image/png;base64," + image_data()
+    with authorized_client(runtime.app) as client:
+        response = client.post("/api/council", json={
+            "question": "What is in this image?",
+            "image_data_url": image,
+            "skip_round2": True,
+            "skip_vote": True,
+        })
+        events = [json.loads(line.removeprefix("data: ")) for line in response.text.splitlines()
+                  if line.startswith("data: ")]
+        route = next(event["route"] for event in events if event["type"] == "classify")
+        terminal = next(event for event in events if event["type"] == "session_end")
+        detail = client.get(f"/api/sessions/{terminal['session_id']}").json()
+
+    assert "seer" in route == detail["route"]
+    vision_calls = [
+        call for call in fake_client.chat.completions.calls
+        if any(isinstance(message["content"], list) for message in call["messages"])
+    ]
+    assert [call["model"] for call in vision_calls] == [COUNCIL_BY_ID["seer"]["model"]]
+    assert vision_calls[0]["messages"][-1]["content"][0]["type"] == "image_url"
+    receipts = [row for row in detail["usage"]["ledger"] if row["request"].get("image_inputs")]
+    assert len(receipts) == 1 and receipts[0]["member_id"] == "seer"
+    assert "data:image/png;base64," not in json.dumps(detail)
+    assert terminal["participation"] == detail["participation"]
+    assert not detail["participation"]["dissent"]["assessed"]

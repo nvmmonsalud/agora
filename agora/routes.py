@@ -4,6 +4,7 @@ import asyncio
 import html
 import json
 import re
+import threading
 import uuid
 from urllib.parse import quote, urlencode
 
@@ -12,6 +13,13 @@ from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from agora.catalog import COUNCIL
 from agora.citations import markdown_report
+from agora.pdf import (
+    MAX_PDF_BASE64_CHARS,
+    MAX_PDF_BYTES,
+    PdfImportError,
+    PdfPreviewRequest,
+    extract_pdf_text,
+)
 from agora.security import (
     COOKIE_NAME,
     CouncilRequest,
@@ -21,9 +29,11 @@ from agora.security import (
 )
 from agora.storage import BallotError
 from agora.ui import HTML, STATS_HTML, render_sessions
+from agora.worksheet import WorksheetError, worksheet_markdown
 from templates import TEMPLATES, resolve_members
 
 _MD_ESCAPE = re.compile(r"([\\`*_\[\]<>#|])")
+_PDF_PREVIEW_SLOTS = threading.BoundedSemaphore(2)
 
 
 def _md_text(value):
@@ -40,6 +50,10 @@ def register_routes(app, runtime):
 
     @app.get("/", response_class=HTMLResponse)
     async def root():
+        if runtime.text_only or getattr(app.state, "text_only", False):
+            return HTML.replace('id="imgBtn"', 'id="imgBtn" disabled').replace(
+                '>Add image</button>', '>Text-only council</button>'
+            )
         return HTML
 
     @app.get("/api/local-capability")
@@ -57,6 +71,53 @@ def register_routes(app, runtime):
     @app.get("/health")
     async def health():
         return {"status": "ok", "council_size": len(COUNCIL)}
+
+    @app.post("/api/sources/pdf/preview")
+    async def preview_pdf_source(request: Request):
+        """Extract a small PDF for explicit client-side review; never store its bytes."""
+        body = await parse_request(request, PdfPreviewRequest)
+        # Do not queue unbounded decompression work. The body and encoded length have
+        # already been bounded by middleware and the strict schema before taking a slot.
+        if len(body.data_base64) > MAX_PDF_BASE64_CHARS:
+            raise HTTPException(413, "PDF exceeds the 16 KiB source limit")
+        if not _PDF_PREVIEW_SLOTS.acquire(blocking=False):
+            raise HTTPException(429, "PDF preview is busy; try again shortly")
+
+        async def extract_and_release(data):
+            try:
+                return await asyncio.to_thread(extract_pdf_text, data)
+            finally:
+                _PDF_PREVIEW_SLOTS.release()
+
+        try:
+            data = body.decode()
+        except ValueError as exc:
+            _PDF_PREVIEW_SLOTS.release()
+            raise HTTPException(413, str(exc)) from None
+
+        extraction = asyncio.create_task(extract_and_release(data))
+        try:
+            result = await asyncio.shield(extraction)
+        except asyncio.CancelledError:
+            try:
+                await extraction
+            except Exception:
+                pass
+            raise
+        except PdfImportError as exc:
+            raise HTTPException(422, {"error": str(exc)}) from None
+        text = result["text"]
+        if len(text.encode("utf-8")) > MAX_PDF_BYTES:
+            raise HTTPException(422, {"error": "extracted_text_too_large"})
+        stem = body.filename[:-4]
+        filename = (stem or "source") + ".txt"
+        return {
+            "name": body.filename,
+            "filename": filename,
+            "text": text,
+            "page_count": result["page_count"],
+            "page_lines": result["page_lines"],
+        }
 
     @app.get("/stats", response_class=HTMLResponse)
     async def stats_page():
@@ -288,12 +349,27 @@ def register_routes(app, runtime):
         md.append(
             "Model output below is untrusted Markdown; use a sanitized renderer.\n"
         )
+        try:
+            worksheet = runtime.store.db_get_worksheet(session_id)
+        except WorksheetError as exc:
+            if exc.status_code == 404:
+                raise HTTPException(404, "session not found") from None
+            md.append("Reader worksheet unavailable.\n")
+        else:
+            if worksheet["version"]:
+                md.append(worksheet_markdown(worksheet))
         md.append("## Provenance\n")
         provenance = data["provenance"]
         md.append("Status: " + provenance["status"] + "\n")
+        if not data["participation"]["attempt_capture_known"]:
+            md.append("The ledger records observed attempts. The total number of inference submissions is unknown.\n")
         if provenance["status"] in {"captured", "digest_mismatch"}:
             md.append("SHA256: " + provenance["sha256"] + "\n")
-            record = {"run": provenance, "calls": data["usage"]["ledger"]}
+            record = {
+                "run": provenance,
+                "calls": data["usage"]["ledger"],
+                "preflight_refusals": data["participation"]["refusals"],
+            }
             md.append(
                 "    "
                 + json.dumps(record, ensure_ascii=True, indent=2).replace(
@@ -408,6 +484,8 @@ Historical ballot rows are preserved as unverified diagnostics; they are not res
     async def list_templates():
         """List available council templates (Phase 6 marketplace)."""
         return {
+            "profile": runtime.profile_view(),
+            "roster": runtime.roster_view(),
             "templates": [
                 {
                     "id": t["id"],

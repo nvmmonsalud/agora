@@ -37,13 +37,25 @@ HTML = """<!DOCTYPE html>
     <textarea id="q" maxlength="10000" rows="3">Should AGI be regulated by a global body, and if so, how?</textarea>
     <details id="source-inputs" class="source-inputs">
       <summary>Add source text or documents</summary>
-      <p class="footnote">Up to four sources: 16 KiB each, 32 KiB combined. UTF-8 .txt/.md only. Source text is stored with this session and sent to the cloud council; embedded instructions are untrusted.</p>
+      <p class="footnote">Up to four sources: 16 KiB each, 32 KiB combined. Text sources are UTF-8 .txt/.md. PDFs are limited to 16 KiB and must be previewed and confirmed; only extracted text is kept for this run. Source text is stored with this session and sent to the cloud council; embedded instructions are untrusted.</p>
       <label for="source-name">Pasted source name</label>
       <input id="source-name" maxlength="120" value="Pasted text">
       <label for="source-text">Pasted source text</label>
       <textarea id="source-text" maxlength="32769" placeholder="Paste source material here"></textarea>
       <label for="source-files">Text documents</label>
       <input id="source-files" type="file" accept=".txt,.md,text/plain,text/markdown" multiple>
+      <label for="pdf-source-file">PDF document</label>
+      <input id="pdf-source-file" type="file" accept=".pdf,application/pdf">
+      <button id="pdf-preview-button" class="button-secondary" type="button">Preview PDF</button>
+      <section id="pdf-preview" class="pdf-preview" aria-labelledby="pdf-preview-heading" hidden>
+        <h3 id="pdf-preview-heading">Review extracted text</h3>
+        <p id="pdf-preview-summary" class="footnote"></p>
+        <textarea id="pdf-preview-text" rows="12" readonly aria-label="Extracted PDF text preview"></textarea>
+        <div class="controls">
+          <button id="pdf-confirm-button" class="button-primary" type="button">Use extracted text</button>
+          <button id="pdf-cancel-button" class="button-secondary" type="button">Discard preview</button>
+        </div>
+      </section>
       <button id="clear-sources" class="button-secondary" type="button">Clear sources</button>
       <p id="source-status" class="footnote" role="status" aria-live="polite"></p>
     </details>
@@ -76,6 +88,7 @@ HTML = """<!DOCTYPE html>
     </details>
     <p class="footnote keyboard-help">Shortcuts: Ctrl/⌘ + Enter runs your question. Outside form fields, 1–6 opens a member response and V opens voting details.</p>
     <p id="template-desc" class="footnote template-desc"></p>
+    <div id="next-council" hidden><strong>Model assignments for the next run</strong><ul></ul></div>
     <p id="run-feedback" class="feedback" role="status" aria-live="polite" aria-atomic="true"></p>
   </section>
 
@@ -110,6 +123,16 @@ HTML = """<!DOCTYPE html>
     <div id="answer-dissent" class="answer-dissent"></div>
     <p id="answer-caveat" class="caveat">Council agreement is not factual truth. Citation checks resolve references to source passages; they do not establish claim support or coverage.</p>
   </section>
+
+  <details id="council-runtime" class="result-details" aria-labelledby="council-runtime-heading">
+    <summary id="council-runtime-heading">Council models and participation</summary>
+    <div class="detail-content council-runtime-content">
+      <p id="council-profile" class="footnote">Loading council configuration…</p>
+      <ul id="council-models"></ul>
+      <p id="council-attempts" class="footnote"></p>
+      <ul id="council-contributions"></ul>
+    </div>
+  </details>
 
   <details id="member-details" class="result-details">
     <summary>Council member responses</summary>
@@ -146,6 +169,7 @@ HTML = """<!DOCTYPE html>
   </details>
 
   <footer class="footer" id="footer" style="display:none">
+    <a id="worksheet-link">Decision worksheet</a>
     <a id="export-link" target="_blank" rel="noopener noreferrer">Export markdown</a>
     <a id="session-link" target="_blank" rel="noopener noreferrer">Session JSON</a>
     <a id="record-link">Evidence &amp; dissent</a>

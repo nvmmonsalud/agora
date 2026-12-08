@@ -157,6 +157,9 @@ def evidence_html(data, summary):
         + escape(data["agreement_after"])
         + "</p>"
     )
+    participation = data["participation"]
+    if not participation["dissent"]["assessed"]:
+        body += "<p>Dissent unassessed for the full run.</p>"
     body += "<h3>Judge-reported fault line</h3>" + pre(
         data["fault_line"] or "Unavailable — no recorded fault line"
     )
@@ -189,8 +192,33 @@ def evidence_html(data, summary):
         + escape(data["provenance"]["status"])
         + "</p>"
     )
+    profile = participation["profile"] or {}
+    profile_name = {
+        "standard": "Standard council",
+        "free_walkthrough": "Free walkthrough",
+    }.get(profile.get("id"), "Unknown council profile")
+    execution = {
+        "injected_client": "Injected client",
+        "configured_providers": "Live provider mode",
+    }.get(profile.get("execution"), "")
+    body += "<p>" + escape(" · ".join(filter(None, (
+        profile_name, participation["mode"], execution,
+    )))) + "</p>"
     body += json_details("Admission snapshot and policy", data["provenance"])
-    body += "<h2>Per-phase request provenance</h2><p>Each entry is one submitted attempt, including retries. Expand to inspect its stored model inputs; images are digest-only.</p>"
+    if participation["refusals"]:
+        body += "<h2>Pre-inference refusals</h2><ul>"
+        for refusal in participation["refusals"]:
+            body += "<li>" + escape(" · ".join((
+                refusal["phase"], refusal["member_id"], refusal["provider"],
+                refusal["model"], refusal["message"], "Inference skipped",
+            ))) + "</li>"
+        body += "</ul>"
+    body += "<h2>Per-phase request provenance</h2>"
+    if not participation["records_submissions"]:
+        body += "<p>Historical ledger entries may include checks performed before inference. The submission count is unknown.</p>"
+    elif not participation["attempt_capture_known"]:
+        body += "<p>The ledger may omit an unfinished request. The final submission count is unknown.</p>"
+    body += "<p>Expand each recorded attempt to inspect its stored model inputs. Images are digest-only.</p>"
     for call in data["usage"]["ledger"]:
         state = call["request_status"]
         label = " · ".join(
@@ -198,6 +226,7 @@ def evidence_html(data, summary):
             for label, key in (
                 ("Phase", "phase"),
                 ("Member", "member_id"),
+                ("Provider", "provider"),
                 ("Model", "model"),
                 ("Attempt", "attempt"),
                 ("Outcome", "outcome"),
@@ -205,7 +234,9 @@ def evidence_html(data, summary):
         )
         body += json_details(label + " · " + state, {**call, "snapshot_status": state})
     if not data["usage"]["ledger"]:
-        body += "<p>No per-call provenance recorded.</p>"
+        attempts = ("0 inference attempts submitted." if participation["attempt_capture_known"]
+                    else "No per-call provenance recorded. Submitted inference attempts unknown.")
+        body += "<p>" + attempts + "</p>"
     return _page(
         "Agora — Decision record", "Decision record", "Evidence &amp; dissent", body
     )

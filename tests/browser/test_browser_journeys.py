@@ -60,7 +60,7 @@ def test_foreground_curated_council_persists_and_replays(browser_page):
     assert page.locator("#go").is_enabled()
     assert "calls" in page.locator("#footprint").inner_text()
     page.goto(probe.app.url + "/?session=" + sid)
-    page.wait_for_function("() => document.getElementById('phase').textContent.includes('(background)')")
+    page.wait_for_function("() => document.getElementById('phase').textContent.includes('(saved foreground)')")
     assert page.locator("#export-link").get_attribute("href").endswith("/export.md")
     calls_before_record = len(probe.app.fake.chat.completions.calls)
     record_url = page.locator("#record-link").get_attribute("href")
@@ -264,6 +264,49 @@ def test_pasted_and_file_sources_persist_replay_and_render_safely(browser_page):
     if os.getenv("AGORA_SOURCES_SCREENSHOT"):
         page.screenshot(path=os.environ["AGORA_SOURCES_SCREENSHOT"], full_page=True)
     assert not probe.external and not probe.errors
+    assert page.evaluate("() => window.__cspViolations") == []
+
+
+def test_pdf_source_requires_preview_and_confirmation_before_run(browser_page):
+    from tests.test_pdf_import import _minimal_pdf
+
+    probe = browser_page
+    open_council(probe)
+    page = probe.page
+    page.locator("#source-inputs summary").click()
+    page.locator("#pdf-source-file").set_input_files({
+        "name": "filing.pdf",
+        "mimeType": "application/pdf",
+        "buffer": _minimal_pdf(["Registrar filing content", "Second page content"]),
+    })
+    page.get_by_role("button", name="Preview PDF").click()
+    page.locator("#pdf-preview:not([hidden])").wait_for()
+    preview_text = page.locator("#pdf-preview-text").input_value()
+    assert "[page 1]" in preview_text and "[page 2]" in preview_text
+    assert "Registrar filing content" in preview_text
+    page.locator("#q").fill("Summarize the filing")
+    page.locator("#go").click()
+    page.wait_for_function("() => document.getElementById('phase').textContent === 'sources rejected'")
+    assert "confirm" in page.locator("#source-status").inner_text().lower()
+    assert probe.app.runtime.store.db_list_sessions() == []
+    assert probe.app.fake.chat.completions.calls == []
+
+    page.get_by_role("button", name="Use extracted text").click()
+    assert page.locator("#pdf-source-file").input_value() == ""
+    assert page.locator("#pdf-preview").is_hidden()
+    assert page.locator("#pdf-preview-text").input_value() == ""
+    assert "original PDF bytes were discarded" in page.locator("#pdf-preview-summary").inner_text()
+    run_analysis_with(page, "skipR2")
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    session_id = page.evaluate("() => window._currentSessionId")
+    session = probe.app.runtime.store.db_get_session(session_id)
+    assert session["status"] == "completed"
+    assert len(session["sources"]) == 1
+    assert session["sources"][0]["name"] == "filing.pdf"
+    assert session["sources"][0]["filename"] == "filing.txt"
+    assert "[page 2]" in session["sources"][0]["text"]
+    assert b"%PDF-" not in session["sources"][0]["text"].encode("utf-8")
+    assert not probe.errors and not probe.external
     assert page.evaluate("() => window.__cspViolations") == []
 
 

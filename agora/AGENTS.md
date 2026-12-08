@@ -27,6 +27,7 @@ module map for Codex and Claude; file assignments do not authorize live executio
 - `provenance.py`: immutable admission snapshots and request/content identities.
 - `retention.py`: manual recoverable trash and signed previews; SQL stays in Store.
 - `records.py`: evidence/retention routes and escaped record views.
+- `worksheet.py`: reader decisions, source-linked fields, review declarations and Markdown export.
 - `ui.py` / `static/`: canonical HTML, JavaScript and CSS (read static instructions).
 - `browser.py`: exact public asset allowlist and enforced CSP.
 - `security.py`: loopback capability boundary, strict schemas and image validation.
