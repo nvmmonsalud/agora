@@ -1089,3 +1089,149 @@ def test_malformed_dictionary_is_refused_by_public_importer():
     data = _minimal_pdf(["surviving text"]).replace(b">>", b">X", 1)
     with pytest.raises(PdfImportError, match="structure_invalid"):
         extract_pdf_text(data)
+
+
+# --- Silent partial reads and unreviewable characters (2026-12 adversarial review) ---
+
+_FORM = b"/Type /XObject /Subtype /Form /BBox [0 0 612 792] "
+_HELVETICA = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
+
+
+def _stream(body, extra=b""):
+    return b"<< " + extra + b"/Length " + str(len(body)).encode() + b" >>\nstream\n" + body + b"\nendstream"
+
+
+def _summary_then_form(objects_after_page, xobjects):
+    """One page: a summary line drawn directly, then Form XObjects that carry the rest."""
+    page = (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
+            b"<< /F1 3 0 R >> /XObject << " + xobjects + b" >> >> /Contents 5 0 R >>")
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, _HELVETICA),
+        (4, page),
+        *objects_after_page,
+    ])
+
+
+def _form_budget_document(outer_calls):
+    """`outer_calls` x 70 empty Form invocations, then the Form holding the body text."""
+    return _summary_then_form([
+        (5, _stream(b"BT /F1 12 Tf 72 720 Td (Summary: no material risks.) Tj ET /Pad Do /Body Do")),
+        (6, _stream(b"/B Do " * outer_calls, _FORM + b"/Resources << /XObject << /B 7 0 R >> >> ")),
+        (7, _stream(b"/C Do " * 70, _FORM + b"/Resources << /XObject << /C 8 0 R >> >> ")),
+        (8, _stream(b"", _FORM)),
+        (9, _stream(b"BT /F1 12 Tf 72 600 Td (Section 7: the auditor withdrew its opinion.) Tj ET",
+                    _FORM + b"/Resources << /Font << /F1 3 0 R >> >> ")),
+    ], b"/Pad 6 0 R /Body 9 0 R")
+
+
+def test_text_past_the_parser_form_budget_is_refused_not_dropped():
+    """pypdf stops expanding Forms after 5000 invocations and only logs.
+
+    The page then extracted as its summary line alone, reported as success. The control proves
+    the fixture is otherwise a readable document, so the refusal is the budget and nothing else.
+    """
+    control = extract_pdf_text(_form_budget_document(2))
+    assert "Summary: no material risks." in control["text"]
+    assert "the auditor withdrew its opinion" in control["text"]
+
+    with pytest.raises(PdfImportError, match="page_extraction_failed"):
+        extract_pdf_text(_form_budget_document(71))
+
+
+def test_a_form_the_parser_gave_up_on_is_refused_not_omitted():
+    """An undecodable font inside a Form made pypdf skip that Form's text and carry on."""
+
+    def document(tounicode):
+        return _summary_then_form([
+            (5, _stream(b"BT /F1 12 Tf 72 720 Td (Summary: no material risks.) Tj ET /Body Do")),
+            (6, _stream(b"BT /F2 12 Tf 72 600 Td (Section 7: the auditor withdrew its opinion.) Tj ET",
+                        _FORM + b"/Resources << /Font << /F2 7 0 R >> >> ")),
+            (7, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica " + tounicode + b">>"),
+            (8, _stream(b"xx", b"/Filter /Bogus ")),
+        ], b"/Body 6 0 R")
+
+    assert "the auditor withdrew its opinion" in extract_pdf_text(document(b""))["text"]
+    with pytest.raises(PdfImportError, match="page_extraction_failed"):
+        extract_pdf_text(document(b"/ToUnicode 8 0 R "))
+
+
+def _mapped_document(mapping, content):
+    """A page whose font maps single bytes to arbitrary characters through /ToUnicode."""
+    entries = b"\n".join(
+        b"<%02X> <%s>" % (code, text.encode("utf-16-be").hex().upper().encode())
+        for code, text in mapping.items()
+    )
+    cmap = (b"/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n/CMapName /X def\n"
+            b"/CMapType 2 def\n1 begincodespacerange\n<00> <FF>\nendcodespacerange\n"
+            + str(len(mapping)).encode() + b" beginbfchar\n" + entries
+            + b"\nendbfchar\nendcmap\nCMapName currentdict /CMap defineresource pop\nend\nend")
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, _stream(content)),
+        (6, _stream(cmap)),
+    ])
+
+
+@pytest.mark.parametrize("hidden, content, expected", [
+    # Unicode tag characters: invisible in a textarea, read as ASCII by some models.
+    ({1: "\U000E0049", 2: "\U000E0047", 3: "\U000E004E"}, b"(Quarterly report\x01\x02\x03)",
+     "Quarterly report"),
+    # Bidi override: the reader sees the digits reversed, a model sees the logical order.
+    ({1: "‮", 2: "‬"}, b"(Pay \x01000,01$\x02 now)", "Pay 000,01$ now"),
+    ({1: "​", 2: "﻿", 3: "­", 4: "⁠"}, b"(a\x01b\x02c\x03d\x04e)", "abcde"),
+    ({1: "￾", 2: "﷐"}, b"(a\x01b\x02c)", "abc"),
+])
+def test_characters_the_reader_cannot_see_never_reach_the_reviewed_text(hidden, content, expected):
+    """The reader approves extracted text by sight; a hidden character is an unreviewed instruction."""
+    result = extract_pdf_text(_mapped_document(hidden, b"BT /F1 12 Tf 72 700 Td " + content + b" Tj ET"))
+    assert result["text"] == f"[page 1]\n{expected}\n"
+
+
+def test_unicode_line_separators_become_ordinary_line_breaks():
+    result = extract_pdf_text(_mapped_document(
+        {1: " ", 2: " "}, b"BT /F1 12 Tf 72 700 Td (first\x01second\x02third) Tj ET"))
+    assert result["text"] == "[page 1]\nfirst\nsecond\nthird\n"
+
+
+def test_visible_text_is_not_mistaken_for_hidden_text():
+    """Stripping must not become a silent partial read of its own."""
+    from agora.pdf import is_unreviewable
+
+    # Kanji, kana, a variation selector (Mn), combining marks, private use and a supplementary
+    # ideograph are all content a reader can see or that changes a visible glyph.
+    for character in "語かタ️́\U00020000é€":
+        assert not is_unreviewable(character), f"U+{ord(character):04X}"
+    result = extract_pdf_text(_mapped_document(
+        {1: "監", 2: "査", 3: ""}, b"BT /F1 12 Tf 72 700 Td (\x01\x02 report \x03) Tj ET"))
+    assert result["text"] == "[page 1]\n監査 report \n"
+
+
+@pytest.mark.parametrize("hidden", ["\U000E0041", "‮", "​", " ", "￾"])
+def test_a_worker_reply_carrying_a_hidden_character_is_refused(hidden):
+    """The parent does not trust the worker to have stripped: it checks the text it will publish."""
+    real_run = subprocess.run
+    payload_bytes = b"%PDF-forged\n"
+    text = f"[page 1]\nvisible{hidden}text\n"
+
+    def forged(*_args, **_kwargs):
+        payload = {
+            "text": text,
+            "page_count": 1,
+            "sha256": hashlib.sha256(payload_bytes).hexdigest(),
+            "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+            "page_lines": [0],
+        }
+        return subprocess.CompletedProcess([], 0, json.dumps(payload).encode())
+
+    subprocess.run = forged
+    try:
+        with pytest.raises(PdfImportError):
+            extract_pdf_text(payload_bytes)
+    finally:
+        subprocess.run = real_run
