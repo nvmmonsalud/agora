@@ -45,14 +45,25 @@ async def no_permit():
     yield
 
 
+# No single completion is within orders of magnitude of this. A larger report is a provider
+# fault, and SQLite integers are 64-bit: an unbounded value failed the session's final write
+# and, summed with another, broke every usage aggregate from then on.
+MAX_REPORTED_TOKENS = 1_000_000_000
+
+
 def usage_counts(response):
+    """Provider-reported counts, or None for anything that is not a plausible count.
+
+    None is recorded as unknown usage, which is what an implausible number is.
+    """
     usage = getattr(response, "usage", None)
     values = {}
     for name in ("prompt_tokens", "completion_tokens", "total_tokens"):
         value = getattr(usage, name, None)
         values[name] = (
             value
-            if isinstance(value, int) and not isinstance(value, bool) and value >= 0
+            if isinstance(value, int) and not isinstance(value, bool)
+            and 0 <= value <= MAX_REPORTED_TOKENS
             else None
         )
     return values
