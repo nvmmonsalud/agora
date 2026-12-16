@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 import sys
+import unicodedata
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -35,6 +36,22 @@ _PYPDF_LOGGER.setLevel(logging.CRITICAL + 1)
 
 class PdfImportError(ValueError):
     """A document cannot be imported as a bounded text source."""
+
+
+def is_unreviewable(character):
+    """True for a character a reader cannot see in the preview but a model would still receive.
+
+    Format characters (Cf) cover the Unicode tag block, bidi overrides, zero-width marks and the
+    soft hyphen. Noncharacters are named by code point because the unassigned category (Cn) also
+    holds ideographs newer than this interpreter's Unicode tables, and dropping those would be a
+    silent partial read. Private-use glyphs render as visible boxes and are left alone.
+    """
+    code = ord(character)
+    return (
+        unicodedata.category(character) == "Cf"
+        or 0xFDD0 <= code <= 0xFDEF
+        or code & 0xFFFE == 0xFFFE
+    )
 
 
 class PdfPreviewRequest(BaseModel):
@@ -121,6 +138,8 @@ def extract_pdf_text(data: bytes) -> dict:
             or not text.endswith("\n")
             or len(text.encode("utf-8")) > MAX_SOURCE_BYTES
             or any(ord(c) < 32 and c not in "\n\t" or 127 <= ord(c) <= 159 for c in text)
+            # The reader approves this text by sight, so nothing in it may be invisible.
+            or any(is_unreviewable(c) or c in "\u2028\u2029" for c in text)
             or type(count) is not int
             or not 1 <= count <= MAX_PDF_PAGES
             or not isinstance(markers, list)

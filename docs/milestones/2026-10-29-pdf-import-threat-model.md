@@ -165,3 +165,37 @@ count belonged to two commits earlier. `_INTERNAL_FILTERS` was also reported del
 and was still present at lines 24-27; it is deleted now. A claim about the size of a change is as
 checkable as a claim about behaviour, and this one was wrong in the same way the behavioural claims
 kept being wrong.
+
+## Adversarial review (2026-12-16): two claims that were false, and what closed them
+
+An independent pass attacked the importer through the public `extract_pdf_text` only. The
+resource and isolation guards held. Two evidence-integrity claims did not.
+
+- **"Some text, reported as success" did exist on structurally valid documents.** The per-page
+  emptiness check only sees a page that yields *nothing*. pypdf stops expanding Form XObjects
+  after 5000 invocations, and skips a Form whose font it cannot decode, logging a warning each
+  time and returning the text gathered so far. A 2.2 KB document returned its summary line and
+  dropped the Form holding the body. The worker now records any pypdf warning raised between
+  parser construction and the end of each page and refuses: `structure_invalid` before the first
+  page, `page_extraction_failed` after. A warning is how this parser says it repaired or skipped
+  something and carried on, which is exactly the outcome this importer exists to refuse. The
+  trade is explicit: a document the parser can only read by repairing it is now refused.
+- **The reviewed text was not the sent text.** Only C0/C1 controls were stripped, so Unicode tag
+  characters, bidi overrides and zero-width characters mapped through `/ToUnicode` passed the
+  reader's preview unseen and reached models verbatim. Format characters (category Cf) and
+  noncharacters are now removed in the worker, U+2028/U+2029 become ordinary line breaks, and the
+  parent refuses a reply that still carries any of them. The trade is explicit here too: zero-width
+  joiners used by Persian, Indic scripts and emoji sequences are dropped with the hidden ones.
+  Private-use and unassigned code points are kept, because they render visibly and because the
+  unassigned category also holds ideographs newer than the interpreter's Unicode tables.
+
+**Stale statements above, left as written.** `pdf_structure.py` returned in `ab19c8f`, so "the byte
+check is gone" and "offsets are not checked" describe an intermediate state, and inline images are
+now refused by `_inspect_content`. A side effect of the warning refusal is that the validator and
+parser disagreement on a TAB inside an xref entry now refuses instead of extracting text from an
+object the validator never parsed; the validator itself still accepts the TAB.
+
+**Still open, not closed by this pass.** Page markers are forgeable: body text containing
+`[page 2]` on its own line is indistinguishable from the importer's marker, and the client discards
+`page_lines`. The rlimits, the worker timeout and the parent's control-character check still have
+no test that fails when they are removed.
