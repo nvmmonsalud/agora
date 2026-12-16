@@ -62,8 +62,13 @@ DOMPurify.addHook('afterSanitizeAttributes', function(node) {
 function renderMarkdown(text) {
   const clean = DOMPurify.sanitize(marked.parse(text || ""), {
     USE_PROFILES: {html: true},
-    FORBID_TAGS: ['img', 'picture', 'source', 'video', 'audio', 'style', 'form', 'input'],
-    FORBID_ATTR: ['style', 'src', 'srcset', 'id', 'name'],
+    // Model text is content, never a control. Without ids it still reached the page's own
+    // controls by reference: <label for="go"> pressed Run analysis when the reader clicked it.
+    FORBID_TAGS: ['img', 'picture', 'source', 'video', 'audio', 'style', 'form', 'input',
+      'label', 'button', 'select', 'option', 'optgroup', 'textarea', 'output', 'datalist',
+      'fieldset', 'dialog', 'map', 'area'],
+    FORBID_ATTR: ['style', 'src', 'srcset', 'id', 'name', 'for', 'form', 'usemap',
+      'popover', 'popovertarget', 'popovertargetaction', 'commandfor', 'command'],
   });
   return clean;
 }
