@@ -33,9 +33,9 @@ def _isolate_sources(tmp_path, monkeypatch):
     real_values = dotenv.dotenv_values
     read = []
 
-    def values(dotenv_path=None):
+    def values(dotenv_path=None, **kwargs):
         read.append(str(dotenv_path))
-        return real_values(dotenv_path)
+        return real_values(dotenv_path, **kwargs)
 
     monkeypatch.setattr(dotenv, "dotenv_values", values)
     monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: tmp_path))
@@ -97,6 +97,47 @@ def test_repo_env_loads_before_the_hermes_fallback(tmp_path, monkeypatch):
     assert settings.provider_for("openrouter").api_key == hermes_values["OPENROUTER_API_KEY"]
 
     assert os.environ.get("GITHUB_TOKEN") is None, "an unrelated secret was imported"
+
+
+@pytest.mark.parametrize(("source", "expected"), [
+    ("process", "process-nous"),
+    ("empty process", ""),
+    ("repo", "repo-nous"),
+    ("fallback", "fallback-nous"),
+])
+def test_dotenv_references_follow_source_precedence(tmp_path, monkeypatch, source, expected):
+    """``${NAME}`` must expand to the same winning value the named setting itself gets."""
+    _isolate_sources(tmp_path, monkeypatch)
+    for name in DOTENV_ALLOWLIST:
+        monkeypatch.delenv(name, raising=False)
+    reference = ("OPENROUTER_API_KEY", "${NOUS_API_KEY}")
+    repo = [] if source == "fallback" else [("NOUS_API_KEY", "repo-nous"), reference]
+    _write_env(tmp_path / ".env", repo)
+    _write_env(tmp_path / ".hermes" / ".env", [("NOUS_API_KEY", "fallback-nous"), reference])
+    if source in ("process", "empty process"):
+        monkeypatch.setenv("NOUS_API_KEY", expected)
+
+    settings = Settings.from_env()
+
+    assert settings.provider_for("nous").api_key == expected
+    assert settings.provider_for("openrouter").api_key == expected
+
+
+def test_fallback_references_use_the_value_the_repo_file_supplied(tmp_path, monkeypatch):
+    """A reference in the farther file must not resurrect the value it lost to."""
+    _isolate_sources(tmp_path, monkeypatch)
+    for name in DOTENV_ALLOWLIST:
+        monkeypatch.delenv(name, raising=False)
+    _write_env(tmp_path / ".env", [("NOUS_API_KEY", "repo-nous")])
+    _write_env(tmp_path / ".hermes" / ".env", [
+        ("NOUS_API_KEY", "fallback-nous"),
+        ("OPENROUTER_API_KEY", "${NOUS_API_KEY}"),
+    ])
+
+    settings = Settings.from_env()
+
+    expected = "repo-nous"
+    assert settings.provider_for("openrouter").api_key == expected
 
 
 def test_bare_allowlisted_name_does_not_shadow_the_hermes_fallback(tmp_path, monkeypatch):

@@ -104,12 +104,16 @@ class Settings:
         }
         if not dotenv_disabled:
             from dotenv import dotenv_values
+            from dotenv.main import resolve_variables
 
             for source in (
                 Path(__file__).resolve().parents[1] / '.env',
                 Path.home() / '.hermes' / '.env',
             ):
-                for name, value in dotenv_values(source).items():
+                # Expand ${NAME} only after parsing: dotenv_values would prefer this
+                # file's own value even when a higher-precedence source already won.
+                raw = dotenv_values(source, interpolate=False)
+                for name, value in resolve_variables(raw.items(), override=False).items():
                     if (name in DOTENV_ALLOWLIST and name not in os.environ
                             and value is not None):
                         os.environ[name] = value
