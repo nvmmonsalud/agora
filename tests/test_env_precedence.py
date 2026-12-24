@@ -230,3 +230,11 @@ def test_the_template_only_names_allowlisted_variables():
             names.add(match.group(1))
     missing = names - set(DOTENV_ALLOWLIST)
     assert not missing, f"template names not allowlisted: {sorted(missing)}"
+
+
+@pytest.mark.parametrize("field", ["call_timeout", "session_timeout", "heartbeat_interval"])
+@pytest.mark.parametrize("value", [float("inf"), float("nan"), 0.0, -1.0])
+def test_a_duration_must_be_a_positive_finite_number(field, value):
+    """inf and nan are not <= 0, so both passed as deadlines that never arrive."""
+    with pytest.raises(ValueError):
+        Settings(**{field: value})

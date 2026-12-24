@@ -1,4 +1,5 @@
 """Explicit application settings; importing this module reads no credentials."""
+import math
 import os
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -56,8 +57,10 @@ class Settings:
     max_queued: int = 4
 
     def __post_init__(self):
-        if min(self.call_timeout, self.session_timeout, self.heartbeat_interval) <= 0:
-            raise ValueError('Agora timeouts and heartbeat interval must be positive')
+        durations = (self.call_timeout, self.session_timeout, self.heartbeat_interval)
+        # inf and nan compare as "not <= 0": a deadline of either is no deadline at all.
+        if not all(math.isfinite(value) and value > 0 for value in durations):
+            raise ValueError('Agora timeouts and heartbeat interval must be positive and finite')
         if not 1 <= self.port <= 65535:
             raise ValueError('Agora port must be between 1 and 65535')
         if self.max_active < 1 or self.max_queued < 0:

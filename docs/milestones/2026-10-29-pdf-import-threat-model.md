@@ -195,7 +195,21 @@ now refused by `_inspect_content`. A side effect of the warning refusal is that 
 parser disagreement on a TAB inside an xref entry now refuses instead of extracting text from an
 object the validator never parsed; the validator itself still accepts the TAB.
 
-**Still open, not closed by this pass.** Page markers are forgeable: body text containing
-`[page 2]` on its own line is indistinguishable from the importer's marker, and the client discards
-`page_lines`. The rlimits, the worker timeout and the parent's control-character check still have
-no test that fails when they are removed.
+**Closed in a follow-up to that pass.**
+
+- *Page markers were forgeable.* Body text containing `[page 2]` on its own line was
+  indistinguishable from the importer's marker, and the client discards `page_lines`, so a
+  one-page document read as three. A body line that reads as a marker, in any case or spacing,
+  is now kept with its bracket escaped (`\[page 2]`), and the parent refuses a reply whose count
+  of unescaped marker lines differs from its page count.
+- *The validator accepted a TAB inside an xref entry.* It now requires single spaces, so the
+  disagreement with the parser is refused by the validator itself and no longer depends on the
+  parser happening to warn.
+- *Guards with no test of their own.* The rlimits (that `main` installs them first, and that
+  they bind), the worker deadline, the worker's control-character strip, each part of the
+  parent's reply check, the per-page limit and the reader's refusal to attempt decryption each
+  have a test now. Every one was checked by removing its guard and watching that test fail.
+
+**Still open.** The worker is resource-limited but is not a sandbox: it runs as the same user
+with the same filesystem and network. Inline images inside Type 3 glyph procedures, tiling
+patterns and appearance streams without `/Subtype /Form` are not inspected.

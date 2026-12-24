@@ -282,7 +282,10 @@ def validate_pdf_structure(data):
             parser.fail()
         for number in range(first, first + count):
             parser.skip()
-            line = re.match(rb"([0-9]{10})[ \t]([0-9]{5})[ \t]([nf])[ \t]?(?:\r\n|\r|\n)", data[parser.pos:])
+            # Single spaces only. The parser reads entries at fixed width: with a TAB here it
+            # abandoned the table and rebuilt it by scanning the whole file for "N G obj",
+            # which finds objects inside stream bodies and comments that this validator skipped.
+            line = re.match(rb"([0-9]{10}) ([0-9]{5}) ([nf]) ?(?:\r\n|\r|\n)", data[parser.pos:])
             if not line or number in entries:
                 parser.fail()
             parser.pos += line.end()

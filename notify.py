@@ -5,11 +5,16 @@ of the legacy ``send(message)`` API cannot send application/user content.
 """
 import json
 import os
+import re
 import urllib.parse
 import urllib.request
 
 
 _STATUSES = frozenset({"completed", "partial", "failed", "cancelled"})
+# The token is placed in the request path, so it must be a token and nothing else: a value
+# containing "/", "?" or "#" chose a different API method and carried its own query string.
+# The chat id travels form-encoded in the body and needs no such rule.
+_TOKEN = re.compile(r"[0-9]{1,20}:[A-Za-z0-9_-]{20,128}")
 
 
 def is_enabled() -> bool:
@@ -22,7 +27,7 @@ def _send_status(status: str) -> bool:
         return False
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "")
     chat_id = os.environ.get("TELEGRAM_HOME_CHANNEL", "")
-    if not token or not chat_id:
+    if not _TOKEN.fullmatch(token) or not chat_id:
         return False
     # Fixed, bounded plaintext: no question, answer, identifier, URL, or path.
     data = urllib.parse.urlencode({

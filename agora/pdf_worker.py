@@ -68,6 +68,10 @@ def _is_visible(text):
     return any(character.isprintable() and not character.isspace() for character in text)
 
 
+# A body line a reader or a model would take for this importer's own "[page N]" marker.
+_MARKER_LIKE = re.compile(r"\s*\[\s*page\s+[0-9]+\s*\]", re.IGNORECASE)
+
+
 def _page_text_lines(text):
     # U+2028/U+2029 are line breaks a textarea does not show as one; make them ordinary.
     text = re.sub("\r\n|[\r\u2028\u2029]", "\n", text)
@@ -78,6 +82,11 @@ def _page_text_lines(text):
     lines = []
     for line in text.split("\n"):
         line = line.rstrip()
+        if _MARKER_LIKE.fullmatch(line):
+            # Page attribution is carried by marker lines alone. A document that printed its
+            # own could move text to another page or invent pages; keep the text, visibly
+            # escaped, so the only unescaped markers are the ones written below.
+            line = line.replace("[", "\\[", 1)
         if line or (lines and lines[-1]):
             lines.append(line)
     if lines and not lines[-1]:

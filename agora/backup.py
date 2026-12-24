@@ -18,6 +18,15 @@ BACKUP_VERSION = "agora-backup-1"
 _SUPPORTED_SCHEMA_VERSION = 0
 _TABLES = ("sessions", "responses", "votes", "usage")
 _ARCHIVE_FILES = {"agora.db", "README.txt"}
+# The only triggers Store creates: they maintain the full-text index and nothing else.
+# A trigger is code that runs inside the application's own writes, and the manifest's
+# hashes are computed by whoever made the archive, so they say nothing about it.
+_SEARCH_TRIGGERS = frozenset({
+    "search_docs_session_ai", "search_docs_session_au", "search_docs_session_ad",
+    "search_docs_response_ai", "search_docs_response_au", "search_docs_response_au_clear",
+    "search_docs_response_au_set", "search_docs_response_ad",
+})
+_INDEX_STATEMENT = re.compile(r"(?:INSERT\s+INTO|DELETE\s+FROM)\s+search_docs\b", re.IGNORECASE)
 _README = """Agora database backup
 
 agora.db is a consistent SQLite snapshot of the whole operational database.
@@ -65,10 +74,31 @@ def _digest(path):
     return digest.hexdigest()
 
 
+def _inspect_triggers(conn):
+    """Refuse a trigger Store does not create, or one of its names doing anything else.
+
+    A restored archive carrying its own trigger rewrote every session's status on the
+    application's next insert.
+    """
+    rows = conn.execute(
+        "SELECT name, tbl_name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
+    for name, table, sql in rows:
+        body = re.search(r"\bBEGIN\b(.*)\bEND\s*;?\s*\Z", sql or "", re.IGNORECASE | re.DOTALL)
+        statements = [part.strip() for part in body[1].split(";")] if body else []
+        if (
+            name not in _SEARCH_TRIGGERS
+            or table not in ("sessions", "responses")
+            or not any(statements)
+            or any(part and not _INDEX_STATEMENT.match(part) for part in statements)
+        ):
+            raise BackupError(f"Database contains a trigger Agora does not create: {name[:64]!r}")
+
+
 def _inspect_database(path):
     with closing(_readonly(path, immutable=True)) as conn:
         if conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
             raise BackupError("Database integrity check failed")
+        _inspect_triggers(conn)
         schema_version = conn.execute("PRAGMA user_version").fetchone()[0]
         if schema_version > _SUPPORTED_SCHEMA_VERSION:
             raise BackupError("Database schema is newer than this code supports")
