@@ -171,6 +171,68 @@ def test_model_output_cannot_operate_page_controls(browser_page):
     assert probe.external == [] and probe.errors == []
 
 
+def test_model_output_cannot_borrow_application_styling_or_load_images(browser_page):
+    """Three ways model HTML passed for the application's own output.
+
+    `background` loaded an image without an <img>; any `class` was kept, so a link could be
+    dressed as a resolved citation; and a zero-width space before "[src_" kept the link the
+    citation guard exists to remove.
+    """
+    probe = browser_page
+    probe.app.fake.chat.completions.stream_text = (
+        '<table background="https://privacy.invalid/b.png"><tr><td background="/health?beacon=1">cell</td></tr></table> '
+        '<div class="citations"><a class="source-reference" href="https://example.com/c">\u200b[src_0123456789abcdef:L1-L2]</a></div> '
+        '<a href="https://example.com/ok" class="button-primary">ordinary</a>\n\n'
+        '```python\nprint(1)\n```'
+    )
+    open_council(probe)
+    page = probe.page
+    quota = []
+    page.on("request", lambda request: quota.append(request.url) if "beacon" in request.url else None)
+    page.locator("#q").fill("Render a styling fixture safely")
+    run_analysis_with(page, "skipR2")
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    found = page.evaluate("""() => {
+      const bodies = [...document.querySelectorAll('.card .body')];
+      const all = bodies.flatMap(body => [...body.querySelectorAll('*')]);
+      return {
+        background: all.filter(node => node.hasAttribute('background') || node.hasAttribute('poster')).length,
+        foreignClass: all.filter(node => [...node.classList].some(
+          name => !/^(language-|hljs)/.test(name))).map(node => node.className),
+        citationLinks: all.filter(node => node.tagName === 'A' && node.textContent.includes('src_')
+          && node.hasAttribute('href')).length,
+        ordinaryLinks: all.filter(node => node.tagName === 'A' && node.getAttribute('href') === 'https://example.com/ok').length,
+        highlighted: all.filter(node => node.tagName === 'CODE' && node.classList.contains('language-python')).length,
+      };
+    }""")
+    assert found["background"] == 0
+    assert found["foreignClass"] == []
+    assert found["citationLinks"] == 0
+    assert found["ordinaryLinks"] > 0, "an ordinary link must survive"
+    assert found["highlighted"] > 0, "the code-language hint must survive for the highlighter"
+    assert quota == []
+    assert probe.external == [] and probe.errors == []
+
+
+@pytest.mark.parametrize("session", ["../../quota?x=", "..%2F..%2Fquota", "a/b", "x" * 65, "a b"])
+def test_a_session_parameter_that_is_not_an_id_is_ignored(browser_page, session):
+    """The id was concatenated into authenticated request paths without encoding."""
+    from urllib.parse import quote
+
+    probe = browser_page
+    open_council(probe)
+    page = probe.page
+    requests = []
+    page.on("request", lambda request: requests.append(request.url))
+    page.goto(probe.app.url + "/?session=" + quote(session, safe=""))
+    page.wait_for_function("() => typeof agoraFetch === 'function'")
+    page.wait_for_timeout(300)
+    assert not [url for url in requests if "/api/quota" in url or "/api/council/async/" in url
+                or "/api/sessions/" in url], requests
+    assert "loading session" not in page.locator("#phase").inner_text()
+    assert page.locator("#go").is_enabled()
+
+
 def test_upload_preview_works_under_csp(browser_page):
     probe = browser_page
     open_council(probe)

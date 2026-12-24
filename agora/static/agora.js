@@ -43,6 +43,15 @@ marked.setOptions({breaks: true, gfm: true});
 // Every model text path uses this policy. Model images are forbidden even when
 // local/data URLs would otherwise pass CSP (uploaded previews use a separate img).
 DOMPurify.addHook('afterSanitizeAttributes', function(node) {
+  if (node.hasAttribute && node.hasAttribute('class')) {
+    // Classes are the application's vocabulary. Model text keeps only the code-language hint
+    // the highlighter reads; anything else could dress a link as a resolved citation.
+    const kept = node.tagName === 'CODE'
+      ? node.getAttribute('class').split(/\s+/).filter(name => /^language-[A-Za-z0-9_+-]+$/.test(name))
+      : [];
+    if (kept.length) node.setAttribute('class', kept.join(' '));
+    else node.removeAttribute('class');
+  }
   if (node.tagName === 'A') {
     const href = node.getAttribute('href') || '';
     // Allow only explicit web links and local fragment navigation. Do not allow
@@ -53,7 +62,10 @@ DOMPurify.addHook('afterSanitizeAttributes', function(node) {
       safe = /^https?:$/.test(parsed.protocol) && !parsed.username && !parsed.password
         && !/[\u0000-\u0020\u007f]/.test(href);
     } catch (_) {}
-    if (/^\[?src_/i.test((node.textContent || '').trim())) safe = false;
+    // A citation marker is never a link the model chose. Compare without invisible or
+    // spacing characters: a zero-width space before "[src_" used to pass this check.
+    const label = (node.textContent || '').replace(/[\p{Cf}\p{Z}\s]/gu, '');
+    if (/^\[?src_/i.test(label)) safe = false;
     if (!safe) node.removeAttribute('href');
     node.setAttribute('target', '_blank');
     node.setAttribute('rel', 'noopener noreferrer');
@@ -68,7 +80,9 @@ function renderMarkdown(text) {
       'label', 'button', 'select', 'option', 'optgroup', 'textarea', 'output', 'datalist',
       'fieldset', 'dialog', 'map', 'area'],
     FORBID_ATTR: ['style', 'src', 'srcset', 'id', 'name', 'for', 'form', 'usemap',
-      'popover', 'popovertarget', 'popovertargetaction', 'commandfor', 'command'],
+      'popover', 'popovertarget', 'popovertargetaction', 'commandfor', 'command',
+      // Legacy attributes that load an image without an <img>.
+      'background', 'poster'],
   });
   return clean;
 }
@@ -1009,8 +1023,8 @@ function rememberSession(sid) {
   catch (e) { /* file:// or old browsers: polling still works */ }
   document.getElementById("footer").style.display = "flex";
   document.getElementById("session-id").textContent = "session: " + sid;
-  document.getElementById("export-link").href = "/api/sessions/" + sid + "/export.md";
-  document.getElementById("session-link").href = "/api/sessions/" + sid;
+  document.getElementById("export-link").href = "/api/sessions/" + encodeURIComponent(sid) + "/export.md";
+  document.getElementById("session-link").href = "/api/sessions/" + encodeURIComponent(sid);
   document.getElementById("record-link").href = "/sessions/" + encodeURIComponent(sid) + "/record";
   document.getElementById("worksheet-link").href = "/sessions/" + encodeURIComponent(sid) + "/worksheet";
 }
@@ -1023,7 +1037,7 @@ function pollBackground(sid, generation = ++displayGeneration, observedMode = nu
       let resp = null;
       let s = null;
       try {
-        resp = await agoraFetch("/api/council/async/" + sid);
+        resp = await agoraFetch("/api/council/async/" + encodeURIComponent(sid));
         s = await resp.json().catch(() => ({}));
       } catch (e) { s = null; }
       if (generation !== displayGeneration) return resolve();
@@ -1083,7 +1097,7 @@ async function loadFinishedSession(sid, pollStatus, generation = displayGenerati
   setPhase("loading results");
   let session = null;
   try {
-    const resp = await agoraFetch("/api/sessions/" + sid);
+    const resp = await agoraFetch("/api/sessions/" + encodeURIComponent(sid));
     const data = await resp.json().catch(() => ({}));
     if (resp.ok && data && !data.error) session = data;
   } catch (e) { session = null; }
@@ -1094,7 +1108,7 @@ async function loadFinishedSession(sid, pollStatus, generation = displayGenerati
     return;
   }
   let votes = null;
-  try { votes = await (await agoraFetch("/api/sessions/" + sid + "/votes")).json(); } catch (e) { /* optional */ }
+  try { votes = await (await agoraFetch("/api/sessions/" + encodeURIComponent(sid) + "/votes")).json(); } catch (e) { /* optional */ }
   if (generation !== displayGeneration) return;
   renderSession(session, votes, pollStatus, pollOutcome);
 }
@@ -1578,7 +1592,9 @@ function handleEvent(evt) {
 // capability, so it is safe to keep in the URL and reload. Poll, never re-queue.
 (function reopenBackgroundFromUrl() {
   const sid = new URLSearchParams(location.search).get("session");
-  if (!sid) return;
+  // The id becomes a path segment in authenticated requests: "../../quota?x=" reached
+  // another endpoint with the capability header. Accept only the shape of an id.
+  if (!sid || !/^[A-Za-z0-9_-]{1,64}$/.test(sid)) return;
   rememberSession(sid);
   setControlsDisabled(true);
   observingBackground = true;
