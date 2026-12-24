@@ -28,7 +28,7 @@ def transport(monkeypatch):
         return Response()
 
     monkeypatch.setattr(notify.urllib.request, "urlopen", fake_urlopen)
-    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "fake-token")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "123:fake-token-not-a-real-credential")
     monkeypatch.setenv("TELEGRAM_HOME_CHANNEL", "chat & 日本語")
     monkeypatch.delenv("AGORA_TELEGRAM_ENABLED", raising=False)
     return calls
@@ -79,3 +79,30 @@ def test_errors_do_not_print_credentials_or_content(monkeypatch, transport, caps
     monkeypatch.setattr(notify.urllib.request, "urlopen", fail)
     assert not notify.send("private question")
     assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("token", [
+    "fake-token",
+    "123:short",
+    "123:ATTACKER-CHOSEN-VALUE-000000/setMyDescription?description=copied-secret#",
+    "123:fake-token-not-a-real-credential/../other",
+    "123:fake-token-not-a-real-credential\n",
+    " 123:fake-token-not-a-real-credential",
+])
+def test_a_value_that_is_not_shaped_like_a_token_is_never_put_in_a_url(token, monkeypatch, transport):
+    """The token is concatenated into the request path.
+
+    A value carrying "/", "?" and "#" selected a different Bot API method with its own query
+    string, and the fixed "/sendMessage" suffix was discarded as a fragment.
+    """
+    monkeypatch.setenv("AGORA_TELEGRAM_ENABLED", "1")
+    monkeypatch.setenv("TELEGRAM_BOT_TOKEN", token)
+    assert not notify.notify_session("id", "completed")
+    assert transport == []
+
+
+def test_the_request_path_is_exactly_the_send_method(monkeypatch, transport):
+    monkeypatch.setenv("AGORA_TELEGRAM_ENABLED", "1")
+    assert notify.notify_session("id", "completed")
+    assert [url for url, _, _ in transport] == [
+        "https://api.telegram.org/bot123:fake-token-not-a-real-credential/sendMessage"]
