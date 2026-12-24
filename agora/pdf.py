@@ -163,6 +163,9 @@ def extract_pdf_text(data: bytes) -> dict:
             ):
                 raise PdfImportError("invalid_pdf")
             previous = index
+        # The markers are the only page attribution a model sees, so there may be no others.
+        if sum(re.fullmatch(r"\[page [0-9]+\]", line) is not None for line in lines) != count:
+            raise PdfImportError("invalid_pdf")
         return result
     except PdfImportError:
         raise

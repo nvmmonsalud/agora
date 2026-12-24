@@ -146,3 +146,24 @@ def test_trailer_root_must_be_a_catalog_dictionary():
 def test_null_byte_in_decoded_name_is_refused():
     with pytest.raises(ValueError):
         validate(simple(b"/A#00B (value)"))
+
+
+def test_an_xref_entry_separated_by_a_tab_is_refused():
+    """The parser reads entries at fixed width and treats a TAB as a broken table.
+
+    It then rebuilt the table by scanning the file for "N G obj", which finds objects inside
+    stream bodies and comments this validator never parsed: the validated document and the
+    extracted one were different documents.
+    """
+    data = pdf([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Page /Parent 2 0 R >>"),
+    ])
+    validate(data)
+    entry = re.search(rb"[0-9]{10} 00000 n \n", data)
+    for tabbed in (entry[0].replace(b" 00000", b"\t00000"), entry[0].replace(b" n", b"\tn"),
+                   entry[0].replace(b"n \n", b"n\t\n")):
+        with pytest.raises(Exception) as error:
+            validate(data.replace(entry[0], tabbed, 1))
+        assert "structure_invalid" in str(error.value)
