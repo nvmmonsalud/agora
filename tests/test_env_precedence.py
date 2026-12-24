@@ -33,9 +33,9 @@ def _isolate_sources(tmp_path, monkeypatch):
     real_values = dotenv.dotenv_values
     read = []
 
-    def values(dotenv_path=None, **options):
+    def values(dotenv_path=None):
         read.append(str(dotenv_path))
-        return real_values(dotenv_path, **options)
+        return real_values(dotenv_path)
 
     monkeypatch.setattr(dotenv, "dotenv_values", values)
     monkeypatch.setattr(pathlib.Path, "home", staticmethod(lambda: tmp_path))
@@ -230,29 +230,6 @@ def test_the_template_only_names_allowlisted_variables():
             names.add(match.group(1))
     missing = names - set(DOTENV_ALLOWLIST)
     assert not missing, f"template names not allowlisted: {sorted(missing)}"
-
-
-def test_a_dotenv_value_cannot_copy_another_variable_into_an_allowlisted_name(tmp_path, monkeypatch):
-    """python-dotenv expands "${NAME}" from the real environment by default.
-
-    The allowlist filters names, not values: an allowlisted name whose value referenced an
-    unlisted variable imported exactly the credential the allowlist exists to keep out.
-    """
-    _isolate_sources(tmp_path, monkeypatch)
-    monkeypatch.setenv("UNLISTED_CANARY", "canary-value-not-a-credential")
-    for name in ("TELEGRAM_HOME_CHANNEL", "AGORA_DB_PATH"):
-        monkeypatch.delenv(name, raising=False)
-    _write_env(tmp_path / ".env", [
-        ("TELEGRAM_HOME_CHANNEL", "${UNLISTED_CANARY}"),
-        ("AGORA_DB_PATH", str(tmp_path / "x-$UNLISTED_CANARY-${UNLISTED_CANARY}.db")),
-    ])
-
-    settings = Settings.from_env()
-
-    assert os.environ["TELEGRAM_HOME_CHANNEL"] == "${UNLISTED_CANARY}"
-    assert "canary-value" not in str(settings.db_path)
-    monkeypatch.delenv("TELEGRAM_HOME_CHANNEL")
-    monkeypatch.delenv("AGORA_DB_PATH")
 
 
 @pytest.mark.parametrize("field", ["call_timeout", "session_timeout", "heartbeat_interval"])

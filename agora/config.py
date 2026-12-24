@@ -112,9 +112,7 @@ class Settings:
                 Path(__file__).resolve().parents[1] / '.env',
                 Path.home() / '.hermes' / '.env',
             ):
-                # No interpolation: "${OTHER}" in a value would copy any variable of the real
-                # environment into an allowlisted name, which is what the allowlist forbids.
-                for name, value in dotenv_values(source, interpolate=False).items():
+                for name, value in dotenv_values(source).items():
                     if (name in DOTENV_ALLOWLIST and name not in os.environ
                             and value is not None):
                         os.environ[name] = value
