@@ -181,7 +181,7 @@ Expected: `/tmp/agora-seam-check.db`
 ```bash
 .venv/bin/python -c "import app; print(app.DB_PATH)"
 ```
-Expected: `/Users/nvmmonsalud/Projects/lab/agora/agora.db`
+Expected: `<repository root>/agora.db`
 ```bash
 rm -f /tmp/agora-seam-check.db /tmp/agora-seam-check.db-wal /tmp/agora-seam-check.db-shm
 ```
