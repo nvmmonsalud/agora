@@ -7,7 +7,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import HTMLResponse, Response
 from pydantic import Field, ValidationError, model_validator
 
-from agora.citations import passage_url, resolve_span
+from agora.citations import markdown_literal, passage_url, resolve_span
 from agora.security import StrictRequest, parse_request
 from agora.ui import _page
 
@@ -78,7 +78,7 @@ def read_document(raw):
 
 def worksheet_markdown(data):
     def literal(value):
-        return "\n".join("    " + line for line in str(value).split("\n")) + "\n"
+        return markdown_literal(value) + "\n"
 
     parts = ["# Decision worksheet\n", "Reader-authored notes and review declarations. Claim support and truth are not verified by Agora.\n",
              f"Revision: {data['version']} · Session status: {data['session_status']}\n", "## Question\n", literal(data["question"]),

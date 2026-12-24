@@ -12,7 +12,7 @@ from fastapi import HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 
 from agora.catalog import COUNCIL
-from agora.citations import markdown_report
+from agora.citations import markdown_literal, markdown_quote, markdown_report
 from agora.pdf import (
     MAX_PDF_BASE64_CHARS,
     MAX_PDF_BYTES,
@@ -347,7 +347,11 @@ def register_routes(app, runtime):
         if data["error_code"]:
             md.append(f"**Outcome code:** {data['error_code']}  ")
         md.append(
-            "Model output below is untrusted Markdown; use a sanitized renderer.\n"
+            "Model output below is untrusted Markdown; use a sanitized renderer.  "
+        )
+        md.append(
+            "Each model answer is a block quote. Headings, citation checks and ballot data "
+            "outside a quote were written by Agora.\n"
         )
         try:
             worksheet = runtime.store.db_get_worksheet(session_id)
@@ -385,7 +389,7 @@ def register_routes(app, runtime):
         for source in data["sources"]:
             md.append("### " + _md_text(source["name"]) + "\n")
             md.append(source["id"] + " · SHA256: " + source["sha256"] + "\n")
-            md.append("    " + source["text"].replace("\n", "\n    ") + "\n")
+            md.append(markdown_literal(source["text"]) + "\n")
         rounds = {}
         for r in data["responses"]:
             rounds.setdefault(r["round"], []).append(r)
@@ -406,7 +410,7 @@ def register_routes(app, runtime):
                 )
                 if r["error_code"]:
                     md.append(f"Outcome code: {r['error_code']}\n")
-                md.append(r["text"])
+                md.append(markdown_quote(r["text"]))
                 md.extend(markdown_report(r["citations"], session_id))
                 md.append("\n")
         if (

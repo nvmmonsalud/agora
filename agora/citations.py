@@ -183,6 +183,29 @@ def citation_report(text, *, sources, source_status, provenance, response_status
     return report
 
 
+# The three line endings CommonMark recognises. Splitting on "\n" alone let a bare carriage
+# return end an indented block, so the text after it was rendered as live Markdown.
+_MARKDOWN_LINE_END = re.compile(r"\r\n|\r|\n")
+
+
+def markdown_literal(text):
+    """Untrusted text as an indented code block that no line of it can leave."""
+    return "\n".join("    " + line for line in _MARKDOWN_LINE_END.split(str(text)))
+
+
+def markdown_quote(text):
+    """Untrusted Markdown as a block quote: it still renders, but never at the top level.
+
+    Headings and reports an export writes itself are outside any quote, so a model cannot
+    produce text that reads as one of them.
+    """
+    if not text:
+        return ""
+    return "\n".join(
+        ">" + (" " + line if line else "") for line in _MARKDOWN_LINE_END.split(str(text))
+    )
+
+
 def markdown_report(report, session_id):
     lines = [
         "\n**Citation check: " + report["status"] + "**  ",
@@ -203,7 +226,7 @@ def markdown_report(report, session_id):
                 + item["source_sha256"]
                 + "\n"
             )
-            lines.append("    " + item["quote"].replace("\n", "\n    ") + "\n")
+            lines.append(markdown_literal(item["quote"]) + "\n")
         else:
             lines.append("Invalid reference: " + item["status"] + "\n")
     if report["limit_exceeded"]:
