@@ -537,18 +537,25 @@ class Store:
             metric_status = run.metric_status if run else row["metric_status"]
             if metric_status == "pending":
                 metric_status = "unavailable"
-            if run:
-                conn.execute(
-                    "UPDATE sessions SET intent=?, route=?, total_tokens=? WHERE id=? AND status IN ('queued','running')",
-                    (run.intent, json.dumps(run.route), run.total_tokens, session_id),
-                )
-            conn.execute(
+            # The terminal state is written first and depends on nothing a model produced.
+            # It used to follow the descriptive update, so a value SQLite could not bind
+            # (a non-string intent, a token total past 64 bits) left the row running forever.
+            finalized = conn.execute(
                 (
                     "UPDATE sessions SET status=?, error_code=?, finished_at=?, elapsed_total=?, "
                     "metric_status=? WHERE id=? AND status IN ('queued','running')"
                 ),
                 (status, error_code, now, elapsed, metric_status, session_id),
-            )
+            ).rowcount
+            if run and finalized:
+                try:
+                    conn.execute(
+                        "UPDATE sessions SET intent=?, route=?, total_tokens=? WHERE id=?",
+                        (run.intent, json.dumps(run.route), run.total_tokens, session_id),
+                    )
+                except (sqlite3.Error, OverflowError, UnicodeError):
+                    # The last checkpoint's values stand; the outcome above is what matters.
+                    pass
             self._close_running_members(conn, session_id)
             conn.commit()
         finally:

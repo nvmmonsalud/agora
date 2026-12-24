@@ -129,6 +129,48 @@ def test_malicious_markdown_cannot_execute_or_fetch_images(browser_page):
     assert probe.external == []
 
 
+def test_model_output_cannot_operate_page_controls(browser_page):
+    """Ids are stripped from model HTML, but a label reaches a control by reference.
+
+    `<label for="go">` around answer text made one click on that text start a new run with
+    whatever was in the composer; `for="forceAll"` changed a run option the same way.
+    """
+    probe = browser_page
+    probe.app.fake.chat.completions.stream_text = (
+        '<label for="go">BAIT-RUN</label> <label for="forceAll">BAIT-OPTION</label> '
+        '<button popovertarget="go" commandfor="go" form="x">BAIT-BUTTON</button> '
+        '<map name="m"><area href="https://example.com/" alt="a"></map> done'
+    )
+    open_council(probe)
+    page = probe.page
+    page.locator("#q").fill("Render a control-targeting fixture safely")
+    run_analysis_with(page, "skipR2")
+    page.wait_for_function("() => window._sessionEndSeen === true")
+    page.wait_for_function("() => !document.getElementById('go').disabled")
+    assert page.get_by_text("BAIT-RUN").count() > 0, "the text itself must still be readable"
+    survivors = page.evaluate("""() => {
+      const marked = [...document.querySelectorAll('*')].filter(node =>
+        /BAIT-/.test(node.textContent) && node.closest('label, button, map'));
+      // The application's own markup uses none of these, so any hit came from model text.
+      const referencing = document.querySelectorAll(
+        '[popovertarget], [commandfor], [usemap], map, area, .card .body [for], .card .body [form]');
+      return marked.length + referencing.length;
+    }""")
+    assert survivors == 0
+    runs = []
+    page.on("request", lambda request: runs.append(request.url)
+            if request.method == "POST" and "/api/council" in request.url else None)
+    forced = page.locator("#forceAll").is_checked()
+    for bait in ("BAIT-RUN", "BAIT-OPTION", "BAIT-BUTTON"):
+        target = page.get_by_text(bait).first
+        target.scroll_into_view_if_needed()
+        target.click(force=True)
+    page.wait_for_timeout(250)
+    assert runs == []
+    assert page.locator("#forceAll").is_checked() == forced
+    assert probe.external == [] and probe.errors == []
+
+
 def test_upload_preview_works_under_csp(browser_page):
     probe = browser_page
     open_council(probe)

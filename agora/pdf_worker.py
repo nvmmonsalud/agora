@@ -13,7 +13,7 @@ import warnings
 
 # The refusal type must be the same object the parent catches. `agora.pdf` does not import the
 # parser (pypdf is imported inside _extract), so this cannot load pypdf before the limits are set.
-from agora.pdf import PdfImportError
+from agora.pdf import PdfImportError, is_unreviewable
 
 _MEMORY_BYTES = 256 * 1024 * 1024
 _CPU_SECONDS = 3
@@ -69,8 +69,12 @@ def _is_visible(text):
 
 
 def _page_text_lines(text):
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # U+2028/U+2029 are line breaks a textarea does not show as one; make them ordinary.
+    text = re.sub("\r\n|[\r\u2028\u2029]", "\n", text)
     text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", "", text)
+    # What the reader reviews must be exactly what a model is sent: the trade is that joiners
+    # used by Persian, Indic scripts and emoji sequences are dropped along with the hidden ones.
+    text = "".join(character for character in text if not is_unreviewable(character))
     lines = []
     for line in text.split("\n"):
         line = line.rstrip()
@@ -176,7 +180,41 @@ def _inspect_objects(reader):
             stack.extend(node)
 
 
+class _SalvageRecorder(logging.Handler):
+    """Notes that the parser repaired or skipped something and carried on.
+
+    pypdf raises when it cannot continue and logs a warning when it can: past its Form XObject
+    invocation budget, or after an error inside a Form, it drops the remaining text and returns
+    what it has. The page then reads as complete, so the log record is the only evidence.
+    """
+
+    def __init__(self):
+        super().__init__(level=logging.WARNING)
+        self.fired = False
+
+    def emit(self, record):
+        # The record may quote document content; keep the fact and nothing else.
+        self.fired = True
+
+
 def _extract(data):
+    """Extract with the parser's own salvage warnings treated as refusals."""
+    parser_log = logging.getLogger("pypdf")
+    recorder = _SalvageRecorder()
+    level, disabled = parser_log.level, logging.root.manager.disable
+    parser_log.addHandler(recorder)
+    parser_log.setLevel(logging.WARNING)
+    # A process-wide logging.disable() would hide the records from the recorder as well.
+    logging.disable(logging.NOTSET)
+    try:
+        return _extract_recorded(data, recorder)
+    finally:
+        logging.disable(disabled)
+        parser_log.setLevel(level)
+        parser_log.removeHandler(recorder)
+
+
+def _extract_recorded(data, recorder):
     from agora.pdf import MAX_PDF_BYTES, MAX_PDF_PAGES
     from agora.sources import MAX_SOURCE_BYTES
 
@@ -212,6 +250,9 @@ def _extract(data):
         raise PdfImportError("invalid_pdf")
     if declared_count > MAX_PDF_PAGES:
         raise PdfImportError("too_many_pages")
+    if recorder.fired:
+        # The parser read a structure the validator accepted in some other, repaired way.
+        raise PdfImportError("structure_invalid")
 
     lines = []
     page_lines = []
@@ -226,7 +267,8 @@ def _extract(data):
             text = page.extract_text()
         except Exception:
             raise PdfImportError("page_extraction_failed") from None
-        if text is None:
+        if text is None or recorder.fired:
+            # "Some text, reported as success" is the outcome this importer exists to prevent.
             raise PdfImportError("page_extraction_failed")
         # Bound the raw text too, before making normalized copies of it.
         if len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
