@@ -37,7 +37,11 @@ async def test_overall_deadline_preserves_prefix_and_releases_admission(fake_cli
 
     scheduler = SessionScheduler(max_active=1, max_queued=0)
     monkeypatch.setattr(app, "SCHEDULER", scheduler)
-    monkeypatch.setattr(app, "SESSION_TIMEOUT", 0.05)
+    # The first chunk must be saved before this expires. Reaching it takes a median of about
+    # 25 ms on a fast machine, so 0.05 s left a hosted runner almost no headroom and the run
+    # ended "failed" with nothing saved. The stream then stalls forever, so a wider budget
+    # costs only its own length.
+    monkeypatch.setattr(app, "SESSION_TIMEOUT", 0.5)
     monkeypatch.setattr(app, "CALL_TIMEOUT", 5)
     original = fake_client.chat.completions.create
     closed = []
