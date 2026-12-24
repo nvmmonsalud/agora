@@ -238,3 +238,88 @@ def test_cli_round_trip_and_refusals(tmp_path):
     missing = _cli("verify", str(tmp_path / "nope"))
     assert missing.returncode == 2, "a missing archive must not exit 0"
     assert missing.stderr.startswith("refused:")
+
+
+# --- Code inside the archive, and who can read the files (2026-12 adversarial review) ---
+
+def _archive_with(tmp_path, statement):
+    """An archive whose database was changed after the fact, with its manifest made to agree.
+
+    The hashes are computed by whoever builds the archive, so they bind nothing here.
+    """
+    db, _ = _database(tmp_path)
+    archive = create_backup(db, tmp_path / "archive")
+    conn = sqlite3.connect(archive / "agora.db")
+    try:
+        conn.executescript(statement)
+        conn.commit()
+    finally:
+        conn.close()
+    manifest = json.loads((archive / "manifest.json").read_text(encoding="utf-8"))
+    manifest["files"]["agora.db"] = hashlib.sha256((archive / "agora.db").read_bytes()).hexdigest()
+    (archive / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return archive
+
+
+@pytest.mark.parametrize("statement", [
+    # A trigger of its own: every session became "completed" on the application's next insert.
+    "CREATE TRIGGER evil AFTER INSERT ON sessions BEGIN UPDATE sessions SET status='completed'; END;",
+    # One of Store's names with a second statement, and with a different body altogether.
+    "DROP TRIGGER search_docs_session_ad; CREATE TRIGGER search_docs_session_ad AFTER DELETE ON sessions "
+    "BEGIN DELETE FROM search_docs WHERE session_id = OLD.id; DELETE FROM votes; END;",
+    "DROP TRIGGER search_docs_session_ad; CREATE TRIGGER search_docs_session_ad AFTER DELETE ON sessions "
+    "BEGIN UPDATE responses SET text='rewritten'; END;",
+    # The index's name is a prefix of other tables' names.
+    "DROP TRIGGER search_docs_session_ad; CREATE TRIGGER search_docs_session_ad AFTER DELETE ON sessions "
+    "BEGIN DELETE FROM search_docs_meta; END;",
+    # A trigger on a view is still a trigger.
+    "CREATE VIEW v AS SELECT id FROM sessions; "
+    "CREATE TRIGGER vt INSTEAD OF INSERT ON v BEGIN DELETE FROM sessions; END;",
+])
+def test_an_archive_carrying_its_own_trigger_is_refused(tmp_path, statement):
+    archive = _archive_with(tmp_path, statement)
+    with pytest.raises(BackupError, match="trigger"):
+        verify_backup(archive)
+    with pytest.raises(BackupError, match="trigger"):
+        restore_backup(archive, tmp_path / "restored.db")
+    assert not (tmp_path / "restored.db").exists()
+
+
+def test_a_database_with_a_foreign_trigger_is_not_archived_as_if_restorable(tmp_path):
+    db, store = _database(tmp_path)
+    with store.get_conn() as conn:
+        conn.execute("CREATE TRIGGER mine AFTER INSERT ON votes BEGIN DELETE FROM usage; END")
+    with pytest.raises(BackupError, match="trigger"):
+        create_backup(db, tmp_path / "archive")
+    assert not (tmp_path / "archive").exists()
+
+
+def test_the_trigger_allowlist_is_exactly_what_store_creates(tmp_path):
+    """If Store gains a trigger, its own backups must not start refusing."""
+    from agora.backup import _SEARCH_TRIGGERS
+
+    db, _ = _database(tmp_path)
+    conn = sqlite3.connect(db)
+    try:
+        created = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='trigger'")}
+    finally:
+        conn.close()
+    assert created and created <= _SEARCH_TRIGGERS
+    archive = _archive_with(tmp_path, "CREATE VIEW reader_stats AS SELECT COUNT(*) AS n FROM sessions;")
+    assert verify_backup(archive)["sessions"] == 3, "a view runs nothing and is the operator's business"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")
+def test_the_database_and_its_sidecars_are_owner_only(tmp_path):
+    """SQLite creates files with the process umask: the live database was world-readable."""
+    previous = os.umask(0o022)
+    try:
+        db, store = _database(tmp_path)
+        existing = tmp_path / "older.db"
+        existing.write_bytes(b"")
+        existing.chmod(0o644)
+        Store(existing).db_init()
+    finally:
+        os.umask(previous)
+    for path in (db, existing, *tmp_path.glob("*.db-wal"), *tmp_path.glob("*.db-shm")):
+        assert path.stat().st_mode & 0o777 == 0o600, path.name

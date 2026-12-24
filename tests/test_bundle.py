@@ -235,3 +235,19 @@ def test_writer_refuses_a_non_empty_target(bundle_input, tmp_path):
 
     with pytest.raises(BundleError):
         write_bundle(bundle_input, target)
+
+
+def test_bundle_files_are_owner_only(bundle_input, tmp_path):
+    """A bundle is one session's questions, sources and answers in plaintext."""
+    import os
+
+    if os.name != "posix":
+        pytest.skip("POSIX file modes")
+    previous = os.umask(0o022)
+    try:
+        bundle = _write(bundle_input, tmp_path)
+    finally:
+        os.umask(previous)
+    files = [path for path in bundle.iterdir() if path.is_file()]
+    assert len(files) >= 3
+    assert {path.stat().st_mode & 0o777 for path in files} == {0o600}

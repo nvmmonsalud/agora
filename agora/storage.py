@@ -2,6 +2,7 @@
 
 import json
 from contextlib import closing
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -62,8 +63,26 @@ class Store:
         conn.execute("PRAGMA foreign_keys=ON")
         return conn
 
+    def _restrict_permissions(self):
+        """Owner-only, like its backups: the file holds every question, source and answer.
+
+        SQLite creates a database with the process umask (usually world-readable) and gives
+        the WAL and shared-memory sidecars the mode of the main file, so the main file is
+        created and narrowed here before the first connection opens it.
+        """
+        try:
+            os.close(os.open(self.DB_PATH, os.O_CREAT | os.O_RDWR, 0o600))
+            for suffix in ("", "-wal", "-shm"):
+                sidecar = Path(str(self.DB_PATH) + suffix)
+                if sidecar.exists():
+                    os.chmod(sidecar, 0o600)
+        except OSError:
+            # A filesystem without POSIX modes is the operator's to protect another way.
+            pass
+
     def db_init(self):
         """Create tables and additive migrations at explicit application startup."""
+        self._restrict_permissions()
         conn = self.get_conn()
         conn.execute("""
         CREATE TABLE IF NOT EXISTS sessions (

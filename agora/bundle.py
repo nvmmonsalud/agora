@@ -213,13 +213,18 @@ def write_bundle(bundle_input: dict, out_dir: _Path) -> _Path:
                 raise BundleError("Output directory exists and is non-empty or is not a directory")
         else:
             target.mkdir(parents=True)
+        def private(path, flags):
+            # A bundle is one session's questions, sources and answers in plaintext. The
+            # owner decides who else reads it; the process umask does not.
+            return _os.open(path, flags, 0o600)
+
         for name, data in payloads.items():
             if name != "README.txt":
-                with (target / name).open("xb") as stream:
+                with open(target / name, "xb", opener=private) as stream:
                     stream.write(data)
-        with (target / "manifest.json").open("xb") as stream:
+        with open(target / "manifest.json", "xb", opener=private) as stream:
             stream.write(manifest_data)
-        with (target / "README.txt").open("xb") as stream:
+        with open(target / "README.txt", "xb", opener=private) as stream:
             stream.write(payloads["README.txt"])
         return target
     except (OSError, ValueError, TypeError, UnicodeError, RecursionError) as exc:
