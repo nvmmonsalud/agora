@@ -71,10 +71,10 @@ None in the security sense. F2 in `AUDIT.md` is High as a product risk, not a vu
 | F13 | Token budget defaults to unlimited and is soft. No zero-price check in the standard profile. | `agora/security.py:102`; `agora/service.py:390-393` | Confirmed | Apply `free_request`'s price check to the standard profile. |
 | F17 | Public documents name the operator's credential store, its size and four keys it holds. | `docs/STATUS.md:415-417` | Confirmed | Replace with a generic description. |
 
-Two items from those pull requests are still open now that they have merged, by their own account:
+Those pull requests left two items open by their own account. One has since been closed:
 
-- With #43, a `${NAME}` reference in a dotenv file can resolve to a variable outside the allowlist.
-- A stalled stream reader can hold the single provider permit until the session deadline.
+- **Closed 2026-12-25 by #50 (issue #49).** With #43, a `${NAME}` reference in a dotenv file could resolve to a variable outside the allowlist. References now see allowlisted names only, and any other reference refuses startup without printing a value (`agora/config.py:48-89` on `106b536`).
+- **Still open.** A stalled stream reader can hold the single provider permit until the session deadline.
 
 ## Prompt-injection paths
 

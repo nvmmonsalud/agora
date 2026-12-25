@@ -29,6 +29,14 @@ PRs #47 and #46 merged later the same day, and `main` is now at `e177b67`. Check
 
 Still open in the Now list: F4 (branch protection) and F2 (a live council run).
 
+### Third update, 2026-12-25
+
+PR #50 merged, closing issue #49, and `main` is now at `106b536`. This update covers one item only; the other statuses above were not re-checked for it.
+
+- **The dotenv reference gap is closed.** It was not a numbered finding: `SECURITY.md` listed it as an item #43 and #44 left open, and ticket 3 asked for it to be filed. A `${NAME}` reference could copy a variable outside `DOTENV_ALLOWLIST` into an allowlisted name. References now resolve against allowlisted names only, and any other reference raises `DotenvReferenceError` at startup, naming the setting and never the value, before anything from that file is imported (`agora/config.py:48-89,170` on `106b536`). Lines for names Agora does not read are never resolved, and a line whose name is already set is skipped. The private `dotenv.main.resolve_variables` import that #43 noted as a limit is gone.
+- **What this can break:** a dotenv file that sets a setting Agora reads from a name outside the allowlist, such as `AGORA_DB_PATH=${HOME}/agora.db`, now stops startup until the value is written out.
+- Hosted CI on `106b536`: `test`, `browser` and `security` all pass. The finding counts in the header are unchanged, because this item was never counted.
+
 Line numbers elsewhere in these four documents refer to `2dbd956`.
 
 ## Brief versus repository
