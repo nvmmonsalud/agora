@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A new advisory against a pinned dependency must turn main red on its own, without
+  # waiting for the next push or pull request. Mondays 03:23 UTC.
+  schedule:
+    - cron: '23 3 * * 1'
 
 permissions:
   contents: read
@@ -71,8 +75,15 @@ jobs:
           uv venv .venv
           uv pip install --python .venv/bin/python -r requirements.txt -r requirements-dev.txt -r requirements-browser.txt -r requirements-security.txt
       - name: Scan installed Python dependencies against PyPI advisories
-        run: .venv/bin/python -m pip_audit --vulnerability-service pypi --strict
+        # CVE-2026-137940 is ignored as of 2026-12-25. It is in Pillow's ImageMath divide and
+        # modulo, which this repository never imports, and no fixed release exists yet.
+        # Remove the flag when the Pillow pin moves past 13.0.0 (13.1.0 is the expected fix);
+        # tests/test_ci_workflow.py fails until it is removed.
+        run: .venv/bin/python -m pip_audit --vulnerability-service pypi --strict --ignore-vuln CVE-2026-137940
+      # One scanner failing must not hide what the other two would have found.
       - name: Scan vendored npm dependencies
+        if: always()
         run: npm audit --package-lock-only --audit-level=low --prefix agora/static
       - name: Scan tracked source for secrets
+        if: always()
         run: .venv/bin/python scripts/check_security.py
