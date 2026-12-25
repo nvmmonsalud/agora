@@ -33,7 +33,7 @@ Issue-ready tickets in priority order. Finding numbers refer to `AUDIT.md`. Esti
   - The follow-up in #44's "Not in this PR" (allowlist `${NAME}` references) is filed as its own issue. Done: issue #49, closed by #50.
 - **Estimate:** S
 
-### 4. Protect `main`
+### 4. Protect `main`. Done 2026-12-25 by the owner, with "up to date" also required
 
 - **Why:** The repository is public and `main` accepts direct and force pushes, so CI is advisory. (F4)
 - **Acceptance criteria:**
