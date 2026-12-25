@@ -13,7 +13,7 @@ Issue-ready tickets in priority order. Finding numbers refer to `AUDIT.md`. Esti
   - `renderMarkdown` output for `<label for="go">x</label>` contains no `for` attribute.
 - **Estimate:** S
 
-### 2. Unblock the `security` CI job. Partly done: pypdf is 7.2.0
+### 2. Unblock the `security` CI job. Done 2026-12-25 (#44, #47, #46)
 
 - **Why:** The job fails on every new run, and the failure skips the npm audit and the secret scan. (F3)
 - **Acceptance criteria:**
@@ -41,7 +41,7 @@ Issue-ready tickets in priority order. Finding numbers refer to `AUDIT.md`. Esti
   - Force pushes and deletion are disabled.
 - **Estimate:** S
 
-### 5. Log server errors locally
+### 5. Log server errors locally. Done 2026-12-25 (#47), as class and code locations in the existing log, not a traceback file
 
 - **Why:** A 500 returns a reference code, but nothing records what failed. The first live run needs this. (F6)
 - **Acceptance criteria:**
