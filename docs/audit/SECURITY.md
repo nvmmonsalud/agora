@@ -4,6 +4,8 @@ Audit date 2026-12-24, `main` content at `2dbd956`. Defensive review: findings a
 
 **Update, 2026-12-25.** PRs #42, #44 and #43 were merged after this review, and `main` is now at `b59c85b`. F1 and the three F11 rows are resolved. F3 is partly resolved: pypdf is 7.2.0 and only the Pillow advisory still fails the job. The two prompt-injection rows marked "Fixed in #42" are now fixed on `main`. Everything else stands. Line numbers refer to `2dbd956`.
 
+**Second update, 2026-12-25.** PRs #47 and #46 merged later the same day, and `main` is now at `e177b67` with all three CI jobs passing. F3 is resolved. F6 is resolved in a narrower form: the log names the exception class and the raising code locations, never the message. F4 (branch protection) is still open and is with the owner.
+
 **Scope note.** The brief asked for Supabase, Next.js, Vercel and Claude API checks. None of those exist in this repository. The equivalents reviewed are SQLite access, FastAPI route authorization, provider key handling and LLM prompt paths.
 
 **Threat model as the code states it.** One trusted operator on one machine. Local processes are trusted. The network, other browser origins, attached documents and all model output are not (`agora/security.py:1-7`, issue #35).
@@ -24,7 +26,7 @@ None in the security sense. F2 in `AUDIT.md` is High as a product risk, not a vu
 - **Confidence:** Likely. **Effort:** S.
 - **Fix:** Review and merge #42, then #44 (stacked on it), then #43. Note the merge danger #42 lists: production prompt wording changes, with unmeasured effect on answers.
 
-#### F3. The `security` job is red and masks two other scanners. Partly resolved
+#### F3. The `security` job is red and masks two other scanners. Resolved 2026-12-25
 
 - **Evidence:** Local `pip-audit --strict` reports two advisories. The job runs `pip-audit` at `.github/workflows/ci.yml:74`, then npm audit at line 76 and the secret scan at line 78; a failure at 74 skips both. Triggers are push to `main` and pull requests only (`ci.yml:3-6`), so `main` still shows the 2026-12-08 green run.
 - **Reachability:**
@@ -51,7 +53,7 @@ None in the security sense. F2 in `AUDIT.md` is High as a product risk, not a vu
 - **Effort:** S.
 - **Fix:** Show the retention risk beside the Run action when sources are attached, and in the README. For OpenRouter, send the provider data-collection preference that excludes endpoints that store prompts, and accept that some free models then become unavailable. For sensitive sources, define a separate roster on paid or zero-retention endpoints.
 
-#### F6. Server errors leave no diagnostic trail
+#### F6. Server errors leave no diagnostic trail. Resolved 2026-12-25
 
 - **Evidence:** `SafeErrorsMiddleware` catches every exception and calls `diagnostic("request_failed")` (`agora/diagnostics.py:44-45`), which logs only the code and a random reference (`diagnostics.py:11-16`). The exception object is discarded. Uvicorn access logging is off (`app.py:13`).
 - **Confidence:** Confirmed. **Effort:** S.
