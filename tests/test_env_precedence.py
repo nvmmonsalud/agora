@@ -279,3 +279,110 @@ def test_a_duration_must_be_a_positive_finite_number(field, value):
     """inf and nan are not <= 0, so both passed as deadlines that never arrive."""
     with pytest.raises(ValueError):
         Settings(**{field: value})
+
+
+# --- References may see allowlisted names only (issue #49) ---
+
+from agora.config import DotenvReferenceError  # noqa: E402
+
+CANARY = "canary-value-not-a-credential"
+
+
+def _fresh_sources(tmp_path, monkeypatch, repo=(), fallback=()):
+    _isolate_sources(tmp_path, monkeypatch)
+    for name in DOTENV_ALLOWLIST:
+        monkeypatch.delenv(name, raising=False)
+    _write_env(tmp_path / ".env", list(repo))
+    _write_env(tmp_path / ".hermes" / ".env", list(fallback))
+
+
+@pytest.mark.parametrize(("where", "repo", "fallback"), [
+    # The unlisted name lives only in the process environment.
+    ("process", [("TELEGRAM_HOME_CHANNEL", "${UNLISTED_CANARY}")], []),
+    ("process, fallback file", [], [("TELEGRAM_HOME_CHANNEL", "${UNLISTED_CANARY}")]),
+    # The unlisted name is an earlier line of the same file: the shared store's usual shape.
+    ("same file", [], [("OTHER_SERVICE_KEY", CANARY), ("NOUS_API_KEY", "${OTHER_SERVICE_KEY}")]),
+    ("same file, embedded", [("OTHER_SERVICE_KEY", CANARY),
+                             ("AGORA_DB_PATH", "/tmp/x-${OTHER_SERVICE_KEY}.db")], []),
+    # A default does not make an unlisted name readable.
+    ("with default", [("NOUS_API_KEY", "${UNLISTED_CANARY:-fallback}")], []),
+])
+def test_a_reference_to_an_unlisted_name_refuses_startup(tmp_path, monkeypatch, where, repo, fallback):
+    """The allowlist filtered names, not values: ALLOWED=${ANYTHING} imported ANYTHING's value."""
+    _fresh_sources(tmp_path, monkeypatch, repo, fallback)
+    monkeypatch.setenv("UNLISTED_CANARY", CANARY)
+    before = dict(os.environ)
+
+    with pytest.raises(DotenvReferenceError) as refusal:
+        Settings.from_env()
+
+    message = str(refusal.value)
+    setting = (repo or fallback)[-1][0]
+    assert setting in message, "the operator must be told which setting to fix"
+    assert CANARY not in message, "the refusal must not carry the value it refused to import"
+    assert dict(os.environ) == before, "a refused file imports nothing"
+
+
+def test_a_refused_fallback_file_does_not_undo_the_repo_file(tmp_path, monkeypatch):
+    _fresh_sources(tmp_path, monkeypatch,
+                   repo=[("NOUS_API_KEY", "repo-nous")],
+                   fallback=[("OPENROUTER_API_KEY", "${UNLISTED_CANARY}")])
+    monkeypatch.setenv("UNLISTED_CANARY", CANARY)
+    with pytest.raises(DotenvReferenceError):
+        Settings.from_env()
+    assert CANARY not in os.environ.get("OPENROUTER_API_KEY", "")
+
+
+def test_lines_agora_does_not_use_cannot_refuse_a_startup(tmp_path, monkeypatch):
+    """The shared store refers to itself freely, and a value that lost is never read."""
+    _fresh_sources(
+        tmp_path, monkeypatch,
+        repo=[("NOUS_API_KEY", "repo-nous")],
+        fallback=[
+            ("OTHER_SERVICE_KEY", CANARY),
+            ("OTHER_SERVICE_URL", "https://example.invalid/${OTHER_SERVICE_KEY}"),
+            # Already supplied by the repository file and by the environment below.
+            ("NOUS_API_KEY", "${OTHER_SERVICE_KEY}"),
+            ("OPENROUTER_API_KEY", "${OTHER_SERVICE_KEY}"),
+        ],
+    )
+    monkeypatch.setenv("OPENROUTER_API_KEY", "process-openrouter")
+
+    settings = Settings.from_env()
+
+    winners = {"nous": "repo-nous", "openrouter": "process-openrouter"}
+    assert {name: settings.provider_for(name).api_key for name in winners} == winners
+    assert CANARY not in "".join(os.environ.get(name, "") for name in DOTENV_ALLOWLIST)
+    assert "OTHER_SERVICE_KEY" not in os.environ
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    ("${NOUS_API_KEY}", "listed"),
+    ("pre-${NOUS_API_KEY}-post", "pre-listed-post"),
+    ("${NOUS_API_KEY:-unused}", "listed"),
+    # Undefined, a forward reference, and a bare earlier name resolve as python-dotenv does.
+    ("${TELEGRAM_HOME_CHANNEL:-fallback}", "fallback"),
+    ("${TELEGRAM_HOME_CHANNEL}", ""),
+    ("${OLLAMA_API_KEY}", ""),
+    ("${AGORA_PORT:-default-ignored-for-a-bare-name}", ""),
+    ("no reference $NOUS_API_KEY", "no reference $NOUS_API_KEY"),
+])
+def test_references_between_allowlisted_names_still_resolve(tmp_path, monkeypatch, value, expected):
+    _isolate_sources(tmp_path, monkeypatch)
+    for name in DOTENV_ALLOWLIST:
+        monkeypatch.delenv(name, raising=False)
+    (tmp_path / ".env").write_text(
+        "NOUS_API_KEY=listed\nAGORA_PORT\n"
+        f"OPENROUTER_API_KEY={value}\n"
+        "OLLAMA_API_KEY=defined-after-its-reference\n"
+    )
+
+    Settings.from_env()
+
+    assert os.environ["OPENROUTER_API_KEY"] == expected
+
+
+def test_the_loader_uses_only_the_public_dotenv_interface():
+    """``dotenv.main.resolve_variables`` was a private import that a version bump could move."""
+    source = (ROOT / "agora" / "config.py").read_text(encoding="utf-8")
+    assert "dotenv.main" not in source and "dotenv.variables" not in source
