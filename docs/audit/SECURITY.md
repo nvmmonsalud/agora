@@ -2,6 +2,8 @@
 
 Audit date 2026-12-24, `main` content at `2dbd956`. Defensive review: findings and fixes, no exploit code. Finding numbers match `AUDIT.md`.
 
+**Update, 2026-12-25.** PRs #42, #44 and #43 were merged after this review, and `main` is now at `b59c85b`. F1 and the three F11 rows are resolved. F3 is partly resolved: pypdf is 7.2.0 and only the Pillow advisory still fails the job. The two prompt-injection rows marked "Fixed in #42" are now fixed on `main`. Everything else stands. Line numbers refer to `2dbd956`.
+
 **Scope note.** The brief asked for Supabase, Next.js, Vercel and Claude API checks. None of those exist in this repository. The equivalents reviewed are SQLite access, FastAPI route authorization, provider key handling and LLM prompt paths.
 
 **Threat model as the code states it.** One trusted operator on one machine. Local processes are trusted. The network, other browser origins, attached documents and all model output are not (`agora/security.py:1-7`, issue #35).
@@ -16,13 +18,13 @@ None in the security sense. F2 in `AUDIT.md` is High as a product risk, not a vu
 
 ### Medium
 
-#### F1. `main` is missing six written fixes (PR #42)
+#### F1. `main` is missing six written fixes (PR #42). Resolved 2026-12-24
 
 - **Evidence:** PR #42, open and green since 2026-12-16, fixes six Medium findings from an adversarial review of this commit. I confirmed one directly: `renderMarkdown` forbids the `id` attribute but not `for`, and does not forbid `label` or `button` (`agora/static/agora.js:63-67`), so model text can contain a label that activates one of the page's own controls when clicked. The other five are taken from the PR description and not independently reproduced.
 - **Confidence:** Likely. **Effort:** S.
 - **Fix:** Review and merge #42, then #44 (stacked on it), then #43. Note the merge danger #42 lists: production prompt wording changes, with unmeasured effect on answers.
 
-#### F3. The `security` job is red and masks two other scanners
+#### F3. The `security` job is red and masks two other scanners. Partly resolved
 
 - **Evidence:** Local `pip-audit --strict` reports two advisories. The job runs `pip-audit` at `.github/workflows/ci.yml:74`, then npm audit at line 76 and the secret scan at line 78; a failure at 74 skips both. Triggers are push to `main` and pull requests only (`ci.yml:3-6`), so `main` still shows the 2026-12-08 green run.
 - **Reachability:**
@@ -33,7 +35,7 @@ None in the security sense. F2 in `AUDIT.md` is High as a product risk, not a vu
   | pypdf 6.21.4 | CVE-2026-150312 (memory use loading crafted cmaps). Fixed in 7.2.0. | Yes, through `POST /api/sources/pdf/preview`, but contained: the parser runs in a child process with address-space and CPU limits (`agora/pdf_worker.py:50-53`), a 5 s timeout (`agora/pdf.py:20,101`) and a 16 KiB input cap. |
 
 - **Confidence:** Confirmed. **Effort:** S.
-- **Fix:** Take the pypdf bump from #44. Add `--ignore-vuln` for the Pillow ID with a dated comment, and remove it when 13.1.0 is published. Put `if: always()` on the npm audit and secret scan steps. Add a weekly `schedule` trigger so a new advisory turns `main` red without waiting for a pull request.
+- **Fix:** Take the pypdf bump from #44 (done). Add `--ignore-vuln` for the Pillow ID with a dated comment, and remove it when 13.1.0 is published. Put `if: always()` on the npm audit and secret scan steps. Add a weekly `schedule` trigger so a new advisory turns `main` red without waiting for a pull request.
 
 #### F4. `main` is unprotected
 
@@ -60,14 +62,14 @@ None in the security sense. F2 in `AUDIT.md` is High as a product risk, not a vu
 
 | # | Finding | Evidence | Conf | Fix |
 |---|---|---|---|---|
-| F11 | The database is created world-readable. | `agora/storage.py:57`; measured mode `0644` under umask 022 | Confirmed | Merge #44 (narrows to `0600`). |
-| F11 | `export.md` embeds raw model Markdown, so an answer can imitate Agora's own report sections. | `agora/routes.py:409` | Confirmed | Merge #44 (block-quotes answers). |
-| F11 | The Telegram token goes into a URL without a shape check. | `notify.py:34-35` | Confirmed | Merge #44. |
+| F11 | The database is created world-readable. | `agora/storage.py:57`; measured mode `0644` under umask 022 | Confirmed | Done: #44 merged (narrows to `0600`). |
+| F11 | `export.md` embeds raw model Markdown, so an answer can imitate Agora's own report sections. | `agora/routes.py:409` | Confirmed | Done: #44 merged (block-quotes answers). |
+| F11 | The Telegram token goes into a URL without a shape check. | `notify.py:34-35` | Confirmed | Done: #44 merged. |
 | F12 | No peer-address check. Host validation is the only loopback test, and a non-browser client can send any Host header if the server is ever bound to a non-loopback address. | `agora/security.py:204,229-231`; `app.py:6-7` | Confirmed | Reject when `scope["client"][0]` is not `127.0.0.1` or `::1`. |
 | F13 | Token budget defaults to unlimited and is soft. No zero-price check in the standard profile. | `agora/security.py:102`; `agora/service.py:390-393` | Confirmed | Apply `free_request`'s price check to the standard profile. |
 | F17 | Public documents name the operator's credential store, its size and four keys it holds. | `docs/STATUS.md:415-417` | Confirmed | Replace with a generic description. |
 
-Two items from the open pull requests are still open after they merge, by their own account:
+Two items from those pull requests are still open now that they have merged, by their own account:
 
 - With #43, a `${NAME}` reference in a dotenv file can resolve to a variable outside the allowlist.
 - A stalled stream reader can hold the single provider permit until the session deadline.

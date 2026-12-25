@@ -4,7 +4,7 @@ Issue-ready tickets in priority order. Finding numbers refer to `AUDIT.md`. Esti
 
 ## Now
 
-### 1. Merge PR #42 (six Medium security fixes)
+### 1. Merge PR #42 (six Medium security fixes). Done 2026-12-24
 
 - **Why:** `main` still lets model output activate page controls, leaves sessions stuck in `running` on a malformed classifier reply, and lets one member forge peer lines and the consensus score. The fix has been green since 2026-12-16. (F1)
 - **Acceptance criteria:**
@@ -13,7 +13,7 @@ Issue-ready tickets in priority order. Finding numbers refer to `AUDIT.md`. Esti
   - `renderMarkdown` output for `<label for="go">x</label>` contains no `for` attribute.
 - **Estimate:** S
 
-### 2. Unblock the `security` CI job
+### 2. Unblock the `security` CI job. Partly done: pypdf is 7.2.0
 
 - **Why:** The job fails on every new run, and the failure skips the npm audit and the secret scan. (F3)
 - **Acceptance criteria:**
@@ -24,7 +24,7 @@ Issue-ready tickets in priority order. Finding numbers refer to `AUDIT.md`. Esti
   - A run on `main` is green.
 - **Estimate:** S
 
-### 3. Merge PR #44, then PR #43
+### 3. Merge PR #44, then PR #43. Done 2026-12-24, except the follow-up issue
 
 - **Why:** They close the Low findings (database file mode, export quoting, Telegram token shape, restore trigger check) and the dotenv precedence bug. (F11)
 - **Acceptance criteria:**

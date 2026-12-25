@@ -6,7 +6,19 @@
 | **Audit date** | 2026-12-24 |
 | **Goal (assumed)** | A local, single-operator workspace for asking a council of models a question and reading the answer beside source passages and dissent (`PRODUCT.md`). "Done this quarter" is assumed to be: the council runs reliably on the current free-tier roster, and the owner decides, on one demonstrated benefit, whether to keep investing. The brief's goal line was left as a placeholder, so this is inferred from `PRODUCT.md` and `docs/STATUS.md` items 29 to 33. |
 | **Stage** | Pre-launch. One operator, loopback only, no second user, no deployment. |
-| **Findings** | Critical 0 · High 1 · Med 8 · Low 10 |
+| **Findings** | At audit: Critical 0 · High 1 · Med 8 · Low 10. Open after the 2026-12-25 update: Critical 0 · High 1 · Med 7 · Low 9 |
+
+## Update, 2026-12-25
+
+The audit below describes `main` at `2dbd956`. Since then the owner had PRs #42, #44 and #43 merged, in that order, and `main` is now at `b59c85b`. Checked against that commit:
+
+- **F1 is resolved.** The sanitizer now forbids `for` and related attributes (`agora/static/agora.js:79-82` on `b59c85b`), and the classifier intent is bounded (`agora/service.py:75`).
+- **F11 is resolved.** The database is created owner-only (`agora/storage.py:74-78`), the Telegram token is shape-checked (`notify.py:17,30`), and restore refuses unknown triggers (`agora/backup.py:21-24`). The `export.md` quoting change was taken from #44's description and not re-checked.
+- **F3 is partly resolved.** pypdf is 7.2.0, so only the Pillow advisory still fails `pip-audit`. The `security` job is still red on `main`, and the npm audit and secret scan are still skipped when it fails.
+- **Everything else is unchanged,** including F17: `docs/STATUS.md:416` still names the keys, and eight local home paths remain in tracked files.
+- Hosted CI on `b59c85b`: `test` and `browser` pass, `security` fails on Pillow only.
+
+Line numbers elsewhere in these four documents refer to `2dbd956`.
 
 ## Brief versus repository
 
@@ -22,15 +34,15 @@ The audit brief describes a Next.js, Supabase, Claude API and Vercel application
 
 **The open risks are operational, and most have a fix already written.**
 
-1. **`main` is missing security fixes that are already written.** An adversarial review of this exact commit produced PR #42 (six Medium fixes, CI green since 2026-12-16) and PR #44 (the Low fixes, stacked on #42). Neither is merged.
-2. **The `security` CI job fails on every new run.** `pip-audit` flags Pillow (no fixed release yet, vulnerable function not called here) and pypdf (fixed in 7.2.0, bump is in #44). Because the audit step runs first, its failure also skips the npm audit and the secret scan.
+1. **`main` was missing security fixes that were already written.** An adversarial review of this exact commit produced PR #42 (six Medium fixes) and PR #44 (the Low fixes, stacked on #42). *Both merged on 2026-12-24, after the audit.*
+2. **The `security` CI job fails on every new run.** `pip-audit` flags Pillow (no fixed release yet, vulnerable function not called here). At audit time it also flagged pypdf, which #44 has since bumped to 7.2.0. Because the audit step runs first, its failure also skips the npm audit and the secret scan.
 3. **The council has never been run live on its current roster.** `docs/STATUS.md` records this as open. Calls are serialized through one provider permit with 8,000-token reasoning budgets under a 900-second session deadline, so whether a full council finishes is unknown.
 4. **Questions and attached sources go to free-tier endpoints with no data-policy constraint.** The README says content goes to a cloud provider but not that free tiers may retain or train on it. The stated use case in issue #35 is reviewing counterparty documents.
 5. **`main` is unprotected on a public repository,** so the CI gate is advisory.
 
 **The product risk is larger than the security risk.** About 66% of backend code (12.8k of 19.4k lines) and 66 of 126 test files serve evaluation studies. `docs/STATUS.md` records roughly 364 paid calls across three studies with no demonstrated benefit, M4 on hold and M5 deferred. Meanwhile the user-facing path has a 16 KiB PDF limit that excludes almost any real document.
 
-**Recommendation:** merge the written fixes, run one authorized live council, then stop building study machinery until that run shows the product works end to end.
+**Recommendation:** finish unblocking the `security` job, run one authorized live council, then stop building study machinery until that run shows the product works end to end.
 
 ## What was verified
 
@@ -52,9 +64,9 @@ Ranked by risk against effort. Confidence: Confirmed, Likely or Unverified. Effo
 
 | # | Finding | Evidence | Sev | Conf | Effort | Fix |
 |---|---|---|---|---|---|---|
-| F1 | `main` lacks six Medium fixes already written and green in PR #42: model output can trigger page controls, a malformed classifier reply leaves a session `running`, an oversized provider token count breaks `/stats`, one member can forge peer lines and the consensus score, PDFs can be half-read silently, invisible characters pass PDF review. | `agora/static/agora.js:63-67` (sanitizer keeps `for`, allows `label` and `button`); PR #42 body. I confirmed the sanitizer case in code and took the other five from the PR. | Med | Likely | S | Review and merge #42, then #44. |
+| F1 | **Resolved 2026-12-24 by merging #42.** `main` lacks six Medium fixes already written and green in PR #42: model output can trigger page controls, a malformed classifier reply leaves a session `running`, an oversized provider token count breaks `/stats`, one member can forge peer lines and the consensus score, PDFs can be half-read silently, invisible characters pass PDF review. | `agora/static/agora.js:63-67` (sanitizer keeps `for`, allows `label` and `button`); PR #42 body. I confirmed the sanitizer case in code and took the other five from the PR. | Med | Likely | S | Review and merge #42, then #44. |
 | F2 | The council has never run live on the current free roster. Calls are serialized through one permit with 8,000-token reasoning budgets and a 900 s session deadline. | `docs/STATUS.md:404-405`; `agora/service.py:47,198`; `agora/config.py:53` | High | Unverified | S | One authorized live run per template. Record durations, 429s and terminal status. Tune the deadline or permit count from the result. |
-| F3 | The `security` job fails on any new run, and the failure skips the npm audit and the secret scan. No scheduled run exists, so `main` still shows green from 2026-12-08. | `.github/workflows/ci.yml:3-6,73-78`; local `pip-audit` output | Med | Confirmed | S | Bump pypdf to 7.2.0 (in #44). Ignore the Pillow ID with an expiry note until 13.1.0 ships. Add `if: always()` to the two later steps. Add a weekly `schedule` trigger. |
+| F3 | **Partly resolved: pypdf bumped by #44, Pillow remains.** The `security` job fails on any new run, and the failure skips the npm audit and the secret scan. No scheduled run exists, so `main` still shows green from 2026-12-08. | `.github/workflows/ci.yml:3-6,73-78`; local `pip-audit` output | Med | Confirmed | S | Bump pypdf to 7.2.0 (in #44). Ignore the Pillow ID with an expiry note until 13.1.0 ships. Add `if: always()` to the two later steps. Add a weekly `schedule` trigger. |
 | F4 | `main` has no branch protection on a public repo. | GitHub API: `branches/main/protection` returns 404 "Branch not protected" | Med | Confirmed | S | Require the three CI jobs and a pull request for `main`. |
 | F5 | Standard runs send no data-policy constraint to free-tier endpoints, and the README does not say free tiers may retain or train on prompts. | `agora/service.py:650-658`; `agora/catalog.py:16-78`; `README.md:239-240` | Med | Likely | S | State the retention risk beside the Run action and in the README. Send OpenRouter's provider data-collection preference where supported. Offer a paid or zero-retention roster for sensitive sources. |
 | F6 | An unexpected error returns a reference code and logs only that code. No exception type or traceback is kept anywhere, and access logging is off. | `agora/diagnostics.py:11-16,44-45`; `app.py:13` | Med | Confirmed | S | Log exception type and traceback to a local owner-only file keyed by the reference. Keep the response body as it is. |
@@ -62,7 +74,7 @@ Ranked by risk against effort. Confidence: Confirmed, Likely or Unverified. Effo
 | F8 | The source limits exclude real documents: a PDF must be at most 16 KiB as a file, each source 16 KiB, 32 KiB in total, four sources. | `agora/sources.py:12-14`; `agora/pdf.py:17`; `agora/routes.py:81-82` | Med | Confirmed | M | Decide the target document size from the real use case. Raise the PDF file limit independently of the extracted-text limit, then add excerpt selection for long text. |
 | F9 | Evaluation scaffolding dominates the codebase and has not produced a benefit result. 1.3k lines of M4 modules are unwired. | 12,779 of 19,430 backend lines; 66 of 126 test files; `docs/STATUS.md:293-316,326-331`; `agora/scheduling.py`, `resumable.py`, `registry.py`, `prefilter.py` | Med | Confirmed | M | Freeze it. Move frozen studies to an `evaluation/` package with its own test job so product CI drops from five minutes. Build no new study until F2 passes. |
 | F10 | Every streamed chunk, including reasoning chunks, opens a connection, rewrites the whole answer and its FTS row, and commits, synchronously on the event loop. | `agora/service.py:772-776`; `agora/storage.py:57-62,1207-1258,349-365`; measured 2.3 to 2.5 ms per chunk | Low | Confirmed | S | Persist on a 250 ms timer and at the terminal event. Reuse one connection per run. |
-| F11 | Low findings already fixed in PR #44: the database is created world-readable, `export.md` embeds raw model Markdown, the Telegram token is placed in a URL unchecked, restore accepts a database with foreign triggers. | `agora/storage.py:57` (measured mode `0644`); `agora/routes.py:409`; `notify.py:34-35`; PR #44 body | Low | Confirmed | S | Merge #44. |
+| F11 | **Resolved 2026-12-24 by merging #44.** Low findings already fixed in PR #44: the database is created world-readable, `export.md` embeds raw model Markdown, the Telegram token is placed in a URL unchecked, restore accepts a database with foreign triggers. | `agora/storage.py:57` (measured mode `0644`); `agora/routes.py:409`; `notify.py:34-35`; PR #44 body | Low | Confirmed | S | Merge #44. |
 | F12 | Loopback trust rests on the Host header and the bind address. The middleware never checks the peer address, and `app.py` exports `app` for `uvicorn app:app`, where `--host` is the operator's choice. | `agora/security.py:204,229-231`; `app.py:6-7` | Low | Confirmed | S | Reject requests whose `scope["client"]` address is not loopback. |
 | F13 | The session token budget defaults to unlimited and is a soft threshold. The zero-price preflight exists only in the walkthrough profile. | `agora/security.py:102`; `agora/service.py:390-393`; `agora/free_walkthrough.py:36-67` | Low | Confirmed | S | Apply the price preflight in the standard profile. Set a non-zero default budget before any paid model joins the roster. |
 | F14 | CI tests only Python 3.11. There is no linter, type checker or coverage figure. | `.github/workflows/ci.yml:19,45,64`; `AGENTS.md` ("No separate build, formatter or linter") | Low | Confirmed | S | Add 3.13 to the test matrix. Add `ruff check` with the default rule set. |

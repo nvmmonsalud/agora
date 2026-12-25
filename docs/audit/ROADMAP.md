@@ -9,6 +9,7 @@ Finding numbers refer to `AUDIT.md`. Ticket numbers refer to `BACKLOG.md`.
 ### M0. Land what is already written
 
 - **Scope:** Merge PR #42, then #44, then #43. Unblock the `security` job. Protect `main`. (F1, F3, F4, F11; tickets 1 to 4)
+- **Status, 2026-12-25:** The three merges are done and `main` is at `b59c85b`. Still open: the Pillow ignore, the `if: always()` steps, the weekly schedule, and branch protection.
 - **Exit criteria:** All three pull requests merged. A fresh run on `main` is green in `test`, `browser` and `security`. The npm audit and secret scan run even when `pip-audit` fails. `main` requires a pull request and passing checks.
 - **Dependencies:** #44 is stacked on #42, and if #42 is squash-merged, #44 needs `main` merged into it first. Pillow has no fixed release, so the job needs a dated ignore.
 - **Risks:** #42 changes production prompt wording with unmeasured effect on answers. #44 moves pypdf a major version with no real-world documents sampled. Both are acceptable because M1 measures the result.
