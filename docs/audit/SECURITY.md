@@ -6,6 +6,8 @@ Audit date 2026-12-24, `main` content at `2dbd956`. Defensive review: findings a
 
 **Second update, 2026-12-25.** PRs #47 and #46 merged later the same day, and `main` is now at `e177b67` with all three CI jobs passing. F3 is resolved. F6 is resolved in a narrower form: the log names the exception class and the raising code locations, never the message. F4 (branch protection) is still open and is with the owner.
 
+**Third update, 2026-12-25.** F4 is resolved: the owner protected `main`, and `main` is now at `7a2866b` with all three CI jobs passing. The dotenv reference item near the end of the findings was closed by #50.
+
 **Scope note.** The brief asked for Supabase, Next.js, Vercel and Claude API checks. None of those exist in this repository. The equivalents reviewed are SQLite access, FastAPI route authorization, provider key handling and LLM prompt paths.
 
 **Threat model as the code states it.** One trusted operator on one machine. Local processes are trusted. The network, other browser origins, attached documents and all model output are not (`agora/security.py:1-7`, issue #35).
@@ -39,8 +41,9 @@ None in the security sense. F2 in `AUDIT.md` is High as a product risk, not a vu
 - **Confidence:** Confirmed. **Effort:** S.
 - **Fix:** Take the pypdf bump from #44 (done). Add `--ignore-vuln` for the Pillow ID with a dated comment, and remove it when 13.1.0 is published. Put `if: always()` on the npm audit and secret scan steps. Add a weekly `schedule` trigger so a new advisory turns `main` red without waiting for a pull request.
 
-#### F4. `main` is unprotected
+#### F4. `main` is unprotected. Resolved 2026-12-25
 
+- **Status:** The owner applied a branch protection rule. Read back from the same endpoint: a pull request is required (zero approvals, because there is one maintainer), `test`, `browser` and `security` must pass, the branch must be up to date with `main`, the rule applies to administrators, and force pushes and deletion are disabled.
 - **Evidence:** `GET repos/nvmmonsalud/agora/branches/main/protection` returns 404 "Branch not protected". The repository is public.
 - **Confidence:** Confirmed. **Effort:** S.
 - **Fix:** Require a pull request and the `test`, `browser` and `security` checks before merging to `main`. Disallow force pushes.

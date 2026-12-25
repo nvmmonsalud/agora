@@ -6,7 +6,7 @@
 | **Audit date** | 2026-12-24 |
 | **Goal (assumed)** | A local, single-operator workspace for asking a council of models a question and reading the answer beside source passages and dissent (`PRODUCT.md`). "Done this quarter" is assumed to be: the council runs reliably on the current free-tier roster, and the owner decides, on one demonstrated benefit, whether to keep investing. The brief's goal line was left as a placeholder, so this is inferred from `PRODUCT.md` and `docs/STATUS.md` items 29 to 33. |
 | **Stage** | Pre-launch. One operator, loopback only, no second user, no deployment. |
-| **Findings** | At audit: Critical 0 · High 1 · Med 8 · Low 10. Open after the 2026-12-25 updates: Critical 0 · High 1 · Med 5 · Low 9 |
+| **Findings** | At audit: Critical 0 · High 1 · Med 8 · Low 10. Open after the 2026-12-25 updates: Critical 0 · High 1 · Med 4 · Low 9 |
 
 ## Update, 2026-12-25
 
@@ -37,6 +37,16 @@ PR #50 merged, closing issue #49, and `main` is now at `106b536`. This update co
 - **What this can break:** a dotenv file that sets a setting Agora reads from a name outside the allowlist, such as `AGORA_DB_PATH=${HOME}/agora.db`, now stops startup until the value is written out.
 - Hosted CI on `106b536`: `test`, `browser` and `security` all pass. The finding counts in the header are unchanged, because this item was never counted.
 
+### Fourth update, 2026-12-25
+
+`main` is now at `7a2866b`. This update covers F4 only.
+
+- **F4 is resolved.** The owner protected `main` in the repository settings; the two agent sessions that tried were not permitted to change branch-protection settings. Read back from `branches/main/protection`, which returned 404 at audit time: a pull request is required (zero approvals, because there is one maintainer), `test`, `browser` and `security` must pass, the branch must be up to date with `main`, the rule applies to administrators, and force pushes and deletion are disabled. PRs #50 and #51 were merged under the rule.
+- **What it costs:** with "up to date" required, every open pull request has to merge `main` in and re-run CI, about six minutes, each time `main` moves. With several agent sessions opening pull requests at once, they queue behind each other.
+- M0's exit criteria in `ROADMAP.md` are now all met. Hosted CI on `7a2866b`: `test`, `browser` and `security` all pass.
+
+Still open in the Now list: F2 (a live council run).
+
 Line numbers elsewhere in these four documents refer to `2dbd956`.
 
 ## Brief versus repository
@@ -57,11 +67,11 @@ The audit brief describes a Next.js, Supabase, Claude API and Vercel application
 2. **The `security` CI job failed on every new run.** *Fixed by #47 on 2026-12-25.* `pip-audit` flags Pillow (no fixed release yet, vulnerable function not called here). At audit time it also flagged pypdf, which #44 has since bumped to 7.2.0. Because the audit step runs first, its failure also skips the npm audit and the secret scan.
 3. **The council has never been run live on its current roster.** `docs/STATUS.md` records this as open. Calls are serialized through one provider permit with 8,000-token reasoning budgets under a 900-second session deadline, so whether a full council finishes is unknown.
 4. **Questions and attached sources go to free-tier endpoints with no data-policy constraint.** The README says content goes to a cloud provider but not that free tiers may retain or train on it. The stated use case in issue #35 is reviewing counterparty documents.
-5. **`main` is unprotected on a public repository,** so the CI gate is advisory.
+5. **`main` is unprotected on a public repository,** so the CI gate is advisory. *Protected on 2026-12-25, after the audit.*
 
 **The product risk is larger than the security risk.** About 66% of backend code (12.8k of 19.4k lines) and 66 of 126 test files serve evaluation studies. `docs/STATUS.md` records roughly 364 paid calls across three studies with no demonstrated benefit, M4 on hold and M5 deferred. Meanwhile the user-facing path has a 16 KiB PDF limit that excludes almost any real document.
 
-**Recommendation:** protect `main`, run one authorized live council, then stop building study machinery until that run shows the product works end to end.
+**Recommendation:** run one authorized live council, then stop building study machinery until that run shows the product works end to end.
 
 ## What was verified
 
@@ -86,7 +96,7 @@ Ranked by risk against effort. Confidence: Confirmed, Likely or Unverified. Effo
 | F1 | **Resolved 2026-12-24 by merging #42.** `main` lacks six Medium fixes already written and green in PR #42: model output can trigger page controls, a malformed classifier reply leaves a session `running`, an oversized provider token count breaks `/stats`, one member can forge peer lines and the consensus score, PDFs can be half-read silently, invisible characters pass PDF review. | `agora/static/agora.js:63-67` (sanitizer keeps `for`, allows `label` and `button`); PR #42 body. I confirmed the sanitizer case in code and took the other five from the PR. | Med | Likely | S | Review and merge #42, then #44. |
 | F2 | The council has never run live on the current free roster. Calls are serialized through one permit with 8,000-token reasoning budgets and a 900 s session deadline. | `docs/STATUS.md:404-405`; `agora/service.py:47,198`; `agora/config.py:53` | High | Unverified | S | One authorized live run per template. Record durations, 429s and terminal status. Tune the deadline or permit count from the result. |
 | F3 | **Resolved 2026-12-25 by #44, #47 and #46.** The `security` job fails on any new run, and the failure skips the npm audit and the secret scan. No scheduled run exists, so `main` still shows green from 2026-12-08. | `.github/workflows/ci.yml:3-6,73-78`; local `pip-audit` output | Med | Confirmed | S | Bump pypdf to 7.2.0 (in #44). Ignore the Pillow ID with an expiry note until 13.1.0 ships. Add `if: always()` to the two later steps. Add a weekly `schedule` trigger. |
-| F4 | `main` has no branch protection on a public repo. | GitHub API: `branches/main/protection` returns 404 "Branch not protected" | Med | Confirmed | S | Require the three CI jobs and a pull request for `main`. |
+| F4 | **Resolved 2026-12-25: the owner protected `main`.** `main` has no branch protection on a public repo. | GitHub API: `branches/main/protection` returns 404 "Branch not protected" | Med | Confirmed | S | Require the three CI jobs and a pull request for `main`. |
 | F5 | Standard runs send no data-policy constraint to free-tier endpoints, and the README does not say free tiers may retain or train on prompts. | `agora/service.py:650-658`; `agora/catalog.py:16-78`; `README.md:239-240` | Med | Likely | S | State the retention risk beside the Run action and in the README. Send OpenRouter's provider data-collection preference where supported. Offer a paid or zero-retention roster for sensitive sources. |
 | F6 | **Resolved 2026-12-25 by #47 (class and code locations, no message).** An unexpected error returns a reference code and logs only that code. No exception type or traceback is kept anywhere, and access logging is off. | `agora/diagnostics.py:11-16,44-45`; `app.py:13` | Med | Confirmed | S | Log exception type and traceback to a local owner-only file keyed by the reference. Keep the response body as it is. |
 | F7 | Routing documents have drifted. `docs/STATUS.md` still names `de73cc6` and a 2026-10-26 snapshot and never mentions PDF import, backup, bundle export, worksheet or prefilter. The "canonical" module map omits ten modules. The README quick start uses a private path. | `docs/STATUS.md:3,8`; `agora/AGENTS.md` (no entry for `pdf.py`, `pdf_worker.py`, `pdf_structure.py`, `backup.py`, `bundle.py`, `prefilter.py`, `free_walkthrough.py`, three `evaluation_answer_focus_*`); `README.md:57` | Med | Confirmed | S | Replace the STATUS header with current HEAD and a one-screen state. Add the ten modules. Have `scripts/check_agents.py` fail when a module is missing from the map. |
