@@ -1,6 +1,7 @@
 """Explicit application settings; importing this module reads no credentials."""
 import math
 import os
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
@@ -41,6 +42,51 @@ DOTENV_ALLOWLIST = (
     "TELEGRAM_BOT_TOKEN",
     "TELEGRAM_HOME_CHANNEL",
 ) + tuple(provider.api_key_env for provider in PROVIDERS)
+
+
+# The reference syntax python-dotenv expands: ${NAME} and ${NAME:-default}.
+_REFERENCE = re.compile(r"\$\{(?P<name>[^}:]*)(?::-(?P<default>[^}]*))?\}")
+
+
+class DotenvReferenceError(ValueError):
+    """A dotenv value refers to a name the dotenv files may not read."""
+
+
+def _allowlisted_values(entries, source):
+    """Resolve one parsed dotenv file to the allowlisted values it would actually supply.
+
+    The allowlist used to filter names only. A reference was expanded against the whole
+    process environment and every line of the file, so ``ALLOWED=${ANYTHING}`` carried an
+    unrelated credential in under an allowlisted name. References now see allowlisted names
+    and nothing else: the environment first, which already holds whatever a nearer source
+    supplied, then earlier lines of this file.
+
+    Lines for other names are never resolved, so the shared store may refer to itself
+    freely. A line whose name is already set is skipped as well: its value is not used, so
+    it cannot refuse a startup.
+    """
+    resolved = {}
+    for name, value in entries:
+        if name not in DOTENV_ALLOWLIST or name in os.environ:
+            continue
+        if value is not None:
+            def expand(match, setting=name):
+                target = match["name"]
+                if target not in DOTENV_ALLOWLIST:
+                    # Names only: the point is that the value must not travel, here either.
+                    raise DotenvReferenceError(
+                        f"{source} sets {setting} from ${{{target}}}, which is not a name "
+                        "Agora reads from dotenv files. Write the value out, or export "
+                        f"{setting} in the environment."
+                    )
+                if target in os.environ:
+                    return os.environ[target]
+                found = resolved.get(target, match["default"])
+                return found if found is not None else ""
+
+            value = _REFERENCE.sub(expand, value)
+        resolved[name] = value
+    return resolved
 
 
 @dataclass(frozen=True)
@@ -98,6 +144,10 @@ class Settings:
         read first and the shared store is a fallback, and neither overwrites a name the real
         environment already set — so an ``export`` outranks both files, a nearer file still
         wins over the farther one, and an explicitly empty value counts as set.
+
+        A value may refer to another allowlisted name as ``${NAME}`` and gets the value that
+        name itself resolved to. A reference to any other name raises
+        :class:`DotenvReferenceError` before anything from that file is imported.
         """
         # Match python-dotenv 1.2.3's disable switch before opening either source.
         # This preserves its case-insensitive truthy vocabulary without routing
@@ -107,18 +157,18 @@ class Settings:
         }
         if not dotenv_disabled:
             from dotenv import dotenv_values
-            from dotenv.main import resolve_variables
 
-            for source in (
-                Path(__file__).resolve().parents[1] / '.env',
-                Path.home() / '.hermes' / '.env',
+            for label, source in (
+                ("The repository .env", Path(__file__).resolve().parents[1] / '.env'),
+                ("~/.hermes/.env", Path.home() / '.hermes' / '.env'),
             ):
                 # Expand ${NAME} only after parsing: dotenv_values would prefer this
                 # file's own value even when a higher-precedence source already won.
                 raw = dotenv_values(source, interpolate=False)
-                for name, value in resolve_variables(raw.items(), override=False).items():
-                    if (name in DOTENV_ALLOWLIST and name not in os.environ
-                            and value is not None):
+                # The whole file is resolved before any of it is imported, so a refused
+                # reference leaves the environment as it found it.
+                for name, value in _allowlisted_values(raw.items(), label).items():
+                    if value is not None:
                         os.environ[name] = value
         default = cls()
         return cls(db_path=Path(os.getenv('AGORA_DB_PATH') or default.db_path),
