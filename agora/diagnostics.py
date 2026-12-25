@@ -1,5 +1,7 @@
 """Fixed-code diagnostics; never serialize exception text, prompts or settings."""
 import logging
+import os
+import traceback
 import uuid
 
 from starlette.responses import JSONResponse
@@ -8,11 +10,32 @@ _LOG = logging.getLogger("agora")
 _CODES = frozenset({"request_failed", "judge_unavailable", "notification_unavailable", "cleanup_failed"})
 
 
-def diagnostic(code: str) -> str:
+_MAX_FRAMES = 6
+
+
+def _origin(exc: BaseException) -> str:
+    """Where an error was raised: its class name and code locations, never its message.
+
+    An exception's text can carry a prompt, a key or a database path, and so can a frame's
+    locals or source line. A class name, a file basename, a line number and a function name
+    come from code, so they locate the failure without repeating what it was handling.
+    """
+    frames = traceback.extract_tb(exc.__traceback__)[-_MAX_FRAMES:]
+    path = " < ".join(
+        f"{os.path.basename(frame.filename)}:{frame.lineno} {frame.name}"
+        for frame in reversed(frames)
+    )
+    return f"{type(exc).__name__} at {path or 'unknown location'}"
+
+
+def diagnostic(code: str, exc: BaseException | None = None) -> str:
     if code not in _CODES:
         code = "request_failed"
     reference = uuid.uuid4().hex[:12]
-    _LOG.warning("Agora %s (reference %s)", code, reference)
+    if exc is None:
+        _LOG.warning("Agora %s (reference %s)", code, reference)
+    else:
+        _LOG.warning("Agora %s (reference %s): %s", code, reference, _origin(exc))
     return reference
 
 
@@ -41,8 +64,8 @@ class SafeErrorsMiddleware:
 
         try:
             await self.app(scope, receive, track)
-        except Exception:
-            reference = diagnostic("request_failed")
+        except Exception as exc:
+            reference = diagnostic("request_failed", exc)
             if not started:
                 await JSONResponse(
                     {"error": "Request failed", "reference": reference}, status_code=500,
