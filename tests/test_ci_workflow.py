@@ -48,7 +48,8 @@ def test_one_failing_scanner_does_not_skip_the_others():
     for step in ("Scan vendored npm dependencies", "Scan tracked source for secrets"):
         block = security[security.index(f"- name: {step}"):]
         block = block[:block.index("\n      - ", 1)] if "\n      - " in block[1:] else block
-        assert re.search(r"^\s+if: always\(\)$", block, re.MULTILINE), step
+        # Either spelling runs the step after an earlier failure; the second also honours a cancel.
+        assert re.search(r"^\s+if: (always\(\)|\$\{\{ !cancelled\(\) \}\})$", block, re.MULTILINE), step
 
 
 def test_the_workflow_runs_on_a_schedule():
