@@ -24,13 +24,13 @@ Issue-ready tickets in priority order. Finding numbers refer to `AUDIT.md`. Esti
   - A run on `main` is green.
 - **Estimate:** S
 
-### 3. Merge PR #44, then PR #43. Done 2026-12-24, except the follow-up issue
+### 3. Merge PR #44, then PR #43. Done 2026-12-24; follow-up filed as #49 and fixed by #50 on 2026-12-25
 
 - **Why:** They close the Low findings (database file mode, export quoting, Telegram token shape, restore trigger check) and the dotenv precedence bug. (F11)
 - **Acceptance criteria:**
   - Both merged, with `main` merged into #44 first if #42 was squashed.
   - A newly created `agora.db` has mode `0600`.
-  - The follow-up in #44's "Not in this PR" (allowlist `${NAME}` references) is filed as its own issue.
+  - The follow-up in #44's "Not in this PR" (allowlist `${NAME}` references) is filed as its own issue. Done: issue #49, closed by #50.
 - **Estimate:** S
 
 ### 4. Protect `main`
