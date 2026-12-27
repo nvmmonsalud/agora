@@ -590,7 +590,9 @@ def test_an_image_whose_subtype_is_an_indirect_reference_is_refused():
 
 def test_object_headers_inside_a_stream_do_not_confuse_the_counters():
     """A stream body containing "9 0 obj" is not an object, and must not cause a false refusal."""
-    body = b"9 0 obj\nBT /F1 12 Tf 72 720 Td (decoy header above) Tj ET"
+    # Inside a string: as loose content "obj" would be an operator no viewer knows, and that
+    # is refused on its own account (see the operator tests further down).
+    body = b"BT /F1 12 Tf 72 720 Td (decoy header below\n9 0 obj\n) Tj ET"
     data = _document([body])
     assert extract_pdf_text(data)["page_count"] == 1
 
@@ -718,7 +720,10 @@ def test_a_truncated_deflate_stream_refuses_instead_of_returning_partial_text():
     ]
     with pytest.raises(PdfImportError) as error:
         extract_pdf_text(_hand_built(objects))
-    assert "blank_page" in str(error.value)
+    # The emptiness check used to catch this one, because nothing at all was decoded. The
+    # decompressor now refuses the unfinished stream first, which also covers the cuts that
+    # leave some text behind (see the damage matrix at the end of this file).
+    assert "stream_incomplete" in str(error.value)
 
 
 def test_a_valid_flate_document_is_still_accepted():
@@ -828,8 +833,9 @@ def test_the_abbreviated_filter_key_is_read_like_the_long_one():
     """`/F` is the same key as `/Filter`; reading only `/Filter` let a truncated stream through."""
     with pytest.raises(PdfImportError) as error:
         extract_pdf_text(_flate_with_filter_key(b"/F"))
+    # Compressed bytes read as content are operators nobody knows: `structure_invalid`.
     assert any(reason in str(error.value)
-               for reason in ("blank_page", "invalid_pdf", "page_extraction_failed"))
+               for reason in ("blank_page", "invalid_pdf", "page_extraction_failed", "structure_invalid"))
 
 
 def test_an_intact_stream_behind_the_abbreviated_key_is_refused_by_the_parser():
@@ -1185,7 +1191,8 @@ def _mapped_document(mapping, content):
      "Quarterly report"),
     # Bidi override: the reader sees the digits reversed, a model sees the logical order.
     ({1: "‮", 2: "‬"}, b"(Pay \x01000,01$\x02 now)", "Pay 000,01$ now"),
-    ({1: "​", 2: "﻿", 3: "­", 4: "⁠"}, b"(a\x01b\x02c\x03d\x04e)", "abcde"),
+    # U+00AD is the one exception: a PDF draws it as a hyphen, so it is kept as a visible one.
+    ({1: "​", 2: "﻿", 3: "­", 4: "⁠"}, b"(a\x01b\x02c\x03d\x04e)", "abc-de"),
     ({1: "￾", 2: "﷐"}, b"(a\x01b\x02c)", "abc"),
 ])
 def test_characters_the_reader_cannot_see_never_reach_the_reviewed_text(hidden, content, expected):
@@ -1424,3 +1431,589 @@ def test_the_parser_never_attempts_decryption(monkeypatch):
     monkeypatch.setattr(pdf_structure, "validate_pdf_structure", lambda _data: None)
     with pytest.raises(PdfImportError, match="encrypted"):
         pdf_worker._extract(buffer.getvalue())
+
+
+# --- A damaged stream is refused, never partly read (issue #35) ---
+
+_THIRTY_LINES = [f"Line {n:02d}: obligation {n} survives termination." for n in range(1, 31)]
+# One text object per line, as real producers write them. A stream cut between two of them
+# still parses as well-formed content, so only the decompressor can tell that it is unfinished.
+_THIRTY_LINE_CONTENT = b"\n".join(
+    b"BT /F1 9 Tf 40 %d Td (%s) Tj ET" % (780 - 12 * index, line.encode())
+    for index, line in enumerate(_THIRTY_LINES))
+# The same page as a single text object: a cut anywhere inside leaves it open.
+_ONE_TEXT_OBJECT = (
+    b"BT /F1 9 Tf 40 780 Td "
+    + b" 0 -12 Td ".join(b"(" + line.encode() + b") Tj" for line in _THIRTY_LINES) + b" ET")
+
+
+def _one_page(stream_bytes, stream_dictionary=b"", more=()):
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, _HELVETICA),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, _stream(stream_bytes, stream_dictionary)),
+        *more,
+    ])
+
+
+def _lines_read(data):
+    """How many of the thirty lines an import returned, or None when it was refused."""
+    try:
+        text = extract_pdf_text(data)["text"]
+    except PdfImportError:
+        return None
+    return sum(line in text for line in _THIRTY_LINES)
+
+
+def _deflate_in_blocks(raw):
+    """Deflate with a full flush every few lines, so a cut leaves whole, decodable blocks."""
+    import zlib
+
+    compressor = zlib.compressobj()
+    output = b""
+    for index, line in enumerate(raw.split(b"\n")):
+        output += compressor.compress(line + b"\n")
+        if index % 3 == 2:
+            output += compressor.flush(zlib.Z_FULL_FLUSH)
+    return output + compressor.flush()
+
+
+def _damage_matrix():
+    """(label, document, must be complete) for every way the page stream is damaged here."""
+    import base64
+    import random
+    import zlib
+
+    from pypdf._codecs._codecs import LzwCodec
+
+    raw = _THIRTY_LINE_CONTENT
+    flate = b"/Filter /FlateDecode "
+    single, blocks = zlib.compress(raw), _deflate_in_blocks(raw)
+    rng = random.Random(35)
+    cases = [
+        ("uncompressed, intact", _one_page(raw), True),
+        ("flate, intact", _one_page(single, flate), True),
+        ("flate in blocks, intact", _one_page(blocks, flate), True),
+        # Bytes after a finished stream are an old producer quirk, and lose nothing.
+        ("flate, trailing bytes", _one_page(single + b"\r\n\x00junk", flate), True),
+        ("flate in blocks, trailing bytes", _one_page(blocks + b"junk" * 4, flate), True),
+        ("flate inside flate, intact", _one_page(zlib.compress(blocks), b"/Filter [/FlateDecode /FlateDecode] "), True),
+        ("ASCIIHex, intact", _one_page(raw.hex().encode() + b">", b"/Filter /ASCIIHexDecode "), True),
+        ("ASCII85, intact", _one_page(base64.a85encode(raw) + b"~>", b"/Filter /ASCII85Decode "), True),
+    ]
+    for label, payload in (("flate", single), ("flate in blocks", blocks)):
+        for percent in (5, 20, 40, 50, 60, 70, 80, 95):
+            cut = payload[: max(3, len(payload) * percent // 100)]
+            cases.append((f"{label}, cut to {percent}%", _one_page(cut, flate), False))
+        cases.append((f"{label}, checksum removed", _one_page(payload[:-4], flate), False))
+        cases.append((f"{label}, checksum wrong", _one_page(payload[:-4] + b"\x00" * 4, flate), False))
+        for number in range(10):
+            flipped = bytearray(payload)
+            at = rng.randrange(2, len(flipped) - 4)
+            flipped[at] ^= 1 << rng.randrange(8)
+            cases.append((f"{label}, bit flipped at {at}", _one_page(bytes(flipped), flate), False))
+        for number in range(4):
+            zeroed = bytearray(payload)
+            at = rng.randrange(len(zeroed) // 3, len(zeroed) - 12)
+            zeroed[at:at + 6] = bytes(6)
+            cases.append((f"{label}, six bytes zeroed at {at}", _one_page(bytes(zeroed), flate), False))
+    cut = blocks[: len(blocks) * 60 // 100]
+    cases += [
+        # The same cut under every spelling the filter can be given.
+        ("cut flate, filter in an array", _one_page(cut, b"/Filter [/FlateDecode] "), False),
+        ("cut flate, hex-escaped name", _one_page(cut, b"/Filter /#46lateDecode "), False),
+        ("cut flate behind ASCIIHex", _one_page(cut.hex().encode() + b">", b"/Filter [/ASCIIHexDecode /FlateDecode] "), False),
+        ("cut flate behind ASCII85", _one_page(base64.a85encode(cut) + b"~>", b"/Filter [/ASCII85Decode /FlateDecode] "), False),
+        ("cut flate inside intact flate", _one_page(zlib.compress(cut), b"/Filter [/FlateDecode /FlateDecode] "), False),
+        ("cut flate, indirect filter name", _one_page(cut, b"/Filter 6 0 R ", more=[(6, b"/FlateDecode")]), False),
+    ]
+    # LZW has no checksum and its decoder cannot tell a cut stream from a finished one,
+    # so even the intact stream is refused.
+    lzw = LzwCodec().encode(raw)
+    cases += [(f"LZW, cut to {percent}%", _one_page(lzw[: len(lzw) * percent // 100], b"/Filter /LZWDecode "), False)
+              for percent in (30, 60, 90, 100)]
+    hexed, a85 = raw.hex().encode(), base64.a85encode(raw)
+    cases += [(f"ASCIIHex, cut to {percent}%", _one_page(hexed[: len(hexed) * percent // 100], b"/Filter /ASCIIHexDecode "), False)
+              for percent in (30, 90)]
+    cases += [(f"ASCII85, cut to {percent}%", _one_page(a85[: len(a85) * percent // 100], b"/Filter /ASCII85Decode "), False)
+              for percent in (30, 90)]
+    # Uncompressed content that stops inside a text object. (Cut between two text objects it
+    # is simply a shorter, well-formed page: nothing in the file says more was meant.)
+    whole = _ONE_TEXT_OBJECT
+    cases += [(f"uncompressed, cut to {percent}% inside its text object",
+               _one_page(whole[: len(whole) * percent // 100]), False) for percent in (30, 60, 90)]
+    inside = raw.index(b"(Line 12")
+    cases.append(("uncompressed, cut inside the twelfth text object", _one_page(raw[: inside + 9]), False))
+    return cases
+
+
+def test_a_damaged_stream_is_refused_or_read_whole_never_in_part():
+    """The acceptance test issue #35 asked for: a truncation attack, kept in the suite.
+
+    Before this, 21 of these inputs were imported with some of the page's thirty lines and
+    reported as success: 15 lines from a stream cut between deflate blocks, 23 from one flipped
+    bit, 8 from uncompressed content cut inside its text object. A partial read is the one
+    outcome this importer may not have; refusing and reading everything are both acceptable.
+    """
+    matrix = _damage_matrix()
+    partly_read, wrongly_refused, refused = [], [], 0
+    for label, document, must_be_complete in matrix:
+        lines = _lines_read(document)
+        if lines is None:
+            refused += 1
+            if must_be_complete:
+                wrongly_refused.append(label)
+        elif lines != len(_THIRTY_LINES):
+            partly_read.append((label, lines))
+    assert partly_read == []
+    assert wrongly_refused == [], "an intact document must still import"
+    # Damage that leaves the text whole (a flipped bit in padding, say) may still be read.
+    assert refused >= len(matrix) - 20, "the matrix must actually exercise the refusals"
+
+
+@pytest.mark.parametrize("percent", [50, 70, 95])
+def test_a_stream_cut_between_deflate_blocks_names_its_reason(percent):
+    blocks = _deflate_in_blocks(_THIRTY_LINE_CONTENT)
+    with pytest.raises(PdfImportError, match="stream_incomplete"):
+        extract_pdf_text(_one_page(blocks[: len(blocks) * percent // 100], b"/Filter /FlateDecode "))
+
+
+@pytest.mark.parametrize("filter_entry, reason", [
+    (b"/Filter /LZWDecode ", "unsupported_compression"),
+    (b"/Filter [/LZWDecode] ", "unsupported_compression"),
+    (b"/Filter /#4CZWDecode ", "unsupported_compression"),
+    # The inline-image abbreviation is refused before any decoder is reached.
+    (b"/Filter /LZW ", None),
+])
+def test_lzw_streams_are_refused_because_nothing_says_they_are_whole(filter_entry, reason):
+    """A stream cut at 30% decoded to 5 of 30 lines: running out of input reads as the end."""
+    from pypdf import filters
+    from pypdf._codecs._codecs import LzwCodec
+
+    lzw = LzwCodec().encode(_THIRTY_LINE_CONTENT)
+    # The premise, checked against the parser itself and not assumed.
+    partly = filters.LZWDecode.decode(lzw[: len(lzw) * 3 // 10])
+    assert 0 < partly.count(b"Tj ET") < 30
+    for document in (_one_page(lzw, filter_entry), _one_page(lzw[: len(lzw) * 3 // 10], filter_entry)):
+        with pytest.raises(PdfImportError, match=reason):
+            extract_pdf_text(document)
+
+
+def test_content_that_ends_inside_a_text_object_is_refused():
+    """No decompressor is involved: the stream is whole, but its text object never closes."""
+    cut = _ONE_TEXT_OBJECT[: len(_ONE_TEXT_OBJECT) * 6 // 10]
+    with pytest.raises(PdfImportError, match="stream_incomplete"):
+        extract_pdf_text(_one_page(cut))
+
+
+def test_content_that_begins_inside_a_text_object_is_refused():
+    """The tail of one text object and the head of another balance out by count alone."""
+    assert _ONE_TEXT_OBJECT.endswith(b" ET")
+    middle = b"0 -12 Td ET " + _ONE_TEXT_OBJECT[:-3]
+    with pytest.raises(PdfImportError, match="stream_incomplete"):
+        extract_pdf_text(_one_page(middle))
+
+
+def test_a_damaged_stream_the_parser_reads_on_its_own_is_still_refused():
+    """A font's /ToUnicode map is decoded deep inside the parser, which catches what it can."""
+    import zlib
+
+    cmap = zlib.compress(b"/CIDInit /ProcSet findresource begin\n" * 20)
+    document = _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode 6 0 R >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, _stream(b"BT /F1 12 Tf 72 700 Td (visible text) Tj ET")),
+        (6, _stream(cmap[: len(cmap) // 2], b"/Filter /FlateDecode ")),
+    ])
+    with pytest.raises(PdfImportError, match="stream_incomplete"):
+        extract_pdf_text(document)
+
+
+def test_a_refusal_the_parser_swallows_is_still_a_refusal(monkeypatch):
+    """pypdf catches errors in several places and carries on with what it has.
+
+    The decompressor's refusal is therefore also recorded, and checked after every page,
+    so a parser that swallowed it and returned salvaged text cannot turn it into a success.
+    """
+    from pypdf import PageObject, filters
+
+    from agora import pdf_worker
+
+    def tolerant_extract_text(self, *args, **kwargs):
+        try:
+            filters.decompress(b"not a finished zlib stream")
+        except Exception:
+            pass
+        return "text the parser salvaged"
+
+    monkeypatch.setattr(PageObject, "extract_text", tolerant_extract_text)
+    with pytest.raises(PdfImportError, match="stream_incomplete"):
+        pdf_worker._extract(_minimal_pdf(["anything"]))
+
+
+def test_the_parser_keeps_its_own_decompressor_outside_an_extraction():
+    """The strict decompressor is installed for one extraction and then put back."""
+    from pypdf import filters
+
+    from agora import pdf_worker
+
+    before = filters.decompress
+    result = pdf_worker._extract(_one_page(_deflate_in_blocks(_THIRTY_LINE_CONTENT), b"/Filter /FlateDecode "))
+    assert all(line in result["text"] for line in _THIRTY_LINES)
+    assert filters.decompress is before
+    lzw_before = filters.LZWDecode.__dict__["decode"]
+    blocks = _deflate_in_blocks(_THIRTY_LINE_CONTENT)
+    with pytest.raises(PdfImportError, match="stream_incomplete"):
+        pdf_worker._extract(_one_page(blocks[: len(blocks) // 2], b"/Filter /FlateDecode "))
+    assert filters.decompress is before
+    assert filters.LZWDecode.__dict__["decode"] is lzw_before
+
+
+# --- A crafted document a viewer reads whole and the parser reads in part (issue #35) ---
+#
+# Found by an independent pass after the damage matrix above passed. In each case poppler shows
+# the clause and pypdf, without a warning, does not.
+
+_SUMMARY = b"BT /F1 12 Tf 72 720 Td (Summary: no material risks.) Tj ET"
+_CLAUSE = b"BT /F1 12 Tf 72 600 Td (Clause 7: the auditor withdrew its opinion.) Tj ET"
+_OWN_FONT = b"/Resources << /Font << /F1 3 0 R >> >> "
+
+
+def _page_with_form(form_dictionary, form_content=_CLAUSE, *, name=b"/Fm", more=()):
+    """A page that draws a summary itself and invokes one Form for the rest."""
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, _HELVETICA),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
+            b"<< /F1 3 0 R >> /XObject << " + name + b" 6 0 R >> >> /Contents 5 0 R >>"),
+        (5, _stream(_SUMMARY + b" " + name + b" Do")),
+        (6, _stream(form_content, _FORM + form_dictionary)),
+        *more,
+    ])
+
+
+def test_a_form_with_its_own_resources_is_read_whole():
+    text = extract_pdf_text(_page_with_form(_OWN_FONT))["text"]
+    assert "Summary: no material risks." in text and "the auditor withdrew its opinion" in text
+
+
+@pytest.mark.parametrize("form_resources", [
+    b"", b"/Resources << >> ", b"/Resources null ", b"/Resources << /ProcSet [/PDF /Text] >> ",
+])
+def test_a_form_that_leans_on_the_pages_fonts_is_refused(form_resources):
+    """A viewer falls back to the page's resources and draws the clause; pypdf returns nothing."""
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(_page_with_form(form_resources))
+
+
+@pytest.mark.parametrize("content", [
+    b"BT 72 600 Td (text with no font selected in this stream) Tj ET",
+    b"BT /F9 12 Tf 72 600 Td (a font this stream's resources do not define) Tj ET",
+    b"BT /F1 12 Tf 72 600 Td (fine) Tj ET /Missing Do",
+])
+def test_content_may_only_use_what_its_own_resources_define(content):
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(_page_with_form(_OWN_FONT, content))
+    # The same holds for a page's own content, read with the page's resources.
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(_one_page(content))
+
+
+@pytest.mark.parametrize("name", [b"/Fm", b"/Prev", b"/Parent", b"/Length"])
+def test_a_form_is_inspected_whatever_it_is_called(name):
+    """The object walk stepped over keys named /Parent, /Length and /Prev in every dictionary."""
+    cut = _ONE_TEXT_OBJECT[: len(_ONE_TEXT_OBJECT) * 6 // 10]
+    with pytest.raises(PdfImportError, match="stream_incomplete"):
+        extract_pdf_text(_page_with_form(_OWN_FONT, cut, name=name))
+    image = b"q BI /W 1 /H 1 /BPC 8 /CS /G ID \x00 EI Q " + _CLAUSE
+    with pytest.raises(PdfImportError, match="image_content"):
+        extract_pdf_text(_page_with_form(_OWN_FONT, image, name=name))
+    assert "the auditor withdrew its opinion" in extract_pdf_text(_page_with_form(_OWN_FONT, name=name))["text"]
+
+
+def _two_filters(decode_parms):
+    """Two content streams; the second is ASCIIHex inside Flate, with the given /DecodeParms."""
+    import zlib
+
+    encoded = zlib.compress(_CLAUSE.hex().encode() + b">")
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, _HELVETICA),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents [5 0 R 6 0 R] >>"),
+        (5, _stream(_SUMMARY)),
+        (6, _stream(encoded, b"/Filter [/FlateDecode /ASCIIHexDecode] " + decode_parms)),
+    ])
+
+
+@pytest.mark.parametrize("decode_parms", [b"", b"/DecodeParms [null null] ", b"/DecodeParms [<< >> << >>] "])
+def test_filters_with_matching_parameters_are_all_applied(decode_parms):
+    text = extract_pdf_text(_two_filters(decode_parms))["text"]
+    assert "Summary: no material risks." in text and "the auditor withdrew its opinion" in text
+
+
+@pytest.mark.parametrize("decode_parms", [
+    b"/DecodeParms [null] ", b"/DecodeParms [<< >>] ", b"/DecodeParms << >> ", b"/DecodeParms null ",
+    b"/DecodeParms [] ", b"/DecodeParms [null null null] ",
+])
+def test_filters_and_their_parameters_must_line_up(decode_parms):
+    """pypdf pairs the two lists and stops at the shorter, so the second filter was skipped."""
+    with pytest.raises(PdfImportError):
+        extract_pdf_text(_two_filters(decode_parms))
+
+
+def _three_pages(second_page, *, kids=b"[4 0 R 6 0 R 8 0 R]", count=3, more=()):
+    def page(number, content_id):
+        return (b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+                b"/Resources << /Font << /F1 3 0 R >> >> /Contents " + str(content_id).encode() + b" 0 R >>")
+
+    def text(words):
+        return _stream(b"BT /F1 12 Tf 72 720 Td (" + words + b") Tj ET")
+
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids " + kids + b" /Count " + str(count).encode() + b" >>"),
+        (3, _HELVETICA),
+        (4, page(1, 5)), (5, text(b"Page one: summary of terms.")),
+        (6, second_page), (7, text(b"Clause 7: the auditor withdrew its opinion.")),
+        (8, page(3, 9)), (9, text(b"Page three: signatures.")),
+        *more,
+    ])
+
+
+_SECOND_PAGE = (b"<< %s/Parent 2 0 R /MediaBox [0 0 612 792] "
+                b"/Resources << /Font << /F1 3 0 R >> >> /Contents 7 0 R >>")
+_FILLER = [(10, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
+                b"<< /F1 3 0 R >> >> /Contents 11 0 R >>"),
+           (11, _stream(b"BT /F1 12 Tf 72 720 Td (End of document.) Tj ET"))]
+
+
+def test_three_ordinary_pages_are_all_read():
+    result = extract_pdf_text(_three_pages(_SECOND_PAGE % b"/Type /Page "))
+    assert result["page_count"] == 3 and "the auditor withdrew its opinion" in result["text"]
+
+
+@pytest.mark.parametrize("page_type", [b"/Type /Foo ", b"/Type /page ", b"/Type /Template ", b"/Type /Pages "])
+def test_a_page_the_parser_would_skip_cannot_be_replaced_by_a_filler(page_type):
+    """pypdf skips a /Kids entry of any other type; one extra page made the total match /Count."""
+    crafted = _three_pages(_SECOND_PAGE % page_type, kids=b"[4 0 R 6 0 R 8 0 R 10 0 R]", more=_FILLER)
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(crafted)
+
+
+@pytest.mark.parametrize("kids, count", [
+    (b"[4 0 R 6 0 R 8 0 R 8 0 R]", 4),      # the same page listed twice
+    (b"[4 0 R 6 0 R 8 0 R]", 2),            # /Count understates the pages beneath it
+    (b"[4 0 R 6 0 R 8 0 R]", 4),            # and overstates them
+])
+def test_a_page_tree_that_does_not_add_up_is_refused(kids, count):
+    with pytest.raises(PdfImportError, match="structure_invalid|page_count_mismatch"):
+        extract_pdf_text(_three_pages(_SECOND_PAGE % b"/Type /Page ", kids=kids, count=count))
+
+
+def _nested_tree(inner_type, inner_count):
+    """Root -> [page one, an inner node holding the clause page, page three]."""
+    inner = (b"<< " + inner_type + b"/Parent 2 0 R /Kids [6 0 R] /Count "
+             + str(inner_count).encode() + b" >>")
+    second = _SECOND_PAGE.replace(b"/Parent 2 0 R", b"/Parent 12 0 R") % b"/Type /Page "
+    return _three_pages(second, kids=b"[4 0 R 12 0 R 8 0 R]", more=[(12, inner)])
+
+
+def test_pages_under_an_inner_node_are_read():
+    result = extract_pdf_text(_nested_tree(b"/Type /Pages ", 1))
+    assert result["page_count"] == 3 and "the auditor withdrew its opinion" in result["text"]
+
+
+def test_an_inner_node_of_another_type_is_not_descended_into():
+    """pypdf skips it and everything beneath it; a walk that descended anyway would disagree."""
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(_nested_tree(b"/Type /Foo ", 1))
+
+
+@pytest.mark.parametrize("inner_count", [0, 2])
+def test_every_count_in_the_tree_must_be_true_not_only_the_root(inner_count):
+    """A viewer that seeks by /Count and a parser that walks /Kids would land on different pages."""
+    with pytest.raises(PdfImportError, match="page_count_mismatch"):
+        extract_pdf_text(_nested_tree(b"/Type /Pages ", inner_count))
+
+
+def test_a_page_must_name_the_node_that_lists_it_as_its_parent():
+    """Resources are inherited through /Parent; a page pointing elsewhere inherits from elsewhere."""
+    elsewhere = [(12, b"<< /Type /Pages /Kids [6 0 R] /Count 1 >>")]
+    second = _SECOND_PAGE.replace(b"/Parent 2 0 R", b"/Parent 12 0 R") % b"/Type /Page "
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(_three_pages(second, more=elsewhere))
+
+
+def test_the_parsers_stream_decoder_is_put_back_after_an_extraction():
+    from pypdf import filters
+
+    from agora import pdf_worker
+
+    before = filters.decode_stream_data
+    pdf_worker._extract(_two_filters(b""))
+    assert filters.decode_stream_data is before
+
+
+# --- Second independent pass: more ways a viewer and the parser read different text ---
+
+def _winansi_page(content):
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, _stream(content)),
+    ])
+
+
+def test_the_hyphen_at_code_0xad_is_kept_as_a_hyphen():
+    """It decodes to U+00AD, which was stripped as invisible: "-5,000" imported as "5,000"."""
+    content = b"BT /F1 12 Tf 72 720 Td (Net position: \2555,000 USD, non\255binding) Tj ET"
+    assert extract_pdf_text(_winansi_page(content))["text"] == (
+        "[page 1]\nNet position: -5,000 USD, non-binding\n")
+
+
+_SHOWN = b"(Clause 7: the auditor withdrew its opinion.)"
+
+
+@pytest.mark.parametrize("showing", [
+    b"0 " + _SHOWN + b" Tj",                       # a viewer shows the clause; pypdf read "0"
+    b"(Summary) " + _SHOWN + b" Tj",
+    b"0 [" + _SHOWN + b"] TJ",
+    b"0 " + _SHOWN + b" '",
+    b"9 0 0 " + _SHOWN + b' "',
+    _SHOWN + b" Tj\x00",                           # NUL is white space to a viewer
+    b"[" + _SHOWN + b" /Name] TJ",
+    _SHOWN + b" Tj 1 2 3 Td",
+    _SHOWN + b" Tj 9 0 obj",
+    _SHOWN + b" Tj /F1 Tf",
+    _SHOWN + b" Tj 12 Tj",                         # the right number of operands, the wrong kind
+    _SHOWN + b" Tj (1) (2) Td",
+])
+def test_an_operator_with_the_wrong_operands_or_an_unknown_name_is_refused(showing):
+    content = _SUMMARY + b" BT /F1 12 Tf 72 600 Td " + showing + b" ET"
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(_one_page(content))
+
+
+def test_an_extra_name_before_do_is_refused():
+    """`/Empty /Body Do`: a viewer runs /Body, pypdf ran /Empty."""
+    def page(invocation):
+        return _hand_built([
+            (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+            (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+            (3, _HELVETICA),
+            (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
+                b"<< /F1 3 0 R >> /XObject << /Empty 7 0 R /Body 6 0 R >> >> /Contents 5 0 R >>"),
+            (5, _stream(_SUMMARY + b" " + invocation)),
+            (6, _stream(_CLAUSE, _FORM + _OWN_FONT)),
+            (7, _stream(b"q Q", _FORM + _OWN_FONT)),
+        ])
+
+    assert "the auditor withdrew its opinion" in extract_pdf_text(page(b"/Empty Do /Body Do"))["text"]
+    with pytest.raises(PdfImportError, match="structure_invalid"):
+        extract_pdf_text(page(b"/Empty /Body Do"))
+
+
+def test_ordinary_operators_are_all_accepted():
+    content = (b"q 1 0 0 1 0 0 cm 0.5 w 0 J 0 j 10 M [3 2] 0 d /Perceptual ri 1 i "
+               b"0 0 m 10 10 l 1 2 3 4 5 6 c 1 2 3 4 v 1 2 3 4 y h 0 0 5 5 re S "
+               b"0 g 0 G 1 0 0 rg 1 0 0 RG 0 0 0 1 k 0 0 0 1 K /DeviceRGB cs /DeviceRGB CS "
+               b"1 0 0 sc 1 0 0 SC 1 0 0 scn 1 0 0 SCN n W* n Q "
+               b"/Span BMC /P << /MCID 0 >> BDC BT /F1 12 Tf 0 Tc 0 Tw 100 Tz 14 TL 0 Tr 0 Ts "
+               b"1 0 0 1 72 720 Tm (one) Tj T* [(t) -20 (wo)] TJ 0 -14 Td (three) ' "
+               b'0 0 (four) " 0 -14 TD (five) Tj ET EMC EMC')
+    text = extract_pdf_text(_one_page(content))["text"]
+    for word in ("one", "two", "three", "four", "five"):
+        assert word in text
+
+
+def _annotated(annotation, more=()):
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, _HELVETICA),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Annots [6 0 R] "
+            b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>"),
+        (5, _stream(_SUMMARY)),
+        (6, annotation),
+        *more,
+    ])
+
+
+_APPEARANCE = [(7, _stream(_CLAUSE, _FORM + _OWN_FONT))]
+_RECT = b"/Type /Annot /Rect [72 590 500 612] "
+
+
+def test_a_plain_link_is_not_a_reason_to_refuse():
+    link = b"<< " + _RECT + b"/Subtype /Link /A << /S /URI /URI (https://example.test/) >> >>"
+    assert "Summary: no material risks." in extract_pdf_text(_annotated(link))["text"]
+
+
+@pytest.mark.parametrize("annotation, more", [
+    (b"<< " + _RECT + b"/Subtype /FreeText /AP << /N 7 0 R >> >>", _APPEARANCE),
+    (b"<< " + _RECT + b"/Subtype /Stamp /AP << /N 7 0 R >> >>", _APPEARANCE),
+    (b"<< " + _RECT + b"/Subtype /Link /AP << /N 7 0 R >> >>", _APPEARANCE),
+    (b"<< " + _RECT + b"/Subtype /Widget /FT /Tx /T (clause) /V (the auditor withdrew) >>", ()),
+    (b"<< " + _RECT + b"/Subtype /FreeText /DA (/Helv 12 Tf) /Contents (the auditor withdrew) >>", ()),
+    (b"<< " + _RECT + b"/Subtype /Text /Contents (the auditor withdrew) >>", ()),
+])
+def test_text_drawn_over_the_page_by_an_annotation_is_refused(annotation, more):
+    with pytest.raises(PdfImportError, match="unread_content"):
+        extract_pdf_text(_annotated(annotation, more))
+
+
+def _with_resources(resources, content, more=(), fonts=b""):
+    return _hand_built([
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>"),
+        (2, b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>"),
+        (3, _HELVETICA),
+        (4, b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font "
+            b"<< /F1 3 0 R " + fonts + b">> " + resources + b" >> /Contents 5 0 R >>"),
+        (5, _stream(content)),
+        *more,
+    ])
+
+
+def test_a_plain_graphics_state_is_accepted():
+    data = _with_resources(b"/ExtGState << /GS1 << /Type /ExtGState /LW 2 /SMask /None >> >>",
+                           b"/GS1 gs " + _SUMMARY)
+    assert "Summary: no material risks." in extract_pdf_text(data)["text"]
+
+
+@pytest.mark.parametrize("resources, more", [
+    # A font set through `gs`, which pypdf ignores: the viewer showed 1000 and pypdf read 9000.
+    (b"/ExtGState << /GS1 << /Type /ExtGState /Font [3 0 R 12] >> >>", ()),
+    (b"/ExtGState << /GS1 6 0 R >>", [(6, b"<< /Type /ExtGState /Font [3 0 R 12] >>")]),
+    # A soft mask whose Form draws the clause.
+    (b"/ExtGState << /GS1 << /Type /ExtGState /SMask << /Type /Mask /S /Luminosity /G 7 0 R >> >> >>",
+     _APPEARANCE),
+    # A tiling pattern whose cell draws the clause.
+    (b"/Pattern << /P1 6 0 R >>",
+     [(6, _stream(_CLAUSE, b"/Type /Pattern /PatternType 1 /PaintType 1 /TilingType 1 "
+                           b"/BBox [0 0 612 792] /XStep 612 /YStep 792 " + _OWN_FONT))]),
+])
+def test_text_drawn_through_a_graphics_state_or_pattern_is_refused(resources, more):
+    with pytest.raises(PdfImportError, match="unread_content"):
+        extract_pdf_text(_with_resources(resources, b"/GS1 gs " + _SUMMARY, more))
+
+
+def test_a_type3_font_is_refused():
+    """Its glyphs are content streams: one "letter" can draw a sentence in another font."""
+    glyph = _stream(b"600 0 d0 " + _CLAUSE)
+    font = (b"<< /Type /Font /Subtype /Type3 /FontBBox [0 0 600 800] /FontMatrix [0.001 0 0 0.001 0 0] "
+            b"/CharProcs << /a 7 0 R >> /Encoding << /Type /Encoding /Differences [97 /a] >> "
+            b"/FirstChar 97 /LastChar 97 /Widths [600] " + _OWN_FONT + b">>")
+    content = _SUMMARY + b" BT /T3 12 Tf 72 600 Td (a) Tj ET"
+    with pytest.raises(PdfImportError, match="unread_content"):
+        extract_pdf_text(_with_resources(b"", content, [(6, font), (7, glyph)], fonts=b"/T3 6 0 R "))

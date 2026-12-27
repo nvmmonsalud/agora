@@ -25,6 +25,14 @@ _REFUSAL_REASONS = frozenset({
     # Threat model criteria 1, 3 and 4. Each names a mechanism, not a symptom.
     "image_content", "structure_invalid",
     "page_count_mismatch", "page_extraction_failed", "blank_page",
+    # A stream that stops before its own end: compressed data that does not reach its verified
+    # final block, or page content that ends inside a text object.
+    "stream_incomplete",
+    # A compression with no way to tell a finished stream from a cut one.
+    "unsupported_compression",
+    # Something a viewer draws that the importer does not read: an annotation or form field, a
+    # soft mask, a tiling pattern, a Type 3 glyph, a font set through a graphics state.
+    "unread_content",
 })
 
 # No parser diagnostic may propagate into application logging.
