@@ -25,7 +25,11 @@ def _study():
 
 
 class _Clock:
-    def __init__(self, *, step=1_000_000):
+    # One second per sample. The runner compares the executor's elapsed time, which is real,
+    # against the interval this clock reports, and refuses a result that took longer than its
+    # interval. At a millisecond per sample a policy's interval was about 158 ms, so a run with
+    # slow disk syncs exceeded it and the test saw "stopped" with a timing error.
+    def __init__(self, *, step=1_000_000_000):
         self.value = 10_000_000_000
         self.step = step
         self.utc = 0

@@ -213,3 +213,26 @@ object the validator never parsed; the validator itself still accepts the TAB.
 **Still open.** The worker is resource-limited but is not a sandbox: it runs as the same user
 with the same filesystem and network. Inline images inside Type 3 glyph procedures, tiling
 patterns and appearance streams without `/Subtype /Form` are not inspected.
+
+## Re-check (2026-12-26): a damaged stream is still partly read
+
+Issue #35 was re-checked before closing it, and it stays open. One page of thirty text lines
+was damaged in 81 ways and imported through the public `extract_pdf_text`. **Sixteen came
+back with some of the lines and were reported as success**; 50 were refused and 15 were
+complete.
+
+- *Flate cut short between flush points:* 15, 18, 21 and 28 of 30 lines.
+- *A single flipped bit in a Flate stream:* 23, 27 and 29 of 30 lines, and once none.
+- *An uncompressed content stream cut inside its text object:* 8, 18 and 27 of 30 lines.
+
+The parser's decompressor returns whatever it decoded when a stream simply ends, without an
+error and without a warning, so neither the emptiness check nor the warning refusal added on
+2026-12-16 sees it. "What done looks like" above is therefore still not true.
+
+Two guards were tried in the worker and then removed again, as a measurement and not a fix:
+replacing the parser's decompress function with one that requires the zlib stream to reach
+its end, and requiring every content stream's `BT`/`ET` operators to balance. With both, none
+of the 81 inputs was partly read (74 refused, 7 complete) and 108 of the 109 PDF cases
+passed; the one failure expected the reason `blank_page` where the new refusal comes first.
+This is recorded as a direction for separately scoped work with its own acceptance check, as
+the issue asks. It is not implemented.
