@@ -236,3 +236,78 @@ of the 81 inputs was partly read (74 refused, 7 complete) and 108 of the 109 PDF
 passed; the one failure expected the reason `blank_page` where the new refusal comes first.
 This is recorded as a direction for separately scoped work with its own acceptance check, as
 the issue asks. It is not implemented.
+
+## Hardening (2026-12-27): what two independent passes found, and what is still not true
+
+The two guards measured on 2026-12-26 are now implemented, and the work was then attacked
+twice by reviewers who did not write it. **Both passes failed it.** Everything they confirmed
+that has a structural rule is closed below; the property in "What done looks like" is still
+not established, and issue #35 stays open.
+
+**Damaged streams (the 2026-12-26 finding).** A matrix of 100 damaged inputs, kept as a
+test, went from 21 partly read to none (91 refused, 9 read whole).
+
+- Every Flate decode goes through a decompressor that must reach the zlib stream's verified
+  end (`stream_incomplete`). It replaces the parser's own function for the length of an
+  extraction, so there is no filter spelling to enumerate.
+- A content stream's `BT`/`ET` operators must balance (`stream_incomplete`).
+- LZW streams are refused (`unsupported_compression`). LZW has no checksum and the parser
+  treats running out of data as the end marker: a cut stream came back as 5 of 30 lines.
+- A refusal raised inside the parser is recorded and re-checked after construction and after
+  each page, so a parser that swallows the exception still refuses.
+
+**First independent pass: four crafted documents a viewer read whole.** Poppler showed the
+clause in each; the importer reported success without it.
+
+- A Form with no font resources of its own: a viewer falls back to the page's, the parser
+  returns nothing. Content may now use only fonts and Forms in its own resources, and may
+  show text only after selecting a font in the same stream.
+- Two filters with one `/DecodeParms` entry: the parser pairs the lists and stops at the
+  shorter. Filters and parameters must line up one to one.
+- A Form filed under the key `/Prev`, `/Parent` or `/Length`: the object walk skipped those
+  keys. It follows every key now.
+- A page of an unexpected `/Type` plus a filler page so the total matched `/Count`. The page
+  tree is walked independently: each node is a `/Page` or a `/Pages` with `/Kids`, names its
+  lister as `/Parent`, appears once, and every `/Count` is true.
+
+**Second independent pass: seven more.**
+
+- Surplus operands (`0 (clause) Tj`, `/Empty /Body Do`): a viewer reads the operands nearest
+  the operator, the parser the first. An operator followed by NUL is unknown to the parser
+  and skipped. Content operators are now an allowlist with exact operands.
+- Text in annotation appearances and form fields. A page may carry only plain links
+  (`unread_content`).
+- A soft mask whose Form draws text, a font set through `gs` (the viewer showed 1000 where
+  the parser read 9000), a tiling pattern cell and a Type 3 glyph procedure are refused
+  (`unread_content`).
+- Byte 0xAD in a WinAnsi font is drawn as a hyphen and decoded as U+00AD, which the
+  hidden-character strip added on 2026-12-16 removed: "-5,000" imported as "5,000". It is
+  kept as a visible hyphen. This one needed no malice and was introduced by that strip.
+
+Each rule has a test, and each test was checked by removing the rule and watching it fail.
+
+**The trades.** These documents are now refused although a viewer reads them: any LZW
+stream; a Flate stream without a valid checksum; a producer that leaves `BT` unclosed; a Form
+that relies on the page's fonts; Type 3 fonts; tiling patterns; soft masks; any annotation
+except a plain link, which includes comments, stamps and fillable form fields.
+
+**Not closed, and why this is not "done".**
+
+- *The text layer is trusted.* A `/ToUnicode` map can send a glyph to nothing, to a space or
+  to a different digit. The page shows one thing and every text extractor reads another.
+  No rule in this module can see that; only rendering the page can.
+- *Checksum-less streams.* A flipped byte in an uncompressed, ASCIIHex, ASCII85 or
+  RunLength stream that leaves it parseable is not detectable.
+- *Untested ground.* The second pass was cut short. Text order and layout, predictors,
+  ASCIIHex/ASCII85/RunLength edge cases, resource inheritance across several ancestors,
+  validator-versus-parser disagreement on object streams and incremental updates, and
+  silent limits inside the parser were not attacked. Comments, string escapes and `#` names
+  in content were only partly attacked. An unbalanced `q` and an Adobe-Japan1 CID font are
+  suspected and not reproduced.
+- *The pattern.* Ten review passes on this module have each found a new way for the parser
+  and a viewer to disagree. More rules of this kind narrow the gap and do not close it. The
+  two ways to close it are a second, independent reading of each page that must agree with
+  the first (a rendering engine's text, which also narrows the `/ToUnicode` case only if it
+  is compared with the drawn glyphs), or a narrower claim: that an import is the document's
+  text layer as one parser reads it, shown to the operator for review, and not a statement
+  of what the page displays. That choice is the owner's.
