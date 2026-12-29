@@ -184,3 +184,25 @@ that claim; the threat model says so. That is the owner's decision and is not ta
 Finding 2 strains even the narrowed claim. A text layer of control codes is not text, and an
 import that drops it in silence tells the operator nothing. Whether to refuse such a page, as
 an ordinary defect fix outside the review cycle, is a separate question for the owner.
+
+## Follow-up, the same day: findings 1 and 2 fixed as defects
+
+The owner asked for the two confirmed defects to be fixed before the claim is narrowed, as
+ordinary bug fixes and not as a fourth attempt at the review. The verdict above stands. The
+fixes have had no independent pass and none is planned.
+
+- **Finding 1.** The structure validator refuses a NUL between tokens. It is white space to a
+  viewer and part of a name to pypdf, and no producer needs it there. A NUL inside a string
+  or a stream is data and is untouched. This closes the byte on every key, including the ones
+  the record says to assume open.
+- **Finding 2.** A page whose text reads as control codes (anything in C0 or C1 except tab,
+  line feed and carriage return) is refused as `unread_content` in the first worker. They used
+  to be stripped. This also refuses the corpus case `tu_all_control`, which had been a listed
+  gap, and `std_enc_c1`, which had imported: undefined codes of the standard encoding.
+- **Finding 3 is not fixed.** Neither are the variants of finding 2 whose codes read as
+  printable or private-use characters. Both readers agree on the wrong text, it is visible in
+  the preview, and nothing here can tell it is wrong.
+- **Checked afterwards:** all 318 documents of the pass were run again. Eight that had been
+  partial reads are refused: the two NUL documents and six font documents whose codes read as
+  control codes. None of the 119 that had imported whole is refused now. `tests/test_pdf_third_pass.py` holds the regression tests,
+  with the reviewer's own font document.

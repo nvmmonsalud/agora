@@ -1335,12 +1335,22 @@ def test_the_parent_checks_each_part_of_a_worker_reply(monkeypatch, reply):
         extract_pdf_text(b"%PDF-forged\n")
 
 
-def test_control_characters_are_stripped_in_the_worker_not_refused_by_the_parent():
-    """`test_extracted_text_contains_no_control_characters` used a fixture that had none."""
-    result = extract_pdf_text(_mapped_document(
-        {1: "\x00", 2: "\x1b", 3: "\x85", 4: "\x0c", 5: "\x7f"},
-        b"BT /F1 12 Tf 72 700 Td (a\x01b\x02c\x03d\x04e\x05f) Tj ET"))
-    assert result["text"] == "[page 1]\nabcdef\n"
+@pytest.mark.parametrize("control", ["\x00", "\x1b", "\x85", "\x0c", "\x7f"])
+def test_text_that_reads_as_a_control_code_is_refused_in_the_worker(control):
+    """These were stripped, and this test once asserted `abcdef` came back.
+
+    The third independent pass showed what the strip costs: a glyph the page draws whose code
+    reads as a control character vanished from an import both readers agreed on. A code that
+    maps to no character is now a refusal, and the worker is still where it happens.
+    """
+    with pytest.raises(PdfImportError, match="unread_content"):
+        extract_pdf_text(_mapped_document({1: control}, b"BT /F1 12 Tf 72 700 Td (a\x01b) Tj ET"))
+
+
+@pytest.mark.parametrize("layout", ["\t", "\r", "\n"])
+def test_text_that_reads_as_a_tab_or_a_line_end_is_layout_and_is_kept(layout):
+    result = extract_pdf_text(_mapped_document({1: layout}, b"BT /F1 12 Tf 72 700 Td (a\x01b) Tj ET"))
+    assert "".join(result["text"].split()) == "[page1]ab"
 
 
 def test_the_worker_is_run_with_a_deadline_and_a_timeout_is_a_refusal(monkeypatch):

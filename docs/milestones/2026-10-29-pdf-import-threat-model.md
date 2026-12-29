@@ -318,7 +318,10 @@ except a plain link, which includes comments, stamps and fillable form fields.
 and scoped it. Its first two steps are built. The third, a complete independent pass, was run
 on this code and failed (`docs/reviews/2026-12-29-pdf-import-third-pass.md`): a NUL after a
 dictionary key hides an annotation from pypdf, and a subset font with no `/ToUnicode` imports
-as nothing. Neither is fixed. Issue #35 is open.
+as nothing. Both were then fixed as ordinary defects, at the owner's request and without a
+further pass: a NUL between tokens is refused by the validator, and a page whose text reads
+as control codes is refused as `unread_content`. The pass still failed, and issue #35 is open
+until the owner decides what the importer claims.
 
 **What was added.** After the validator and the pypdf worker accept a document, a second
 worker reads the same bytes with PDFium and returns each page's text. The parent compares

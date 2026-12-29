@@ -53,7 +53,6 @@ READ_WHOLE = frozenset({
     'review 2: diff_digit_drop',
     'review 2: diff_digit_drop_zero',
     'review 2: winansi_c1_punct',
-    'review 2: std_enc_c1',
     'review 2: macroman_hi',
     'review 2: pdfdoc_enc_std_hi',
     'review 2: winansi_AD_minus',
@@ -71,6 +70,10 @@ READ_WHOLE = frozenset({
     'review 2: font_zapf',
 })
 
+# Two cases left these lists on 2026-12-29, when text that reads as control codes became a
+# refusal: `tu_all_control` was a gap here, and `std_enc_c1` (undefined codes of the standard
+# encoding, which a viewer draws as nothing) was read whole. Both are refused now.
+#
 # Outside the property, by the plan of 2026-12-29: the page draws the clause and the font's
 # /ToUnicode map says something else, so every text extractor reads what the map says. Listed
 # so that each stays a known, asserted gap and cannot become a silent one.
@@ -78,7 +81,6 @@ TEXT_LAYER_GAPS = frozenset({
     'review 2: tu_all_space',
     'review 2: tu_all_zwsp_Cf',
     'review 2: tu_all_nonchar',
-    'review 2: tu_all_control',
     'review 2: tu_all_softhyphen',
     'review 2: tu_digit_swap',
 })

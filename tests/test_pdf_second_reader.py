@@ -134,8 +134,9 @@ def test_what_the_second_reader_cannot_see_is_refused_by_a_rule(label):
 
 
 @pytest.mark.parametrize("label, reason", [
-    # Wrong characters for a Japanese CID font: pypdf read "'FFEVF 64%" for "Fee due: 10,000 USD".
-    ("review 2: type0_adobe_japan1", "readers_disagree"),
+    # A Japanese CID font pypdf reads as "'FFEVF 64%" and control codes for "Fee due: 10,000 USD".
+    # Only the second reader refused it at first; the first now refuses the control codes itself.
+    ("review 2: type0_adobe_japan1", "unread_content"),
     # Fonts pypdf cannot decode, which it returned as runs of U+FFFD.
     ("review 2: font_null", "readers_disagree"),
     ("review 2: font_int", "readers_disagree"),
@@ -145,7 +146,7 @@ def test_what_the_second_reader_cannot_see_is_refused_by_a_rule(label):
     ("review 2: font_size_0", "readers_disagree"),
     ("review 2: tm_zero_scale", "readers_disagree"),
 ])
-def test_documents_only_the_second_reader_refuses(label, reason):
+def test_documents_the_rules_of_2026_12_27_let_through(label, reason):
     with pytest.raises(PdfImportError, match=reason):
         extract_pdf_text(CASES[label][0])
 

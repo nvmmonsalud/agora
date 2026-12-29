@@ -32,7 +32,8 @@ _REFUSAL_REASONS = frozenset({
     # A compression with no way to tell a finished stream from a cut one.
     "unsupported_compression",
     # Something a viewer draws that the importer does not read: an annotation or form field, a
-    # soft mask, a tiling pattern, a Type 3 glyph, a font set through a graphics state.
+    # soft mask, a tiling pattern, a Type 3 glyph, a font set through a graphics state, or text
+    # whose character codes map to no character.
     "unread_content",
 })
 
