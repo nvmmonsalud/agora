@@ -311,3 +311,52 @@ except a plain link, which includes comments, stamps and fillable form fields.
   is compared with the drawn glyphs), or a narrower claim: that an import is the document's
   text layer as one parser reads it, shown to the operator for review, and not a statement
   of what the page displays. That choice is the owner's.
+
+## A second reader (2026-12-29)
+
+`docs/plans/2026-12-29-pdf-second-reader.md` measured the idea at the end of the last section
+and scoped it. Its first two steps are built. The third, a complete independent pass, has not
+been run, so nothing here changes the status of issue #35.
+
+**What was added.** After the validator and the pypdf worker accept a document, a second
+worker reads the same bytes with PDFium and returns each page's text. The parent compares
+the two page by page, as multisets of visible characters after NFKC, and refuses a difference
+as `readers_disagree` and a second reader that fails as `second_reader_failed`. The text an
+import returns is still pypdf's.
+
+**What it is worth, measured in the tests.** Both reviewers' reproductions are now a
+permanent corpus of 166 documents (`tests/pdf_corpus.py`), each labelled with the text a
+viewer shows. With every rule of the first worker taken away, pypdf alone loses text in 67
+of them.
+
+- The second reader refuses 41 of those 67 with no rule written for any of them.
+- It reads 20 exactly as pypdf does and cannot object: eight cut streams, a page-tree node
+  both readers skip, seven annotations, two soft masks, a tiling pattern and a Type 3 glyph.
+  A rule from #54 is the only thing refusing each, and a test says so for each.
+- The last 6 are `/ToUnicode` maps that say something other than what the page draws. Both
+  readers believe the map. They import with text missing, and are listed in the corpus test
+  as asserted gaps and not as passes.
+
+It also refuses eight documents the first worker accepted: a Japanese CID font pypdf decoded
+as `'FFEVF 64%` for `Fee due: 10,000 USD`, two fonts pypdf returned as U+FFFD, an empty
+`/ToUnicode` map, text the page hides at size zero or under a zero matrix, and two fonts
+with broken width tables.
+
+**The trades.**
+
+- *Native code on hostile input.* PDFium is C++. It runs only on bytes both earlier stages
+  accepted, in its own process, with an empty environment, the first worker's memory and CPU
+  limits, no core dump and no permission to write a file. The process is still not a
+  sandbox: same user, same files, same network.
+- *An advisory the audit cannot see.* `pip-audit` checks `pypdfium2` the package. A PDFium
+  fix reaches this repository only when a new wheel is pinned.
+- *Overprinted text is refused.* PDFium keeps one copy of text drawn twice in one place, the
+  old way of faking bold, and pypdf keeps two. Nothing is lost by pypdf's reading, and the
+  document is refused anyway. Comparing one way only, refusing when PDFium holds something
+  pypdf lacks, would accept it; it would also accept hidden text and ask less of a forger.
+  The stricter comparison was kept and the cost has a test.
+- *Order is not compared.* Text both readers hold in a different order compares equal.
+
+**Ordinary documents.** Four pages printed by Chromium import whole in the browser suite.
+Nine were measured by hand, Japanese among them: all seven under the size limit imported.
+That is a small sample of one producer.

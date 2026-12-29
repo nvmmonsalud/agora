@@ -1281,22 +1281,36 @@ def test_text_that_only_mentions_a_page_is_left_alone():
     assert result["text"] == "[page 1]\nsee [page 2] for details\n[pages 2-3]\npage 2\n"
 
 
-def _forged_reply(monkeypatch, payload_bytes, **reply):
-    """Make the worker answer with `reply`, completed with consistent digests unless given."""
+def _forged_reply(monkeypatch, payload_bytes, second_pages=("fabricated text",), **reply):
+    """Make the worker answer with `reply`, completed with consistent digests unless given.
+
+    The second reader answers with `second_pages`, which by default agrees with the forged text.
+    """
     text = reply.setdefault("text", "[page 1]\nfabricated text\n")
     reply.setdefault("page_count", 1)
     reply.setdefault("page_lines", [0])
     reply.setdefault("sha256", hashlib.sha256(payload_bytes).hexdigest())
     reply.setdefault("text_sha256", hashlib.sha256(text.encode("utf-8")).hexdigest())
-    monkeypatch.setattr(
-        subprocess, "run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, json.dumps(reply).encode()))
+    second = {"pages": list(second_pages), "sha256": hashlib.sha256(payload_bytes).hexdigest()}
+
+    def run(command, *_args, **_kwargs):
+        answer = second if "agora.pdf_second_worker" in command else reply
+        return subprocess.CompletedProcess([], 0, json.dumps(answer).encode())
+
+    monkeypatch.setattr(subprocess, "run", run)
 
 
 def test_a_well_formed_worker_reply_is_accepted(monkeypatch):
     """The control for the refusals below: without it they would pass on any reply at all."""
     _forged_reply(monkeypatch, b"%PDF-forged\n")
     assert extract_pdf_text(b"%PDF-forged\n")["text"] == "[page 1]\nfabricated text\n"
+
+
+def test_a_well_formed_reply_the_second_reader_does_not_confirm_is_refused(monkeypatch):
+    """A first worker that invents text is no longer believed on its own word."""
+    _forged_reply(monkeypatch, b"%PDF-forged\n", second_pages=("what the document says",))
+    with pytest.raises(PdfImportError, match="readers_disagree"):
+        extract_pdf_text(b"%PDF-forged\n")
 
 
 @pytest.mark.parametrize("reply", [

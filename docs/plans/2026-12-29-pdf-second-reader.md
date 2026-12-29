@@ -1,7 +1,9 @@
 # A second reader for PDF import (issue #35)
 
-Status: **plan only.** No code, no dependency and no test changes here. It was written
-against `main` at `39a8dcd`, after the hardening in #54. It scopes the idea recorded at the
+Status: **steps 1 and 2 are built**, in the change that carries this plan; the owner chose
+PDFium on 2026-12-29. Step 3, the complete independent pass, has not been run, and the issue
+is still open. What follows is the plan as written before the work, against `main` at
+`39a8dcd`, after the hardening in #54. It scopes the idea recorded at the
 end of `docs/milestones/2026-10-29-pdf-import-threat-model.md`: read each document with a
 second, independent parser and refuse when the two disagree.
 
