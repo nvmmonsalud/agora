@@ -6,6 +6,8 @@ of rules against a review: the pass failed and stays failed.
 
 import base64
 import hashlib
+from pathlib import Path
+import re
 
 import pytest
 
@@ -73,54 +75,25 @@ def test_a_nul_inside_a_string_is_data_and_is_accepted():
 
 
 # Finding 2, the reviewer's own document: a page that draws the clause with an embedded TrueType
-# subset whose character codes are 0x01 to 0x15 and which has no /ToUnicode map.
-_SUBSET_FONT_NO_TEXT_MAP = base64.b64decode(
-    "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5"
-    "cGUgL1BhZ2VzIC9LaWRzIFs0IDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL0ZvbnQgL1N1YnR5"
-    "cGUgL1R5cGUxIC9CYXNlRm9udCAvSGVsdmV0aWNhID4+CmVuZG9iago0IDAgb2JqCjw8IC9UeXBlIC9QYWdlIC9QYXJlbnQg"
-    "MiAwIFIgL01lZGlhQm94IFswIDAgNjEyIDc5Ml0gL1Jlc291cmNlcyA8PCAvRm9udCA8PCAvRjEgMyAwIFIgL0YyIDYgMCBS"
-    "ID4+ID4+IC9Db250ZW50cyA1IDAgUiA+PgplbmRvYmoKNSAwIG9iago8PCAvTGVuZ3RoIDE3NiA+PgpzdHJlYW0KQlQgL0Yx"
-    "IDEyIFRmIDcyIDcyMCBUZCAoU3VtbWFyeTogbm8gbWF0ZXJpYWwgcmlza3MuKSBUaiBFVApCVCAvRjIgMTIgVGYgNzIgNjAw"
-    "IFRkIDwwNTBCMDYxMjEwMDgwMTAzMDQwMTExMDkwODAxMDYxMjA3MEExMTBEMEYwMTEzMEExMTA5MDcwRjA4MTMwMTBBMTEx"
-    "MDAxMEQwRTBBMEMwQTBEMEMwMj4gVGogRVQKZW5kc3RyZWFtCmVuZG9iago2IDAgb2JqCjw8IC9UeXBlIC9Gb250IC9TdWJ0"
-    "eXBlIC9UcnVlVHlwZSAvQmFzZUZvbnQgL0FBQUFBQStEZWphVnVTYW5zIC9GaXJzdENoYXIgMSAvTGFzdENoYXIgMTkgL1dp"
-    "ZHRocyBbMzE4IDMxOCA2MzYgMzM3IDY5OCA2MTMgNjM1IDYxNSA2MzQgMjc4IDI3OCA2MzQgNjEyIDYzNSA0MTEgNTIxIDM5"
-    "MiA2MzQgODE4XSAvRm9udERlc2NyaXB0b3IgNyAwIFIgPj4KZW5kb2JqCjcgMCBvYmoKPDwgL1R5cGUgL0ZvbnREZXNjcmlw"
-    "dG9yIC9Gb250TmFtZSAvQUFBQUFBK0RlamFWdVNhbnMgL0ZsYWdzIDQgL0ZvbnRCQm94IFstMTAyMSAtNDYzIDE3OTMgMTIz"
-    "Ml0gL0l0YWxpY0FuZ2xlIDAgL0FzY2VudCA5MjggL0Rlc2NlbnQgLTIzNiAvQ2FwSGVpZ2h0IDcyOSAvU3RlbVYgODAgL0Zv"
-    "bnRGaWxlMiA4IDAgUiA+PgplbmRvYmoKOCAwIG9iago8PCAvRmlsdGVyIC9GbGF0ZURlY29kZSAvTGVuZ3RoMSAxOTY4IC9M"
-    "ZW5ndGggMTMxNyA+PgpzdHJlYW0KeNrlVf9PU1cUP/d9K6JWHn3FLTq1PLV+ZUtLAZ1ToibzW4xmhAyyIOVLJUyCBM10JXOQ"
-    "+YWwxAUFv8S0xOBooDbBEVeINqLGYnBfCUbCFo1GOzOc1W1hCr3dua8VXfbD/oDd1/PePbf3nvM553PuvUAAQAfZwMFbxRX2"
-    "nZashdk4UgNAkrfv2OsY3bW2CftfAIhQVmovMedt2gIgoQ4ZZTgw1a2rRb0P9bllFbv25MxJxL40gvqWHZXFdoClenSwAvWc"
-    "CvuenUKtVIU6Wz8HhQDzDzAFuxLTOV4QJV3CpMTJU6bqpyXJyQb4fzUCw/jyAQUeINNqVIcHBihl4x4AoUwcBMyTwWQkKjF5"
-    "+EuRuwOERqziYO7zWnGxZoGDME6/IqhoQRezIaOEBwaYJUGlmpfq6D3RLIbhdVSMaUSdA3ISmCwZmUb9hJIimh2huijQMEki"
-    "UBdylD/6jJ6lH5MD5L0Dj8SiwW0FNEhv0SEaLNg2sG4dcZPtpIy439VQOKP3hKWCExJhHvpIlYxKitWS8Q7JlFUb+kidb0vP"
-    "sJps6fPVVElnW0mslhQucNtbW3mi2+9fdeGQtz8yRri2Y4Xnc0oD+b+HOavDWVQ91LVwU6S23WHvPX3xUvK+hrS0drN5nPmr"
-    "Qn/5kgJJMBP9yda4Gw5DQdNE8x7zxp/2+5d31vRHIdpf0xkJtjU2ejyNjW38ea7g2YinxE7WkgR81tqpsT8U6keJ29+H8Sgw"
-    "g+XMNAsRv5IuqwV0mEeMRdg3fm7KN1+XB4uKv/+Q/kGDZOH4XaLzc2cOnezWcwX5gWB6um/REpJFEomBrKE/Xz3W5XMxVnqQ"
-    "4xKMwcAiUGUNrRE7VlnLj1Dir6lp8nZ3r/5qd+81rjXyAedyuwKtkYOSEnGVljxmeejFtXvRhsa+wSpr7Pf6sQmFYy2S8lDj"
-    "/+UsbQ7+LynPRiYwYJz/wmD8DwxCoY9BiGVqN1qYDNNfYR5zb7awTKmp7M1VH/V2NB3xeo+ESTL9LfyEPiYyfzt0/Xrol77g"
-    "w1O0j47QR5i8ZZgjhWRpNdVDc4VWtKxxPG8CFNrjsKBIDKvmjVR3dy/vdN6AaPSGs5PLQo7bmHgiPimxvcROL9C/8LlgJ7++"
-    "oBji0fMb0IOMikbnK6FP5zfMXr/kVBta7tlvSJvJdyXL/YHIOQzcUSyK2vrK6D0+iOvN8X2l4ZlNZhGjIiFEs00rG8zFm2ie"
-    "7QBLCt+w2ZNfX190dNXVM6O38q/scFyz131e2pHdcfzOt44uYZVvwYKcnOz1Jv2iE/WnzqtqwGbL27pxy7xpc5vqXN5Z8XMj"
-    "ExP0VHTFeDMZTbKS8jYxsn2GO8Eqk4+Ik+7fWH3x4uDpgwdFF718ONJSv/mk+0eu8DBZGTs5fMjc+xr3CtYFll2MuYnNNJ/4"
-    "GPtn/f41nbt7+8h3pIf7MmJ3uwOtnHOsxesoDvMeDU0u3gI2oZCd7AbrDMJ+RJ1M1Fz/g/tDD+776fDQk6dDQuF4M1/OZKyF"
-    "bx4vB+0+4Ar8DM62aSv+hNkJWnh3nv+w7MV39Ob4Jn3epJ9QTUDMJB4/6CroGwB6Onrz+VZ9Xnz8ZVMEZrpBk2FxOni4cxAW"
-    "m6FaCIFTVKBKGIEqMRl6uGXQy4T1hfs4pkAPvwH7i6GSVyETx31SA4vwH+01lNUoDhS8A1nFkuMo7HDCO5XDce5TlMtYYVi9"
-    "/CcoAdxrOE/A+1a4xu5YDbXC58BiKMPccVjpJzBKEIxcCn6FvwENaunsCmVuZHN0cmVhbQplbmRvYmoKeHJlZgowIDkKMDAw"
-    "MDAwMDAwMCA2NTUzNSBmIAowMDAwMDAwMDA5IDAwMDAwIG4gCjAwMDAwMDAwNTggMDAwMDAgbiAKMDAwMDAwMDExNSAwMDAw"
-    "MCBuIAowMDAwMDAwMTg1IDAwMDAwIG4gCjAwMDAwMDAzMjEgMDAwMDAgbiAKMDAwMDAwMDU0OCAwMDAwMCBuIAowMDAwMDAw"
-    "NzYzIDAwMDAwIG4gCjAwMDAwMDA5NjAgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA5IC9Sb290IDEgMCBSID4+CnN0YXJ0"
-    "eHJlZgoyMzY0CiUlRU9GCg=="
-)
+# subset whose character codes are 0x01 to 0x15 and which has no /ToUnicode map. The review
+# record carries it, with its digest, so that the finding can be rebuilt; it is read from there.
+_RECORD = Path(__file__).resolve().parents[1] / "docs/reviews/2026-12-29-pdf-import-third-pass.md"
+
+
+def _recorded_document():
+    record = _RECORD.read_text(encoding="utf-8")
+    block = re.search(r"base64:\n\n```\n(.*?)\n```", record, re.DOTALL).group(1)
+    document = base64.b64decode("".join(block.split()))
+    assert hashlib.sha256(document).hexdigest() in record, "the record's document and digest must agree"
+    return document
 
 
 def test_the_reviewers_subset_font_document_is_refused():
     """Both readers returned control codes, both were stripped, and the clause was gone."""
-    assert hashlib.sha256(_SUBSET_FONT_NO_TEXT_MAP).hexdigest() == (
-        "9acd77b4ca0dc3b6e6c6e96a18aa680024ca0b495aca7c3fd2e30549b4e37916")
+    document = _recorded_document()
+    assert document.startswith(b"%PDF-") and b"/FontFile2" in document and b"/ToUnicode" not in document
     with pytest.raises(PdfImportError, match="unread_content"):
-        extract_pdf_text(_SUBSET_FONT_NO_TEXT_MAP)
+        extract_pdf_text(document)
 
 
 def _second_font(font, shown, more=()):
