@@ -315,8 +315,10 @@ except a plain link, which includes comments, stamps and fillable form fields.
 ## A second reader (2026-12-29)
 
 `docs/plans/2026-12-29-pdf-second-reader.md` measured the idea at the end of the last section
-and scoped it. Its first two steps are built. The third, a complete independent pass, has not
-been run, so nothing here changes the status of issue #35.
+and scoped it. Its first two steps are built. The third, a complete independent pass, was run
+on this code and failed (`docs/reviews/2026-12-29-pdf-import-third-pass.md`): a NUL after a
+dictionary key hides an annotation from pypdf, and a subset font with no `/ToUnicode` imports
+as nothing. Neither is fixed. Issue #35 is open.
 
 **What was added.** After the validator and the pypdf worker accept a document, a second
 worker reads the same bytes with PDFium and returns each page's text. The parent compares

@@ -1,8 +1,9 @@
 # A second reader for PDF import (issue #35)
 
 Status: **steps 1 and 2 are built**, in the change that carries this plan; the owner chose
-PDFium on 2026-12-29. Step 3, the complete independent pass, has not been run, and the issue
-is still open. What follows is the plan as written before the work, against `main` at
+PDFium on 2026-12-29. Step 3, the complete independent pass, was run the same day on commit
+`7254049` and **failed**: `docs/reviews/2026-12-29-pdf-import-third-pass.md`. The issue is
+still open, and "If the third pass fails" below is now the owner's decision to take. What follows is the plan as written before the work, against `main` at
 `39a8dcd`, after the hardening in #54. It scopes the idea recorded at the
 end of `docs/milestones/2026-10-29-pdf-import-threat-model.md`: read each document with a
 second, independent parser and refuse when the two disagree.
