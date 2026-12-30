@@ -1281,22 +1281,36 @@ def test_text_that_only_mentions_a_page_is_left_alone():
     assert result["text"] == "[page 1]\nsee [page 2] for details\n[pages 2-3]\npage 2\n"
 
 
-def _forged_reply(monkeypatch, payload_bytes, **reply):
-    """Make the worker answer with `reply`, completed with consistent digests unless given."""
+def _forged_reply(monkeypatch, payload_bytes, second_pages=("fabricated text",), **reply):
+    """Make the worker answer with `reply`, completed with consistent digests unless given.
+
+    The second reader answers with `second_pages`, which by default agrees with the forged text.
+    """
     text = reply.setdefault("text", "[page 1]\nfabricated text\n")
     reply.setdefault("page_count", 1)
     reply.setdefault("page_lines", [0])
     reply.setdefault("sha256", hashlib.sha256(payload_bytes).hexdigest())
     reply.setdefault("text_sha256", hashlib.sha256(text.encode("utf-8")).hexdigest())
-    monkeypatch.setattr(
-        subprocess, "run",
-        lambda *_args, **_kwargs: subprocess.CompletedProcess([], 0, json.dumps(reply).encode()))
+    second = {"pages": list(second_pages), "sha256": hashlib.sha256(payload_bytes).hexdigest()}
+
+    def run(command, *_args, **_kwargs):
+        answer = second if "agora.pdf_second_worker" in command else reply
+        return subprocess.CompletedProcess([], 0, json.dumps(answer).encode())
+
+    monkeypatch.setattr(subprocess, "run", run)
 
 
 def test_a_well_formed_worker_reply_is_accepted(monkeypatch):
     """The control for the refusals below: without it they would pass on any reply at all."""
     _forged_reply(monkeypatch, b"%PDF-forged\n")
     assert extract_pdf_text(b"%PDF-forged\n")["text"] == "[page 1]\nfabricated text\n"
+
+
+def test_a_well_formed_reply_the_second_reader_does_not_confirm_is_refused(monkeypatch):
+    """A first worker that invents text is no longer believed on its own word."""
+    _forged_reply(monkeypatch, b"%PDF-forged\n", second_pages=("what the document says",))
+    with pytest.raises(PdfImportError, match="readers_disagree"):
+        extract_pdf_text(b"%PDF-forged\n")
 
 
 @pytest.mark.parametrize("reply", [
@@ -1321,12 +1335,22 @@ def test_the_parent_checks_each_part_of_a_worker_reply(monkeypatch, reply):
         extract_pdf_text(b"%PDF-forged\n")
 
 
-def test_control_characters_are_stripped_in_the_worker_not_refused_by_the_parent():
-    """`test_extracted_text_contains_no_control_characters` used a fixture that had none."""
-    result = extract_pdf_text(_mapped_document(
-        {1: "\x00", 2: "\x1b", 3: "\x85", 4: "\x0c", 5: "\x7f"},
-        b"BT /F1 12 Tf 72 700 Td (a\x01b\x02c\x03d\x04e\x05f) Tj ET"))
-    assert result["text"] == "[page 1]\nabcdef\n"
+@pytest.mark.parametrize("control", ["\x00", "\x1b", "\x85", "\x0c", "\x7f"])
+def test_text_that_reads_as_a_control_code_is_refused_in_the_worker(control):
+    """These were stripped, and this test once asserted `abcdef` came back.
+
+    The third independent pass showed what the strip costs: a glyph the page draws whose code
+    reads as a control character vanished from an import both readers agreed on. A code that
+    maps to no character is now a refusal, and the worker is still where it happens.
+    """
+    with pytest.raises(PdfImportError, match="unread_content"):
+        extract_pdf_text(_mapped_document({1: control}, b"BT /F1 12 Tf 72 700 Td (a\x01b) Tj ET"))
+
+
+@pytest.mark.parametrize("layout", ["\t", "\r", "\n"])
+def test_text_that_reads_as_a_tab_or_a_line_end_is_layout_and_is_kept(layout):
+    result = extract_pdf_text(_mapped_document({1: layout}, b"BT /F1 12 Tf 72 700 Td (a\x01b) Tj ET"))
+    assert "".join(result["text"].split()) == "[page1]ab"
 
 
 def test_the_worker_is_run_with_a_deadline_and_a_timeout_is_a_refusal(monkeypatch):

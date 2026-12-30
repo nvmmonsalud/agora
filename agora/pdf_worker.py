@@ -68,6 +68,12 @@ def _is_visible(text):
     return any(character.isprintable() and not character.isspace() for character in text)
 
 
+# A character code no reader could turn into a character. An embedded subset font with no
+# /ToUnicode map gives these: the page draws the clause and every extractor returns its glyph
+# numbers, which are control codes. They used to be stripped, so the clause vanished from an
+# import that both readers agreed on. Tab, line feed and carriage return are layout.
+_UNREADABLE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
+
 # A body line a reader or a model would take for this importer's own "[page N]" marker.
 _MARKER_LIKE = re.compile(r"\s*\[\s*page\s+[0-9]+\s*\]", re.IGNORECASE)
 
@@ -575,6 +581,8 @@ def _extract_recorded(data, recorder):
         if text is None or recorder.fired or recorder.refusal:
             # "Some text, reported as success" is the outcome this importer exists to prevent.
             raise PdfImportError(recorder.reason("page_extraction_failed"))
+        if _UNREADABLE.search(text):
+            raise PdfImportError("unread_content")
         # Bound the raw text too, before making normalized copies of it.
         if len(text.encode("utf-8")) > MAX_SOURCE_BYTES:
             raise PdfImportError("extracted_text_too_large")

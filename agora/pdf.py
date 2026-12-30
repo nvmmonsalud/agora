@@ -2,6 +2,7 @@
 
 import base64
 import binascii
+import collections
 import hashlib
 import json
 import logging
@@ -31,7 +32,8 @@ _REFUSAL_REASONS = frozenset({
     # A compression with no way to tell a finished stream from a cut one.
     "unsupported_compression",
     # Something a viewer draws that the importer does not read: an annotation or form field, a
-    # soft mask, a tiling pattern, a Type 3 glyph, a font set through a graphics state.
+    # soft mask, a tiling pattern, a Type 3 glyph, a font set through a graphics state, or text
+    # whose character codes map to no character.
     "unread_content",
 })
 
@@ -101,6 +103,61 @@ class PdfPreviewRequest(BaseModel):
         if len(data) > MAX_PDF_BYTES:
             raise ValueError("PDF exceeds the 16 KiB source limit")
         return data
+
+
+def _visible_characters(text):
+    """What two readers of one page must agree on: its visible characters, however arranged.
+
+    Extractors differ honestly in spacing, line breaks, reading order and ligatures, so those are
+    taken out: compatibility forms are folded, white space and unseen characters dropped. A
+    backslash is dropped too, because the first reading escapes a body line that looks like a
+    page marker. The price is that text both readers hold in a different order compares equal.
+    """
+    text = unicodedata.normalize("NFKC", text.replace("\u00ad", "-"))
+    return collections.Counter(
+        character for character in text
+        if character != "\\" and not character.isspace()
+        and unicodedata.category(character) not in ("Cf", "Cc", "Cn", "Co")
+    )
+
+
+def _second_reading(data):
+    """The text of each page as PDFium reads it, from a worker as disposable as the first."""
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-B", "-s", "-m", "agora.pdf_second_worker"],
+            input=data,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=_PDF_TIMEOUT_SECONDS,
+            check=False,
+            cwd=Path(__file__).resolve().parents[1],
+            env={},
+        )
+        result = json.loads(completed.stdout) if completed.returncode == 0 else None
+    except Exception:
+        result = None
+    if (
+        not isinstance(result, dict)
+        or set(result) != {"pages", "sha256"}
+        or result["sha256"] != hashlib.sha256(data).hexdigest()
+        or not isinstance(result["pages"], list)
+        or not all(isinstance(page, str) for page in result["pages"])
+    ):
+        # Fail closed: a document only one reader could read has not been read twice.
+        raise PdfImportError("second_reader_failed")
+    return result["pages"]
+
+
+def _cross_check(lines, markers, second_pages):
+    """Refuse a document the two readers do not read alike, page by page."""
+    if len(second_pages) != len(markers):
+        raise PdfImportError("readers_disagree")
+    ends = [*markers[1:], len(lines)]
+    for start, end, second in zip(markers, ends, second_pages):
+        first = "\n".join(lines[start + 1:end])
+        if _visible_characters(first) != _visible_characters(second):
+            raise PdfImportError("readers_disagree")
 
 
 def extract_pdf_text(data: bytes) -> dict:
@@ -174,6 +231,8 @@ def extract_pdf_text(data: bytes) -> dict:
         # The markers are the only page attribution a model sees, so there may be no others.
         if sum(re.fullmatch(r"\[page [0-9]+\]", line) is not None for line in lines) != count:
             raise PdfImportError("invalid_pdf")
+        # Only now, on bytes the validator and the first worker have both accepted.
+        _cross_check(lines, markers, _second_reading(data))
         return result
     except PdfImportError:
         raise

@@ -33,6 +33,9 @@ module map for Codex and Claude; file assignments do not authorize live executio
 - `security.py`: loopback capability boundary, strict schemas and image validation.
 - `diagnostics.py`: redacted errors; no raw provider exception strings.
 - `sources.py`: bounded normalized source identity and untrusted-instruction boundary.
+- `pdf.py`: bounded PDF import. The parent parses nothing: `pdf_structure.py` validates raw
+  bytes, `pdf_worker.py` reads with pypdf and `pdf_second_worker.py` reads again with PDFium,
+  each in a disposable limited process, and a disagreement is a refusal.
 - `citations.py`: versioned mechanical resolver shared across live/stored/export views.
 - `evaluation.py` / `evaluation_corpus.py`: frozen protocol and fixture validation.
 - `evaluation_catalog.py`: the frozen roster the evaluation protocol hashes into its

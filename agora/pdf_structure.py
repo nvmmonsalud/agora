@@ -51,6 +51,11 @@ class _Parser:
     def skip(self):
         while self.pos < len(self.data):
             char = self.data[self.pos]
+            if char == 0:
+                # NUL is white space in PDF and a viewer reads past it. pypdf does not: its
+                # names end at `\s`, which leaves NUL inside, so "/Annots\x00[...]" was a key
+                # the worker's rules never saw and a viewer drew. Between tokens it is refused.
+                self.fail()
             if char in _WHITE:
                 self.pos += 1
             elif char == 37:  # comment
