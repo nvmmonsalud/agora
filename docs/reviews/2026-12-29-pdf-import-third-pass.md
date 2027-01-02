@@ -206,3 +206,10 @@ fixes have had no independent pass and none is planned.
   partial reads are refused: the two NUL documents and six font documents whose codes read as
   control codes. None of the 119 that had imported whole is refused now. `tests/test_pdf_third_pass.py` holds the regression tests,
   with the reviewer's own font document.
+
+## Follow-up, 2027-01-02: the claim narrowed
+
+The owner took the exit the plan set out. The importer's claim is now the one in the last
+section of `docs/milestones/2026-10-29-pdf-import-threat-model.md`, the preview states it to
+the operator, and issue #35 closes against it. Finding 3 and the printable-code variants of
+finding 2 are listed there as known limits.

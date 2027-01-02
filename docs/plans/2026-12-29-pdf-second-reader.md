@@ -5,7 +5,9 @@ PDFium on 2026-12-29. Step 3, the complete independent pass, was run the same da
 `7254049` and **failed**: `docs/reviews/2026-12-29-pdf-import-third-pass.md`. The issue is
 still open, and "If the third pass fails" below is now the owner's decision to take. The two
 confirmed defects were fixed afterwards as plain bug fixes, which that section did not foresee
-and the owner chose. What follows is the plan as written before the work, against `main` at
+and the owner chose. On 2027-01-02 the owner took the exit: the claim is narrowed in the last
+section of `docs/milestones/2026-10-29-pdf-import-threat-model.md` and the issue closes
+against it. What follows is the plan as written before the work, against `main` at
 `39a8dcd`, after the hardening in #54. It scopes the idea recorded at the
 end of `docs/milestones/2026-10-29-pdf-import-threat-model.md`: read each document with a
 second, independent parser and refuse when the two disagree.

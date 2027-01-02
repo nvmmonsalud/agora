@@ -1,4 +1,11 @@
-"""Bounded PDF import through a disposable, resource-limited worker."""
+"""Bounded PDF import through disposable, resource-limited workers.
+
+What an import is: the document's text layer, as pypdf and PDFium both read it, shown to the
+operator before it is used. It is refused when the two disagree about a page, when a stream is
+damaged, or when the document carries something a viewer draws that neither reads. It is not a
+statement of what the page displays. The claim and its limits are set out in the last section
+of `docs/milestones/2026-10-29-pdf-import-threat-model.md`.
+"""
 
 import base64
 import binascii

@@ -192,6 +192,27 @@ def test_pdf_preview_route_returns_only_reviewable_extracted_text():
     assert runtime.client.chat.completions.calls == []
 
 
+def test_the_preview_tells_the_operator_what_the_extracted_text_is_and_is_not():
+    """The claim the importer makes is stated where the text is reviewed (issue #35).
+
+    An import is the PDF's stored text as two readers agree on it. It is not a guarantee of what
+    the page shows, and the operator's own check against the document is the last one there is.
+    """
+    import re
+
+    from agora.ui import HTML
+
+    preview = re.search(r'<section id="pdf-preview".*?</section>', HTML, re.DOTALL).group(0)
+    claim = re.search(r'<p id="pdf-preview-claim" class="footnote">(.*?)</p>', preview, re.DOTALL).group(1)
+    for phrase in ("text stored in the PDF", "two independent readers",
+                   "not a guarantee of what the page shows", "Check it against the document"):
+        assert phrase in claim
+    # Static markup: it is there whenever the preview is, and no script clears or rewrites it.
+    assert "pdf-preview-claim" not in (Path(__file__).resolve().parents[1] / "agora/static/agora.js").read_text()
+    assert preview.index('id="pdf-preview-claim"') < preview.index('id="pdf-preview-text"')
+    assert 'aria-describedby="pdf-preview-claim"' in preview
+
+
 def test_pdf_preview_rejects_oversize_schema_and_busy_without_worker(monkeypatch):
     import base64
 
