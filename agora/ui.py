@@ -50,7 +50,8 @@ HTML = """<!DOCTYPE html>
       <section id="pdf-preview" class="pdf-preview" aria-labelledby="pdf-preview-heading" hidden>
         <h3 id="pdf-preview-heading">Review extracted text</h3>
         <p id="pdf-preview-summary" class="footnote"></p>
-        <textarea id="pdf-preview-text" rows="12" readonly aria-label="Extracted PDF text preview"></textarea>
+        <p id="pdf-preview-claim" class="footnote">This is the text stored in the PDF, as two independent readers both read it. A PDF can display one thing and store another, so it is not a guarantee of what the page shows. Check it against the document before you use it.</p>
+        <textarea id="pdf-preview-text" rows="12" readonly aria-label="Extracted PDF text preview" aria-describedby="pdf-preview-claim"></textarea>
         <div class="controls">
           <button id="pdf-confirm-button" class="button-primary" type="button">Use extracted text</button>
           <button id="pdf-cancel-button" class="button-secondary" type="button">Discard preview</button>

@@ -110,6 +110,9 @@ A document that cannot be fully and safely read is refused with a specific reaso
 mode "some text, reported as success" does not exist; and the whole module is smaller, because
 refusing image-bearing PDFs removes more code than it adds.
 
+*This was never shown to be true, and on 2027-01-02 the owner replaced it with a narrower claim.
+It is kept here as written. See "The claim, narrowed" at the end of this document.*
+
 ## Considered and rejected
 
 - **Fixing the two P1s inside the M6 milestone.** The milestone's artifact is a portable evidence
@@ -365,3 +368,58 @@ with broken width tables.
 **Ordinary documents.** Four pages printed by Chromium import whole in the browser suite.
 Nine were measured by hand, Japanese among them: all seven under the size limit imported.
 That is a small sample of one producer.
+
+## The claim, narrowed (2027-01-02)
+
+Issue #35 is closed against the claim below, by the owner's decision. It is not closed because
+the importer was shown to do what "What done looks like" says. Eleven independent passes have
+each found a way to get a partial or altered read past it, the last on 2026-12-29 with two
+readers and every rule in place. Criterion 7, an adversarial pass that returns PASS, was never
+met and is withdrawn with the claim it served.
+
+On 2026-11-28 the owner ruled out relabelling failed reviews as a way to close this issue. This
+is that, and it is done with open eyes: the plan of 2026-12-29 fixed it in advance as the exit
+if a complete third pass failed, the pass failed, and the owner chose the exit on 2027-01-02.
+
+**What an import is.** The document's text layer, as pypdf and PDFium both read it, shown to
+the operator for review before it is used.
+
+**What is claimed, and tested.**
+
+- The two readers agree on every page's visible characters, or the import is refused.
+- A stream that is damaged, cut short or compressed without a checksum it can be held to is
+  refused, not read in part.
+- A document carrying something a viewer draws and neither reader reads, of the kinds listed
+  in this document, is refused: images, annotations other than plain links, soft masks, tiling
+  patterns, Type 3 fonts, a font set through a graphics state, text whose codes read as
+  control codes.
+- Nothing the operator cannot see in the preview reaches a model, and a document cannot
+  forge the importer's page markers.
+
+**What is not claimed.**
+
+- That the text layer says what the page draws. A `/ToUnicode` map, a font with no map whose
+  codes read as printable characters, and an encoding two viewers read differently each give
+  text that both readers agree on and the page does not show. Only rendering the page and
+  reading the picture could tell, and this importer does not do that.
+- That the text comes out in reading order.
+- That the list of things a viewer draws is complete.
+- That any independent review has passed.
+
+**What the operator is told.** The preview now says so where the text is reviewed: it is the
+text stored in the PDF, a PDF can display one thing and store another, and it should be checked
+against the document. Reviewing the extracted text was always the last check. It is now the
+stated one.
+
+**What counts as a defect from here on.** An import that succeeds although the two readers
+disagree, a damaged stream read in part, or a listed kind of content imported: each breaks
+this claim and is a bug to fix. A document whose text layer both readers agree on and which
+differs from its page is a limit. It is recorded here and does not reopen the issue.
+
+**Known limits at the time of writing.** The third finding of
+`docs/reviews/2026-12-29-pdf-import-third-pass.md` (an invalid font encoding name that viewers
+read two ways); fonts with no map whose codes read as printable or private-use characters;
+the six `/ToUnicode` cases listed in `tests/test_pdf_corpus.py`; the comparison's blindness to
+order and to characters NFKC folds together. The refusals that cost ordinary documents are
+listed in that review and in the sections above; the largest is that cross-reference streams
+are refused.

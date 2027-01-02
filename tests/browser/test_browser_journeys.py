@@ -388,6 +388,13 @@ def test_pdf_source_requires_preview_and_confirmation_before_run(browser_page):
     preview_text = page.locator("#pdf-preview-text").input_value()
     assert "[page 1]" in preview_text and "[page 2]" in preview_text
     assert "Registrar filing content" in preview_text
+    # What the operator is told about the text they are reviewing, visible beside it.
+    claim = page.locator("#pdf-preview-claim")
+    assert claim.is_visible()
+    assert "not a guarantee of what the page shows" in claim.inner_text()
+    assert page.locator("#pdf-preview-text").get_attribute("aria-describedby") == "pdf-preview-claim"
+    if os.getenv("AGORA_PDF_PREVIEW_SCREENSHOT"):
+        page.locator("#source-inputs").screenshot(path=os.environ["AGORA_PDF_PREVIEW_SCREENSHOT"])
     page.locator("#q").fill("Summarize the filing")
     page.locator("#go").click()
     page.wait_for_function("() => document.getElementById('phase').textContent === 'sources rejected'")
